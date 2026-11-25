@@ -1,0 +1,142 @@
+import { z } from 'zod';
+import { absent, one, Problem, validate, uuid, type Context } from './db';
+import { manager, pageSize, staff, statuses, type Board, type Post, type Comment, type Attachment } from './model';
+
+export const boardAccess = `(b.audience='public' OR $3::boolean OR
+  (b.audience='custom' AND EXISTS(SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=$2)))`;
+export const visibility = (ctx: Context) => [ctx.workspace.id,ctx.viewer?.id ?? null,staff(ctx.viewer?.role)];
+
+export async function getBoard(ctx: Context, id: string) {
+  const b = await one<Board>(ctx.db, `
+    SELECT b.* FROM boards b WHERE b.workspace_id=$1 AND ${boardAccess} AND b.id=$4
+  `, [...visibility(ctx),validate(uuid,id)]);
+  if (!b) throw absent();
+  return b;
+}
+export async function boards(ctx: Context) {
+  return (await ctx.db.query<Board>(`
+    SELECT b.*,
+    (SELECT count(*)::int FROM posts p WHERE p.board_id=b.id AND NOT p.archived AND p.merged_into IS NULL) AS total,
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('id',c.id,'name',c.name) ORDER BY c.name) FROM categories c WHERE c.board_id=b.id),'[]') AS categories
+    FROM boards b WHERE b.workspace_id=$1 AND ${boardAccess} ORDER BY b.name
+  `, visibility(ctx))).rows;
+}
+const orderBy = {
+  newest: 'p.created_at DESC,p.id',
+  top: 'votes DESC,p.created_at DESC,p.id',
+  trending: '((vote_info.votes*3+discussion.comments*2)/power(1+greatest(extract(epoch FROM (now()-p.created_at))/86400,0),0.45)) DESC,p.created_at DESC,p.id',
+};
+const search = z.object({
+  q: z.string().trim().max(120).refine(v=>!v.includes('\0')).default(''),
+  board: uuid.optional(),
+  category: uuid.optional(),
+  status: z.enum(statuses).optional(),
+  sort: z.enum(['newest','top','trending']).default('trending'),
+  page: z.coerce.number().int().min(1).max(10000).default(1),
+  archived: z.enum(['0','1']).default('0'),
+});
+const projection = `
+  SELECT p.id,p.board_id,b.name AS board,b.slug AS board_slug,p.title,p.body,p.category_id,c.name AS category,
+  p.status,p.created_at,p.status_at,a.name AS author,p.author_id,p.version,vote_info.votes,vote_info.voted,
+  discussion.comments,EXISTS(SELECT 1 FROM follows f WHERE f.post_id=p.id AND f.account_id=$2) AS following`;
+const joins = `
+  FROM posts p JOIN boards b ON b.id=p.board_id JOIN accounts a ON a.id=p.author_id
+  LEFT JOIN accounts owner ON owner.id=p.owner_id LEFT JOIN categories c ON c.id=p.category_id
+  CROSS JOIN LATERAL (
+    WITH effective_votes AS (
+      SELECT DISTINCT v.account_id FROM votes v JOIN posts related ON related.id=v.post_id
+      WHERE (related.id=p.id OR related.merged_into=p.id)
+        AND NOT EXISTS(SELECT 1 FROM merge_ballots mv WHERE mv.post_id=p.id AND mv.account_id=v.account_id)
+      UNION
+      SELECT mv.account_id FROM merge_ballots mv WHERE mv.post_id=p.id AND mv.voted
+    )
+    SELECT count(*)::int votes, coalesce(bool_or(account_id=$2),false) voted FROM effective_votes
+  ) vote_info
+  CROSS JOIN LATERAL (
+    SELECT count(*)::int comments FROM comments co JOIN posts related ON co.post_id=related.id
+    WHERE (related.id=p.id OR related.merged_into=p.id) AND NOT co.internal
+  ) discussion`;
+const privateFields = ', p.archived,p.owner_id,owner.name AS owner,p.priority,p.tags';
+
+export async function listPosts(ctx: Context, params: URLSearchParams, mode: 'portal' | 'staff' | 'roadmap' | 'export' | 'release-options' = 'portal') {
+  const input = validate(search,Object.fromEntries(params));
+  const staffView = mode === 'staff' || mode === 'export';
+  if (staffView && !staff(ctx.viewer?.role)) throw new Problem(403,'Staff access is required.');
+  if (input.archived === '1' && !staffView) throw new Problem(400,'Archive filtering is available in the staff workspace.');
+  if (input.board) await getBoard(ctx,input.board);
+  if (input.category) {
+    const category = await one<{ board_id: string }>(ctx.db, `
+      SELECT c.board_id FROM categories c JOIN boards b ON b.id=c.board_id
+      WHERE b.workspace_id=$1 AND ${boardAccess} AND c.id=$4
+    `, [...visibility(ctx),input.category]);
+    if (!category || input.board && input.board !== category.board_id) throw new Problem(400,'Select a category on an accessible board.');
+  }
+  const where = ` WHERE b.workspace_id=$1 AND ${boardAccess} AND p.archived=$4 AND p.merged_into IS NULL
+    AND ($5::uuid IS NULL OR p.board_id=$5) AND ($6::uuid IS NULL OR p.category_id=$6)
+    AND ($7::text IS NULL OR p.status=$7)
+    AND ($8='' OR strpos(lower(p.title),lower($8))>0 OR strpos(lower(p.body),lower($8))>0)` +
+    (mode === 'roadmap' ? " AND p.status IN ('review','planned','progress','complete')" : '') +
+    (mode === 'release-options' ? " AND b.audience='public'" : '');
+  const args = [...visibility(ctx),input.archived==='1',input.board??null,input.category??null,input.status??null,input.q];
+  const total = await one<{ total: number }>(ctx.db, `
+    SELECT count(*)::int total FROM posts p JOIN boards b ON b.id=p.board_id ${where}
+  `, args);
+  if (mode === 'export' && (total?.total ?? 0) > 25000) throw new Problem(422,'Narrow your filters to 25,000 rows or fewer before exporting.');
+  const page = mode === 'portal' || mode === 'staff' || mode === 'release-options';
+  const rows = (await ctx.db.query<Post>(projection+(staffView?privateFields:'')+joins+where+
+    (mode==='roadmap'?' ORDER BY p.status_at DESC,p.id':` ORDER BY ${orderBy[input.sort]}`)+
+    (page?' LIMIT $9 OFFSET $10':''),
+    page?[...args,pageSize,(input.page-1)*pageSize]:args)).rows;
+  return { posts:rows,total:total?.total??0,page:input.page,pageSize };
+}
+
+export type PostRecord = {
+  id:string; board_id:string; author_id:string; category_id:string|null; archived:boolean; merged_into:string|null;
+  version:number; status:Post['status']; owner_id:string|null;
+};
+export async function postRecord(ctx: Context, id: string, includeArchived = false) {
+  const row = await one<PostRecord>(ctx.db, `
+    SELECT p.id,p.board_id,p.author_id,p.category_id,p.archived,p.merged_into,p.version,p.status,p.owner_id
+    FROM posts p JOIN boards b ON b.id=p.board_id
+    WHERE b.workspace_id=$1 AND ${boardAccess} AND p.id=$4 AND ($5::boolean OR NOT p.archived)
+  `, [...visibility(ctx),validate(uuid,id),includeArchived]);
+  if (!row) throw absent();
+  return row;
+}
+export async function canonical(ctx: Context, id: string, includeArchived = false) {
+  const requested = await postRecord(ctx,id,includeArchived);
+  return requested.merged_into ? postRecord(ctx,requested.merged_into,includeArchived) : requested;
+}
+export async function detail(ctx: Context, id: string, staffView: boolean) {
+  if (staffView && !staff(ctx.viewer?.role)) throw new Problem(403,'Staff access is required.');
+  const row = await canonical(ctx,id,staffView);
+  const query = projection+(staffView?privateFields:'')+joins+
+    ` WHERE b.workspace_id=$1 AND ${boardAccess} AND p.id=$4`;
+  const post = await one<Post>(ctx.db,query,[...visibility(ctx),row.id]);
+  const discussion = (await ctx.db.query<Comment>(`
+    SELECT c.id,c.post_id,c.author_id,a.name author,c.body,c.parent_id,c.created_at,c.edited_at,c.version
+      ${staffView?',c.internal':''}
+    FROM comments c JOIN accounts a ON a.id=c.author_id JOIN posts p ON p.id=c.post_id
+    WHERE (p.id=$1 OR p.merged_into=$1) AND ($2::boolean OR NOT c.internal)
+    ORDER BY c.created_at,c.id
+  `,[row.id,staffView])).rows;
+  const attachments = (await ctx.db.query<Attachment>(`
+    SELECT f.id,f.name,f.mime,f.author_id,octet_length(f.bytes) size
+    FROM attachments f JOIN posts p ON p.id=f.post_id WHERE p.id=$1 OR p.merged_into=$1 ORDER BY f.name,f.id
+  `,[row.id])).rows;
+  const merged = staffView ? (await ctx.db.query<{id:string;title:string;version:number}>(
+    'SELECT id,title,version FROM posts WHERE merged_into=$1 ORDER BY title,id',[row.id])).rows : [];
+  const engagement = ctx.viewer?.id === row.author_id && !staffView ? await one<{in_use:boolean}>(ctx.db,`
+    SELECT EXISTS(SELECT 1 FROM votes WHERE post_id=$1 AND account_id<>$2)
+      OR EXISTS(SELECT 1 FROM comments WHERE post_id=$1 AND NOT internal AND author_id<>$2)
+      OR EXISTS(SELECT 1 FROM follows WHERE post_id=$1 AND account_id<>$2)
+      OR EXISTS(SELECT 1 FROM posts WHERE merged_into=$1) AS in_use
+  `,[row.id,row.author_id]) : undefined;
+  return {post,discussion,attachments,merged,canArchive: Boolean(!staffView && ctx.viewer?.id===row.author_id && engagement && !engagement.in_use),
+    canManage:manager(ctx.viewer?.role)};
+}
+export function csvCell(value: unknown) {
+  let cell = String(value ?? '');
+  if (/^[\s\u0000-\u0020]*[=+\-@]/u.test(cell) || /^[\t\r\n]/.test(cell)) cell = "'" + cell;
+  return '"' + cell.replaceAll('"','""') + '"';
+}

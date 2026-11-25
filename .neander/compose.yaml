@@ -15,7 +15,23 @@ x-neander:
     service: web
     port: 8080
     root_probe: /
-  environment: []
+  environment:
+    - service: web
+      name: DATABASE_URL
+      required: true
+      source: user
+      provider: null
+    - service: web
+      name: ECHO_APP_ORIGIN
+      required: true
+      source: provisioned
+      provider: Neander
+      binding: public_origin
+    - service: web
+      name: ECHO_WORKSPACE_SLUG
+      required: false
+      source: user
+      provider: null
   probes:
     - path: /api/health
       success_status_range: 2xx

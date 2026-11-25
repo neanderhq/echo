@@ -1,0 +1,91 @@
+'use client';
+import Link from 'next/link';
+import { useState, type FormEvent } from 'react';
+import ReactMarkdown from 'react-markdown';
+import { ArrowLeft, ArrowUpRight, FileText, Pencil, Plus, Rocket } from 'lucide-react';
+import {releaseKinds,type Post,type Release,type ReleaseKind} from '../lib/echo/model';
+import {day,Empty,Loading,Modal,NoticeBox,send,splitWords,useAction,useData} from './echo-ui';
+
+function ReleaseCard({entry,href,detail=false}:{entry:Release;href:string;detail?:boolean}){
+  return <article className="release-card content-panel"><header className="inline">
+    <span className="pill neutral capitalize">{entry.kind}</span>{entry.labels.map(label=><span className="pill tag" key={label}>{label}</span>)}
+    {entry.published_at&&<time dateTime={entry.published_at}>{day(entry.published_at)}</time>}
+  </header>
+  {detail?<h1>{entry.title}</h1>:<h2><Link href={href+'/changelog/'+entry.id}>{entry.title}</Link></h2>}
+  <div className="markdown"><ReactMarkdown skipHtml allowedElements={['p','h1','h2','h3','h4','ul','ol','li','strong','em','code','pre','blockquote','a','hr','br']} unwrapDisallowed>{entry.body}</ReactMarkdown></div>
+  {entry.links.length>0&&<div className="release-links"><strong>Related feedback</strong>{entry.links.map(p=><Link href={href+'/post/'+p.id} key={p.id}>{p.title}<ArrowUpRight size={14}/></Link>)}</div>}
+  </article>;
+}
+export function PublicReleases({base,href,id,revision}:{base:string;href:string;id?:string;revision:number}){
+  const {data,error}=useData<Release|Release[]>(base+'/releases'+(id?'/'+id:''),revision)??{};
+  const [q,setQ]=useState('');
+  const list=Array.isArray(data)?data.filter(entry=>[entry.title,entry.body,...entry.labels].join(' ').toLowerCase().includes(q.trim().toLowerCase())):[];
+  return id?<div className="release-layout"><Link className="back-link" href={href+'/changelog'}><ArrowLeft size={17}/> Back to changelog</Link>
+    {error?<NoticeBox error={error}/>:!data?<Loading/>:!Array.isArray(data)&&<ReleaseCard entry={data} href={href} detail/>}</div>:
+  <><section className="hero release-hero"><div className="hero-content"><p className="eyebrow">CHANGELOG</p><h1>Good things shipped.</h1><p>The latest improvements, fixes and new features.</p></div><div className="hero-decoration" aria-hidden><span/><span/><span/></div></section>
+  <div className="release-layout"><label className="release-search">Search updates<input type="search" value={q} onChange={e=>setQ(e.target.value)} placeholder="Find a release"/></label>
+    {error?<NoticeBox error={error}/>:!data?<Loading/>:list.length?list.map(entry=><ReleaseCard key={entry.id} entry={entry} href={href}/>):<Empty title={q?'No matching updates':'No updates yet'} description={q?'Try another search.':'Published updates will appear here.'}/>}</div></>;
+}
+function ReleaseEditor({entry,base,href,close,refresh}:{entry?:Release;base:string;href:string;close:()=>void;refresh:()=>void}){
+  const [title,setTitle]=useState(entry?.title??'');
+  const [body,setBody]=useState(entry?.body??'');
+  const [kind,setKind]=useState<ReleaseKind>(entry?.kind??'new');
+  const [labels,setLabels]=useState(entry?.labels.join(', ')??'');
+  const [links,setLinks]=useState(entry?.links??[]);
+  const [open,setOpen]=useState(false);
+  const [query,setQuery]=useState('');
+  const [search,setSearch]=useState('');
+  const [preview,setPreview]=useState(false);
+  const action=useAction();
+  const choices=useData<{posts:Post[]}>(open&&search.trim()?base+'/release-options?'+new URLSearchParams({q:search}):null);
+  async function save(e:FormEvent){
+    e.preventDefault();
+    const value={title,body,kind,labels:splitWords(labels),posts:links.map(l=>l.id)};
+    const result=await action.run(()=>send(base+'/releases'+(entry?'/'+entry.id:''),entry?{...value,version:entry.version}:value));
+    if(result){refresh();close();}
+  }
+  return <Modal title={entry?'Edit release':'New release'} description="Review the entry as customers will see it before publishing." close={close}>
+    <form className="form-stack" onSubmit={save}>
+      <div className="inline"><button type="button" className="button subtle" aria-pressed={!preview} onClick={()=>setPreview(false)}>Edit</button><button type="button" className="button subtle" aria-pressed={preview} onClick={()=>setPreview(true)}>Preview</button></div>
+      {preview?<ReleaseCard entry={{id:entry?.id??'',title:title||'Untitled release',body,kind,labels:splitWords(labels),published_at:entry?.published_at??null,version:entry?.version??0,links}} href={href} detail/>:<>
+        <label>Release title<input required minLength={4} maxLength={120} value={title} onChange={e=>setTitle(e.target.value)}/></label>
+        <label>Release notes<textarea required minLength={10} maxLength={12000} rows={7} value={body} onChange={e=>setBody(e.target.value)} /></label>
+        <p className="field-help">Markdown supports headings, lists, links and code.</p>
+        <div className="form-grid"><label>Type<select value={kind} onChange={e=>setKind(e.target.value as ReleaseKind)}>{releaseKinds.map(k=><option value={k} key={k}>{k[0].toUpperCase()+k.slice(1)}</option>)}</select></label>
+        <label>Labels<input value={labels} onChange={e=>setLabels(e.target.value)} placeholder="Comma-separated labels" maxLength={200}/></label></div>
+        <div className="form-stack small">
+          <button type="button" className="button subtle" onClick={()=>setOpen(!open)} aria-expanded={open}><Plus size={15}/> Link public feedback</button>
+          {links.length>0&&<ul className="compact-list">{links.map(p=><li key={p.id}><span>{p.title}</span><button type="button" className="text-button" aria-label={'Remove link to '+p.title} onClick={()=>setLinks(links.filter(x=>x.id!==p.id))}>Remove</button></li>)}</ul>}
+          {open&&<><div className="inline"><label className="grow">Find public feedback<input value={query} onChange={e=>setQuery(e.target.value)} maxLength={120}/></label>
+            <button type="button" className="button subtle" onClick={()=>setSearch(query)}>Find</button></div>
+            <NoticeBox error={choices?.error}/>
+            {choices?.data&&(choices.data.posts.length?<div className="suggestions">{choices.data.posts.map(p=><button type="button" className="text-button" key={p.id} disabled={links.some(x=>x.id===p.id)||links.length>=12} onClick={()=>setLinks([...links,{id:p.id,title:p.title}])}>{p.title}</button>)}</div>:<p>No matching public posts.</p>)}</>}
+        </div>
+      </>}
+      <NoticeBox error={action.error}/>
+      <div className="form-actions"><button type="button" className="button subtle" onClick={close}>Cancel</button>
+      <button className="button primary" disabled={action.pending||preview}>{entry?.published_at?'Save update':'Save draft'}</button></div>
+    </form>
+  </Modal>;
+}
+export function StaffReleases({base,href,revision,refresh}:{base:string;href:string;revision:number;refresh:()=>void}){
+  const {data,error}=useData<Release[]>(base+'/releases?staff=1',revision)??{};
+  const [editor,setEditor]=useState<Release|'new'>();
+  const [publication,setPublication]=useState<Release>();
+  const action=useAction();
+  return <section className="content-panel"><header className="section-head"><div><h1>Releases</h1><p>Write and publish updates for your customers.</p></div><button className="button primary" onClick={()=>setEditor('new')}><Plus size={17}/> New release</button></header>
+  {error?<NoticeBox error={error}/>:!data?<Loading/>:!data.length?<Empty title="No release notes yet"/>:<div className="settings-list">{data.map(entry=><article key={entry.id} className="setting-row">
+    <span className="setting-icon"><FileText size={19}/></span><div className="grow"><h3>{entry.title}</h3><p>{entry.published_at?day(entry.published_at):'Draft'} · <span className="capitalize">{entry.kind}</span></p></div>
+    <div className="inline">{entry.published_at&&<Link className="button subtle" href={href+'/changelog/'+entry.id}>View</Link>}
+    <button className="button subtle" aria-label={'Edit '+entry.title} onClick={()=>setEditor(entry)}><Pencil size={15}/> Edit</button>
+    <button className="button subtle" aria-label={(entry.published_at?'Unpublish ':'Publish ')+entry.title} onClick={()=>setPublication(entry)}>{entry.published_at?'Unpublish':'Publish'}</button></div>
+  </article>)}</div>}
+  {!publication&&<NoticeBox message={action.message}/>}
+  {editor&&<ReleaseEditor entry={editor==='new'?undefined:editor} base={base} href={href} close={()=>setEditor(undefined)} refresh={refresh}/>}
+  {publication&&<Modal title={publication.published_at?'Unpublish release':'Publish release'} description={publication.title} close={()=>setPublication(undefined)}><div className="form-stack">
+    <p>{publication.published_at?'This entry will disappear from the public changelog. It will still be available as a draft.':'The entry will appear on the public changelog with today’s publication date.'}</p>
+    <NoticeBox error={action.error}/><div className="form-actions"><button className="button subtle" onClick={()=>setPublication(undefined)}>Cancel</button>
+      <button className="button primary" disabled={action.pending} onClick={async()=>{const result=await action.run(()=>send(base+'/releases/'+publication.id+'/publication',{version:publication.version,published:!publication.published_at}),publication.published_at?'Release returned to draft.':'Release published.');if(result){refresh();setPublication(undefined);}}}><Rocket size={16}/> {publication.published_at?'Confirm unpublish':'Publish now'}</button></div>
+  </div></Modal>}
+  </section>;
+}

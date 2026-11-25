@@ -1,0 +1,187 @@
+import { z } from 'zod';
+import { absent,audit,current,insist,one,Problem,requireUser,slug,uuid,validate,version,word,type Context } from './db';
+import { boardAccess,canonical,visibility } from './feedback-read';
+import { audiences,manager,staff,roles,releaseKinds,type Activity,type Board,type Member,type Notice,type Release,type Viewer } from './model';
+
+const nameAndDescription = { name:word('Board name',72), description:word('Description',500,0), audience:z.enum(audiences), slug };
+const boardInput=z.object(nameAndDescription).strict();
+const editBoardInput=z.object({...nameAndDescription,version}).strict();
+export async function saveBoard(ctx:Context,id:string|undefined,value:unknown) {
+  insist(requireUser(ctx).role==='admin');
+  if(id) {
+    const input=validate(editBoardInput,value);
+    const board=await adminBoard(ctx,id);
+    current(board.version,input.version);
+    await ctx.db.query('UPDATE boards SET name=$2,description=$3,audience=$4,slug=$5,version=version+1 WHERE id=$1',
+      [board.id,input.name,input.description,input.audience,input.slug]);
+    await audit(ctx,'Updated board and audience',board.id);
+    return {id:board.id};
+  }
+  const input=validate(boardInput,value);
+  const result=await one<{id:string}>(ctx.db,'INSERT INTO boards(workspace_id,name,description,audience,slug) VALUES($1,$2,$3,$4,$5) RETURNING id',
+    [ctx.workspace.id,input.name,input.description,input.audience,input.slug]);
+  if(!result) throw new Error('Board insert returned no record.');
+  await audit(ctx,'Created board',result.id);
+  return result;
+}
+async function adminBoard(ctx:Context,id:string) {
+  const board=await one<Board>(ctx.db,'SELECT * FROM boards WHERE workspace_id=$1 AND id=$2',[ctx.workspace.id,validate(uuid,id)]);
+  if(!board) throw absent();
+  return board;
+}
+export async function boardGrants(ctx:Context,id:string) {
+  insist(requireUser(ctx).role==='admin');
+  const board=await adminBoard(ctx,id);
+  return (await ctx.db.query<{id:string;name:string}>(`
+    SELECT a.id,a.name FROM board_grants g JOIN accounts a ON a.id=g.account_id
+    JOIN memberships m ON m.workspace_id=g.workspace_id AND m.account_id=g.account_id
+    WHERE g.board_id=$1 AND m.active ORDER BY a.name
+  `,[board.id])).rows;
+}
+const grantInput=z.object({account:uuid,active:z.boolean(),version}).strict();
+const categoryInput=z.object({name:word('Category name',50),version}).strict();
+export async function changeBoard(ctx:Context,id:string,operation:'grants'|'categories',value:unknown) {
+  insist(requireUser(ctx).role==='admin');
+  const board=await adminBoard(ctx,id);
+  if(operation==='grants') {
+    const input=validate(grantInput,value);
+    current(board.version,input.version);
+    if(board.audience!=='custom') throw new Problem(400,'Choose a custom board to manage individual grants.');
+    if(input.active) {
+      if(!await one(ctx.db,'SELECT 1 FROM memberships WHERE workspace_id=$1 AND account_id=$2 AND active',[ctx.workspace.id,input.account])) {
+        throw new Problem(400,'Choose an active account from this workspace.');
+      }
+      await ctx.db.query('INSERT INTO board_grants VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[ctx.workspace.id,id,input.account]);
+    } else await ctx.db.query('DELETE FROM board_grants WHERE board_id=$1 AND account_id=$2',[id,input.account]);
+    await audit(ctx,input.active?'Granted custom board access':'Revoked custom board access',id);
+  } else {
+    const input=validate(categoryInput,value);
+    current(board.version,input.version);
+    await ctx.db.query('INSERT INTO categories(board_id,name) VALUES($1,$2)',[id,input.name]);
+    await audit(ctx,'Added board category',id);
+  }
+  await ctx.db.query('UPDATE boards SET version=version+1 WHERE id=$1',[id]);
+  return {id};
+}
+export async function memberOptions(ctx:Context) {
+  insist(staff(requireUser(ctx).role));
+  return (await ctx.db.query<Viewer>(`
+    SELECT a.id,a.name,m.role FROM memberships m JOIN accounts a ON a.id=m.account_id
+    WHERE m.workspace_id=$1 AND m.active AND m.role<>'customer' ORDER BY a.name,a.id
+  `,[ctx.workspace.id])).rows;
+}
+export async function members(ctx:Context,params:URLSearchParams) {
+  insist(requireUser(ctx).role==='admin');
+  const {q,page,kind}=validate(z.object({
+    q:word('Search',100,0).default(''),page:z.coerce.number().int().min(1).max(10000).default(1),
+    kind:z.enum(['staff','customer','all']).default('staff'),
+  }),Object.fromEntries(params));
+  const from=`FROM memberships m JOIN accounts a ON a.id=m.account_id
+    WHERE m.workspace_id=$1 AND ($2='' OR strpos(lower(a.name),lower($2))>0 OR strpos(lower(a.email),lower($2))>0)
+    AND ($3='all' OR ($3='staff' AND m.role<>'customer') OR ($3='customer' AND m.role='customer'))`;
+  const args=[ctx.workspace.id,q,kind];
+  const total=await one<{total:number}>(ctx.db,'SELECT count(*)::int total '+from,args);
+  const rows=(await ctx.db.query<Member>('SELECT a.id,a.name,a.email,m.role,m.active,m.version '+from+' ORDER BY a.name,a.id LIMIT 20 OFFSET $4',[...args,(page-1)*20])).rows;
+  return {members:rows,total:total?.total??0,page,pageSize:20};
+}
+const memberInput=z.object({role:z.enum(roles),active:z.boolean(),version}).strict();
+export async function changeMember(ctx:Context,id:string,value:unknown) {
+  insist(requireUser(ctx).role==='admin');
+  const input=validate(memberInput,value), memberId=validate(uuid,id);
+  const found=await one<{active:boolean;role:Member['role'];version:number}>(ctx.db,
+    'SELECT active,role,version FROM memberships WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
+  if(!found) throw absent();
+  current(found.version,input.version);
+  if(found.active && found.role==='admin' && (!input.active || input.role!=='admin')) {
+    const alternative=await one(ctx.db,"SELECT 1 FROM memberships WHERE workspace_id=$1 AND account_id<>$2 AND role='admin' AND active LIMIT 1",
+      [ctx.workspace.id,memberId]);
+    if(!alternative) throw new Problem(409,'Keep at least one active workspace administrator.');
+  }
+  await ctx.db.query('UPDATE memberships SET role=$3,active=$4,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
+    [ctx.workspace.id,memberId,input.role,input.active]);
+  if(!input.active) await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
+  await audit(ctx,input.active?'Updated member access':'Deactivated member',memberId);
+  return {id:memberId};
+}
+
+const releaseInput=z.object({
+  title:word('Title',120,4),body:word('Release notes',12000,10),kind:z.enum(releaseKinds),
+  labels:z.array(word('Label',32)).max(6),posts:z.array(uuid).max(12),
+}).strict();
+export async function releases(ctx:Context,id:string|undefined,staffView:boolean) {
+  if(staffView) insist(manager(requireUser(ctx).role));
+  const rows=(await ctx.db.query<Release>(`
+    SELECT r.id,r.title,r.body,r.kind,r.labels,r.published_at,r.version,
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('id',p.id,'title',p.title) ORDER BY p.title)
+      FROM posts p JOIN boards b ON b.id=p.board_id
+      WHERE p.workspace_id=r.workspace_id AND p.id=ANY(r.post_ids) AND b.audience='public'
+      AND NOT p.archived AND p.merged_into IS NULL),'[]') links
+    FROM releases r WHERE r.workspace_id=$1 AND ($2::uuid IS NULL OR r.id=$2)
+      AND ($3::boolean OR r.published_at IS NOT NULL)
+    ORDER BY r.published_at DESC NULLS FIRST,r.updated_at DESC,r.id
+  `,[ctx.workspace.id,id?validate(uuid,id):null,staffView])).rows;
+  if(id && !rows.length) throw absent();
+  return id?rows[0]:rows;
+}
+export async function saveRelease(ctx:Context,id:string|undefined,value:unknown) {
+  insist(manager(requireUser(ctx).role));
+  const schema=id?releaseInput.extend({version}):releaseInput;
+  const input=validate(schema,value);
+  const links=[...new Set(input.posts)];
+  if(links.length) {
+    const selected=await one<{total:number}>(ctx.db,`
+      SELECT count(*)::int total FROM posts p JOIN boards b ON b.id=p.board_id
+      WHERE p.workspace_id=$1 AND p.id=ANY($2::uuid[]) AND b.audience='public' AND NOT p.archived AND p.merged_into IS NULL
+    `,[ctx.workspace.id,links]);
+    if(selected?.total!==links.length) throw new Problem(400,'Link only active public feedback from this workspace.');
+  }
+  const values=[input.title,input.body,input.kind,[...new Set(input.labels)],links];
+  if(id) {
+    const item=await releases(ctx,id,true) as Release;
+    current(item.version,validate(version,'version' in input?input.version:undefined));
+    await ctx.db.query('UPDATE releases SET title=$2,body=$3,kind=$4,labels=$5,post_ids=$6,version=version+1,updated_at=now() WHERE id=$1',[id,...values]);
+    await audit(ctx,'Updated release notes',id);
+    return {id};
+  }
+  const row=await one<{id:string}>(ctx.db,'INSERT INTO releases(workspace_id,title,body,kind,labels,post_ids) VALUES($1,$2,$3,$4,$5,$6) RETURNING id',
+    [ctx.workspace.id,...values]);
+  if(!row) throw new Error('Release insert returned no record.');
+  await audit(ctx,'Saved changelog draft',row.id);
+  return row;
+}
+export async function publishRelease(ctx:Context,id:string,value:unknown) {
+  insist(manager(requireUser(ctx).role));
+  const input=validate(z.object({version,published:z.boolean()}).strict(),value);
+  const item=await releases(ctx,id,true) as Release;
+  current(item.version,input.version);
+  if (Boolean(item.published_at)===input.published) return {id};
+  await ctx.db.query('UPDATE releases SET published_at=CASE WHEN $2::boolean THEN now() ELSE NULL END,version=version+1,updated_at=now() WHERE id=$1',[id,input.published]);
+  await audit(ctx,input.published?'Published release notes':'Returned release notes to draft',id);
+  return {id};
+}
+export async function notices(ctx:Context,id?:string) {
+  const viewer=requireUser(ctx);
+  const rows=(await ctx.db.query<Notice>(`
+    SELECT n.id,p.id post_id,p.title,n.event,n.created_at,n.read_at FROM notifications n
+    JOIN posts original ON original.id=n.post_id JOIN posts p ON p.id=coalesce(original.merged_into,original.id)
+    JOIN boards b ON b.id=p.board_id
+    WHERE n.workspace_id=$1 AND n.account_id=$2 AND ${boardAccess} AND NOT p.archived
+      AND ($4::uuid IS NULL OR n.id=$4)
+    ORDER BY n.created_at DESC,n.id LIMIT 100
+  `,[...visibility(ctx),id?validate(uuid,id):null])).rows;
+  if(!id) return rows;
+  if(!rows.length) throw absent();
+  await canonical(ctx,rows[0].post_id);
+  await ctx.db.query('UPDATE notifications SET read_at=coalesce(read_at,now()) WHERE id=$1 AND account_id=$2',[id,viewer.id]);
+  return {id};
+}
+export async function activity(ctx:Context,params:URLSearchParams) {
+  insist(manager(requireUser(ctx).role));
+  const {page}=validate(z.object({page:z.coerce.number().int().min(1).max(10000).default(1)}),Object.fromEntries(params));
+  const rows=(await ctx.db.query<Activity>(`
+    SELECT ledger.id,a.name actor,ledger.action,ledger.at,ledger.subject_id FROM activity ledger JOIN accounts a ON a.id=ledger.actor_id
+    WHERE ledger.workspace_id=$1 ORDER BY ledger.at DESC,ledger.id LIMIT 30 OFFSET $2
+  `,[ctx.workspace.id,(page-1)*30])).rows;
+  const total=await one<{total:number}>(ctx.db,'SELECT count(*)::int total FROM activity WHERE workspace_id=$1',[ctx.workspace.id]);
+  return {activity:rows,total:total?.total??0,page,pageSize:30};
+}
