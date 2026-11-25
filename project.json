@@ -1,7 +1,7 @@
 {
-  "slug": "neander-app-starter",
-  "name": "Neander App Starter",
-  "lifecycle": "starter",
+  "slug": "echo",
+  "name": "Echo",
+  "lifecycle": "in_development",
   "initialRepositoryVisibility": "private",
   "deliveryAccepted": false,
   "publicReleaseApproved": false
