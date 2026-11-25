@@ -1,0 +1,94 @@
+import { authenticate,context,sameOrigin } from '../../../../../lib/echo/auth';
+import { absent,insist,Problem,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
+import { boards,csvCell,detail,listPosts } from '../../../../../lib/echo/feedback-read';
+import { archive,comment,createPost,feedbackPreference,file,merge,triage,upload } from '../../../../../lib/echo/feedback-write';
+import { manager } from '../../../../../lib/echo/model';
+import { activity,boardGrants,changeBoard,changeMember,memberOptions,members,notices,publishRelease,releases,saveBoard,saveRelease } from '../../../../../lib/echo/workspace';
+
+type Params={ params:Promise<{workspace:string;resource?:string[]}> };
+const headers={ 'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff' };
+async function read(ctx:Context,parts:string[],query:URLSearchParams) {
+  const [resource,id,action]=parts;
+  if(parts.length>3) throw absent();
+  if(!resource) return {workspace:{slug:ctx.workspace.slug,name:ctx.workspace.name},viewer:ctx.viewer,boards:await boards(ctx)};
+  if(resource==='boards' && id && action==='grants') return boardGrants(ctx,id);
+  if(resource==='posts' && !action) {
+    const staffView=query.get('staff')==='1';
+    query.delete('staff');
+    return id?detail(ctx,id,staffView):listPosts(ctx,query,staffView?'staff':'portal');
+  }
+  if(resource==='release-options' && !id) {
+    insist(manager(requireUser(ctx).role));
+    return listPosts(ctx,query,'release-options');
+  }
+  if(resource==='roadmap' && !id) return listPosts(ctx,query,'roadmap');
+  if(resource==='releases' && !action) return releases(ctx,id,query.get('staff')==='1');
+  if(resource==='staff' && !id) return memberOptions(ctx);
+  if(resource==='members' && !id) return members(ctx,query);
+  if(resource==='files' && id && !action) return file(ctx,id,false);
+  if(resource==='notices' && !id) return notices(ctx);
+  if(resource==='activity' && !id) return activity(ctx,query);
+  if(resource==='export' && !id) {
+    insist(manager(requireUser(ctx).role));
+    const {posts}=await listPosts(ctx,query,'export');
+    const rows=[['Title','Details','Board','Category','Status','Votes','Comments','Author','Created'],
+      ...posts.map(post=>[post.title,post.body,post.board,post.category,post.status,post.votes,post.comments,post.author,post.created_at])];
+    return new Response(rows.map(row=>row.map(csvCell).join(',')).join('\r\n')+'\r\n',
+      {headers:{...headers,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="echo-feedback.csv"'}});
+  }
+  throw absent();
+}
+async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
+  const [resource,id,action,child]=parts;
+  if(parts.length>4) throw absent();
+  if(resource==='auth' && id && !action && req.method==='POST') return authenticate(ctx,req,id,value);
+  requireUser(ctx);
+  if(resource==='posts') {
+    if(!id && req.method==='POST') return createPost(ctx,value);
+    if(id && req.method==='POST') {
+      switch(action) {
+        case 'vote': case 'follow': if(!child) return feedbackPreference(ctx,id,action,value); break;
+        case 'comments': return comment(ctx,id,child,value);
+        case 'triage': if(!child) return triage(ctx,id,value); break;
+        case 'merge': case 'unmerge': if(!child) return merge(ctx,id,value,action==='unmerge'); break;
+        case 'archive': if(!child) return archive(ctx,id,value); break;
+        case 'files': if(!child) return upload(ctx,id,value); break;
+      }
+    }
+  }
+  if(resource==='boards' && req.method==='POST' && !child) {
+    if(!action) return saveBoard(ctx,id,value);
+    if(id && (action==='categories'||action==='grants')) return changeBoard(ctx,id,action,value);
+  }
+  if(resource==='releases' && req.method==='POST' && !child) {
+    if(!action) return saveRelease(ctx,id,value);
+    if(id && action==='publication') return publishRelease(ctx,id,value);
+  }
+  if(resource==='members' && req.method==='POST' && id && !action) return changeMember(ctx,id,value);
+  if(resource==='notices' && req.method==='POST' && id && !action) return notices(ctx,id);
+  if(resource==='files' && req.method==='DELETE' && id && !action) return file(ctx,id,true);
+  throw absent();
+}
+async function handle(req:Request,params:Params,mutate:boolean) {
+  try {
+    const {workspace,resource:parts=[]}=await params.params;
+    validate(slug,workspace);
+    if(mutate) sameOrigin(req);
+    const large=parts[0]==='posts' && parts[2]==='files';
+    const body=mutate && req.method!=='DELETE'?await readBody(req,large?2_820_000:32768):undefined;
+    const result=await transaction(mutate,async db=>{
+      const ctx=await context(db,workspace,req,mutate);
+      return mutate?write(ctx,req,parts,body):read(ctx,parts,new URL(req.url).searchParams);
+    });
+    return result instanceof Response?result:Response.json(result,{headers});
+  } catch(error) {
+    if(error instanceof Problem) return Response.json({error:error.message},{status:error.status,headers});
+    const code=typeof error==='object' && error!==null && 'code' in error?error.code:undefined;
+    if(code==='23505') return Response.json({error:'That name or slug is already in use. Choose another.'},{status:409,headers});
+    console.error('Echo request failed',code??(error instanceof Error?error.name:'unknown'));
+    return Response.json({error:'The workspace could not complete this request. Try again.'},{status:503,headers});
+  }
+}
+export const GET=(req:Request,params:Params)=>handle(req,params,false);
+export const POST=(req:Request,params:Params)=>handle(req,params,true);
+export const DELETE=(req:Request,params:Params)=>handle(req,params,true);

@@ -1,0 +1,42 @@
+export const statuses = ['open', 'review', 'planned', 'progress', 'complete', 'closed'] as const;
+export const audiences = ['public', 'staff', 'custom'] as const;
+export const roles = ['admin', 'manager', 'contributor', 'customer'] as const;
+export const priorities = ['low', 'normal', 'high'] as const;
+export const releaseKinds = ['new', 'improved', 'fixed'] as const;
+export const statusNames: Record<Status, string> = {
+  open: 'Open', review: 'Under review', planned: 'Planned', progress: 'In progress', complete: 'Complete', closed: 'Closed',
+};
+export const pageSize = 12;
+
+export type Status = typeof statuses[number];
+export type Audience = typeof audiences[number];
+export type Role = typeof roles[number];
+export type Priority = typeof priorities[number];
+export type ReleaseKind = typeof releaseKinds[number];
+export type Viewer = { id: string; name: string; role: Role };
+export type Category = { id: string; name: string };
+export type Board = {
+  id: string; slug: string; name: string; description: string; audience: Audience;
+  version: number; categories: Category[]; total: number;
+};
+export type Post = {
+  id: string; board_id: string; board: string; board_slug: string; title: string; body: string;
+  category_id: string | null; category: string | null; status: Status; created_at: string; status_at: string;
+  author: string; author_id: string; votes: number; comments: number; voted: boolean; following: boolean;
+  version: number; archived?: boolean; owner_id?: string | null; owner?: string | null;
+  priority?: Priority; tags?: string[];
+};
+export type Comment = {
+  id: string; post_id: string; author_id: string; author: string; body: string; parent_id: string | null;
+  internal?: boolean; created_at: string; edited_at: string | null; version: number;
+};
+export type Attachment = { id: string; name: string; mime: string; author_id: string; size: number };
+export type Release = {
+  id: string; title: string; body: string; kind: ReleaseKind; labels: string[]; published_at: string | null;
+  version: number; links: { id: string; title: string }[];
+};
+export type Member = Viewer & { email: string; active: boolean; version: number };
+export type Notice = { id: string; post_id: string; title: string; event: 'status' | 'comment' | 'assignment'; created_at: string; read_at: string | null };
+export type Activity = { id: string; actor: string; action: string; at: string; subject_id: string };
+export const staff = (role?: Role) => role === 'admin' || role === 'manager' || role === 'contributor';
+export const manager = (role?: Role) => role === 'admin' || role === 'manager';

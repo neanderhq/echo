@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { chromium, expect } from '@playwright/test';
+import { demoPassword } from './check-feedback.mjs';
+
+const desktop={width:1440,height:900};
+const phone={width:375,height:812};
+const output='test-results';
+const nonce=()=>randomUUID().slice(0,8);
+const dialog=(page)=>page.getByRole('dialog');
+
+async function checkWidth(page){
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'page exceeds the viewport');
+  if(await dialog(page).count())assert(await dialog(page).evaluate(el=>el.scrollWidth<=el.clientWidth+1),'dialog content exceeds its width');
+}
+async function signIn(page,email){
+  await page.getByRole('button',{name:'Sign in',exact:true}).first().click();
+  const modal=dialog(page);
+  await modal.getByLabel('Email').fill(email);
+  await modal.getByLabel('Password').fill(demoPassword);
+  await modal.getByRole('button',{name:'Sign in',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();
+}
+async function capture(page,name) {
+  await checkWidth(page);
+  await page.screenshot({path:`${output}/${name}.png`});
+}
+async function goto(page,origin,path=''){
+  await page.goto(origin+'/w/lumen'+path);
+  await expect(page.getByRole('main')).toBeVisible();
+}
+async function focusWithin(page,locator,max=65){
+  for(let i=0;i<max;i++){
+    if(await locator.evaluate(node=>node===document.activeElement))return;
+    await page.keyboard.press('Tab');
+  }
+  throw new Error('Could not reach a required control using Tab.');
+}
+async function activate(page,locator,key='Enter'){
+  await focusWithin(page,locator);
+  await page.keyboard.press(key);
+}
+async function type(page,locator,value){
+  await focusWithin(page,locator);
+  await page.keyboard.type(value);
+}
+
+export async function checkBrowser(origin) {
+  await mkdir(output,{recursive:true});
+  const browser=await chromium.launch({headless:true});
+  const errors=[];
+  const track=page=>{
+    page.setDefaultTimeout(9000);
+    page.on('pageerror',err=>errors.push(err.message));
+  };
+  try {
+    const publicContext=await browser.newContext({viewport:desktop});
+    const portal=await publicContext.newPage();
+    track(portal);
+    await goto(portal,origin);
+    await expect(portal.getByRole('heading',{name:'Help shape what’s next.'})).toBeVisible();
+    await expect(portal.getByRole('link',{name:'A calmer notifications inbox'})).toBeVisible();
+    await capture(portal,'portal-desktop');
+    await portal.getByRole('button',{name:'New post'}).click();
+    await expect(dialog(portal).getByRole('heading',{name:'Sign in to Echo'})).toBeVisible();
+    await portal.keyboard.press('Escape');
+    await expect(portal.getByRole('button',{name:'New post'})).toBeFocused();
+    await portal.getByRole('link',{name:'Roadmap',exact:true}).click();
+    await expect(portal.getByText('What we’re working on')).toBeVisible();
+    await expect(portal.getByRole('link',{name:'Printable weekly overview'})).toBeVisible();
+    await capture(portal,'roadmap-desktop');
+    await portal.getByRole('link',{name:'Changelog',exact:true}).click();
+    await expect(portal.getByRole('link',{name:'Deadlines in your local time'})).toBeVisible();
+    await capture(portal,'changelog-desktop');
+    await publicContext.close();
+
+    const customerContext=await browser.newContext({viewport:phone,isMobile:true,hasTouch:true});
+    const customer=await customerContext.newPage();
+    track(customer);
+    await goto(customer,origin);
+    await signIn(customer,'alex@customer.example');
+    const title='Phone feedback '+nonce();
+    await customer.getByRole('button',{name:'New post'}).click();
+    let modal=dialog(customer);
+    await modal.getByRole('combobox',{name:'Board',exact:true}).selectOption({label:'Feature requests'});
+    await modal.getByLabel('Title',{exact:true}).fill('    ');
+    await modal.getByLabel('Details').fill('A full explanation to exercise the server-side title validation.');
+    await modal.getByRole('button',{name:'Create post'}).click();
+    await expect(modal.getByRole('alert')).toContainText('Title');
+    await expect(modal.getByLabel('Details')).toHaveValue('A full explanation to exercise the server-side title validation.');
+    await capture(customer,'phone-validation');
+    await modal.getByLabel('Title',{exact:true}).fill(title);
+    await modal.getByRole('button',{name:'Create post'}).click();
+    await expect(customer.getByRole('heading',{name:title})).toBeVisible();
+    await expect(customer.getByRole('button',{name:'Remove vote for '+title+', 1 votes'})).toBeVisible();
+    await customer.getByRole('button',{name:'Remove vote for '+title+', 1 votes'}).click();
+    await customer.getByRole('button',{name:'Vote for '+title+', 0 votes'}).click();
+    await customer.getByLabel('Your comment').fill('Confirmed on a phone viewport.');
+    await customer.getByRole('button',{name:'Post comment',exact:true}).click();
+    await expect(customer.getByText('Confirmed on a phone viewport.')).toBeVisible();
+    await customer.reload();
+    await expect(customer.getByText('Confirmed on a phone viewport.')).toBeVisible();
+    await expect(customer.getByRole('button',{name:'Remove vote for '+title+', 1 votes'})).toBeVisible();
+    await capture(customer,'phone-feedback');
+    console.log('PASS public-phone');
+    const phonePostURL=customer.url();
+    await customerContext.close();
+
+    const kbPublic=await browser.newContext({viewport:desktop});
+    const keyboard=await kbPublic.newPage();
+    track(keyboard);
+    await goto(keyboard,origin);
+    await signIn(keyboard,'alex@customer.example');
+    const keyboardTitle='Keyboard feedback '+nonce();
+    await activate(keyboard,keyboard.getByRole('button',{name:'New post'}));
+    modal=dialog(keyboard);
+    await type(keyboard,modal.getByLabel('Title',{exact:true}),keyboardTitle);
+    await type(keyboard,modal.getByLabel('Details'),'Created with keyboard navigation and a visible focus indicator.');
+    await activate(keyboard,modal.getByRole('button',{name:'Create post'}));
+    await expect(keyboard.getByRole('heading',{name:keyboardTitle})).toBeVisible();
+    await type(keyboard,keyboard.getByLabel('Your comment'),'Keyboard comment persisted.');
+    await activate(keyboard,keyboard.getByRole('button',{name:'Post comment',exact:true}));
+    await expect(keyboard.getByText('Keyboard comment persisted.')).toBeVisible();
+    await activate(keyboard,keyboard.getByRole('link',{name:'Back to feedback'}));
+    const search=keyboard.getByRole('searchbox',{name:'Search feedback'});
+    await type(keyboard,search,keyboardTitle);
+    await keyboard.keyboard.press('Enter');
+    await expect(keyboard.getByText('1 result for')).toBeVisible();
+    await expect(keyboard.getByRole('link',{name:keyboardTitle})).toBeVisible();
+    await focusWithin(keyboard,keyboard.getByRole('link',{name:keyboardTitle}));
+    assert(await keyboard.getByRole('link',{name:keyboardTitle}).evaluate(el=>getComputedStyle(el).outlineStyle==='solid'));
+    await capture(keyboard,'keyboard-focus');
+    await focusWithin(keyboard,search);
+    await keyboard.keyboard.press('End');
+    await keyboard.keyboard.type(' unmatched');
+    await keyboard.keyboard.press('Enter');
+    await expect(keyboard.getByRole('heading',{name:'No matching feedback'})).toBeVisible();
+    await capture(keyboard,'portal-empty');
+    console.log('PASS keyboard-public');
+    await kbPublic.close();
+
+    const adminContext=await browser.newContext({viewport:phone,isMobile:true,hasTouch:true});
+    const staff=await adminContext.newPage();
+    track(staff);
+    await goto(staff,origin,'/staff');
+    await expect(staff.getByRole('heading',{name:'Staff access required'})).toBeVisible();
+    await signIn(staff,'admin@lumen.example');
+    await expect(staff.getByRole('heading',{name:'Feedback inbox'})).toBeVisible();
+    await checkWidth(staff);
+    const postId=phonePostURL.split('/').at(-1);
+    await goto(staff,origin,'/staff/post/'+postId);
+    await staff.getByRole('button',{name:'Edit triage'}).click();
+    modal=dialog(staff);
+    await modal.getByLabel('Status').selectOption('planned');
+    await modal.getByLabel('Priority').selectOption('high');
+    await modal.getByLabel('Internal tags').fill('Phone dashboard');
+    await capture(staff,'phone-triage');
+    await modal.getByRole('button',{name:'Save triage'}).click();
+    await expect(staff.getByText('Phone dashboard')).toBeVisible();
+    await staff.getByRole('button',{name:'Merge duplicate'}).click();
+    modal=dialog(staff);
+    await modal.getByLabel('Find a post').fill('Printable weekly');
+    await modal.getByRole('button',{name:'Search',exact:true}).click();
+    await expect(modal.getByRole('option',{name:'Printable weekly overview',exact:true})).toBeAttached();
+    await modal.getByLabel('Keep this post').selectOption({label:'Printable weekly overview'});
+    await modal.getByRole('button',{name:'Confirm merge'}).click();
+    await expect(staff.getByRole('heading',{name:'Printable weekly overview'})).toBeVisible();
+    await staff.getByRole('button',{name:'Unmerge '+title}).click();
+    await dialog(staff).getByRole('button',{name:'Confirm unmerge'}).click();
+    await expect(staff.getByRole('button',{name:'Unmerge '+title})).toHaveCount(0);
+    await expect(staff.getByText('Duplicate restored.')).toBeVisible();
+    await staff.getByRole('link',{name:'Releases',exact:true}).click();
+    const releaseTitle='Phone release '+nonce();
+    await staff.getByRole('button',{name:'New release'}).click();
+    modal=dialog(staff);
+    await modal.getByLabel('Release title').fill(releaseTitle);
+    await modal.getByLabel('Release notes').fill('This is a **verified** product update with a preview.');
+    await modal.getByRole('button',{name:'Preview',exact:true}).click();
+    await expect(modal.getByRole('heading',{name:releaseTitle})).toBeVisible();
+    await modal.getByRole('button',{name:'Edit',exact:true}).click();
+    await modal.getByRole('button',{name:'Save draft'}).click();
+    await staff.getByRole('button',{name:'Publish '+releaseTitle}).click();
+    await dialog(staff).getByRole('button',{name:'Publish now'}).click();
+    await expect(staff.getByText('Release published.')).toBeVisible();
+    await capture(staff,'phone-releases');
+    console.log('PASS staff-phone');
+
+    const desktopStaff=await browser.newContext({viewport:desktop});
+    const operator=await desktopStaff.newPage();
+    track(operator);
+    await goto(operator,origin,'/staff');
+    await signIn(operator,'admin@lumen.example');
+    await expect(operator.getByRole('link',{name:'A calmer notifications inbox'})).toBeVisible();
+    await capture(operator,'staff-desktop');
+    await type(operator,operator.getByRole('searchbox',{name:'Search feedback'}),title);
+    await operator.keyboard.press('Enter');
+    await expect(operator.getByRole('link',{name:title,exact:true})).toBeVisible();
+    await activate(operator,operator.getByRole('link',{name:title,exact:true}));
+    await activate(operator,operator.getByRole('button',{name:'Edit triage'}));
+    modal=dialog(operator);
+    await focusWithin(operator,modal.getByLabel('Status'));
+    await operator.keyboard.press('i');
+    await expect(modal.getByLabel('Status')).toHaveValue('progress');
+    await activate(operator,modal.getByRole('button',{name:'Save triage'}));
+    await expect(operator.getByRole('dialog')).toHaveCount(0);
+    await expect(operator.getByRole('button',{name:'Edit triage'})).toBeFocused();
+    await expect(operator.getByRole('main').getByText('In progress',{exact:true})).toBeVisible();
+    await activate(operator,operator.getByRole('link',{name:'Releases',exact:true}));
+    await activate(operator,operator.getByRole('button',{name:'New release'}));
+    modal=dialog(operator);
+    const keyboardRelease='Keyboard release '+nonce();
+    await type(operator,modal.getByLabel('Release title'),keyboardRelease);
+    await type(operator,modal.getByLabel('Release notes'),'Release written and saved using the keyboard.');
+    await activate(operator,modal.getByRole('button',{name:'Save draft'}));
+    await expect(operator.getByRole('button',{name:'New release'})).toBeFocused();
+    await activate(operator,operator.getByRole('button',{name:'Publish '+keyboardRelease}));
+    await activate(operator,dialog(operator).getByRole('button',{name:'Publish now'}));
+    await expect(operator.getByText('Release published.')).toBeVisible();
+    await capture(operator,'staff-releases');
+    await activate(operator,operator.getByRole('link',{name:'Boards',exact:true}));
+    const boardButton=operator.getByRole('button',{name:'New board'});
+    await activate(operator,boardButton);
+    modal=dialog(operator);
+    await focusWithin(operator,modal.getByRole('button',{name:'Save board'}));
+    await operator.keyboard.press('Tab');
+    if(!await modal.evaluate(el=>el.contains(document.activeElement))) await operator.keyboard.press('Tab');
+    assert(await modal.evaluate(el=>el.contains(document.activeElement)),'native dialog focus did not return to its controls');
+    await operator.keyboard.press('Escape');
+    await expect(boardButton).toBeFocused();
+    await activate(operator,boardButton);
+    modal=dialog(operator);
+    const boardTitle='Keyboard board '+nonce();
+    await type(operator,modal.getByLabel('Name',{exact:true}),boardTitle);
+    await activate(operator,modal.getByRole('button',{name:'Save board'}));
+    await expect(operator.getByRole('heading',{name:boardTitle})).toBeVisible();
+    await capture(operator,'staff-boards');
+    await activate(operator,operator.getByRole('link',{name:'People',exact:true}));
+    await expect(operator.getByText('200 members')).toBeVisible();
+    const memberSearch=operator.getByRole('searchbox',{name:'Search people'});
+    await type(operator,memberSearch,'Sam Rivera');
+    await operator.keyboard.press('Enter');
+    const edit=operator.getByRole('button',{name:'Edit Sam Rivera'});
+    await activate(operator,edit);
+    await operator.keyboard.press('Escape');
+    await expect(edit).toBeFocused();
+    await activate(operator,edit);
+    modal=dialog(operator);
+    await focusWithin(operator,modal.getByLabel('Role'));
+    await operator.keyboard.press('m');
+    await expect(modal.getByLabel('Role')).toHaveValue('manager');
+    await activate(operator,modal.getByRole('button',{name:'Save member'}));
+    await expect(operator.getByText('manager',{exact:true})).toBeVisible();
+    await expect(edit).toBeFocused();
+    await capture(operator,'staff-people');
+    console.log('PASS keyboard-staff');
+
+    const stale=await browser.newContext({viewport:desktop});
+    const second=await stale.newPage();
+    track(second);
+    await goto(second,origin,'/staff/post/'+postId);
+    await signIn(second,'admin@lumen.example');
+    await goto(operator,origin,'/staff/post/'+postId);
+    await operator.getByRole('button',{name:'Edit triage'}).click();
+    await second.getByRole('button',{name:'Edit triage'}).click();
+    await dialog(second).getByLabel('Internal tags').fill('Winner');
+    await dialog(second).getByRole('button',{name:'Save triage'}).click();
+    await expect(second.getByText('Winner')).toBeVisible();
+    await dialog(operator).getByLabel('Internal tags').fill('Unsaved conflict text');
+    await dialog(operator).getByRole('button',{name:'Save triage'}).click();
+    await expect(dialog(operator).getByRole('alert')).toContainText('Your input is still here');
+    await expect(dialog(operator).getByLabel('Internal tags')).toHaveValue('Unsaved conflict text');
+    await capture(operator,'staff-conflict');
+    await operator.keyboard.press('Escape');
+    await expect(operator.getByRole('button',{name:'Edit triage'})).toBeFocused();
+    await expect(operator.getByText('Winner',{exact:true})).toBeVisible();
+    await activate(operator,operator.getByRole('button',{name:'Edit triage'}));
+    await expect(dialog(operator).getByLabel('Internal tags')).toHaveValue('Winner');
+    await operator.keyboard.press('Escape');
+    assert.deepEqual(errors,[]);
+    console.log('PASS rendered empty, validation, denial, success and stale-conflict states');
+    await adminContext.close();
+    return {postId, title};
+  } finally { await browser.close(); }
+}

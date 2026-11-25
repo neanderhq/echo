@@ -1,74 +1,73 @@
-# Neander App Starter
+# Echo
 
-Private GitHub template for new Neander projects.
-The starting source is a minimal Next.js/React/TypeScript shell and health route.
+Echo is a customer feedback workspace. Customers can submit requests, vote,
+follow and discuss them. Product staff can assign and organize ideas, merge
+duplicates, share a roadmap and publish release notes.
 
-## Development
+## Run locally
 
-Use Node **24.22.3** and pnpm **11.18.0** (`mise.toml`).
-
-```sh
-pnpm install --frozen-lockfile
-pnpm dev
-```
-
-Open http://localhost:3000. Application source is in `app/`; the display name is in
-`project.json`. No credentials or external services are needed for the shell.
-Put real local environment values in ignored `.env.local`.
-
-## Checks
+Use Node **24.22.3** and pnpm **11.18.0** from `mise.toml`. Set `DATABASE_URL`
+to a disposable PostgreSQL database. `ECHO_APP_ORIGIN` is the exact browser origin
+and defaults to the request origin for direct local access.
 
 ```sh
-pnpm verify
-pnpm audit --prod --audit-level high
-pnpm exec playwright install chromium
-docker build -f .neander/Dockerfile -t neander-app-starter:ci .
-python3 scripts/test_entrypoint.py
-pnpm test:production
+mise exec -- pnpm install --frozen-lockfile
+mise exec -- pnpm db:migrate
+mise exec -- pnpm db:seed
+mise exec -- pnpm dev
 ```
 
-CI runs `policy`, `app` and `production` on pull requests and main pushes. These
-cover types, lint, the health contract, repository policy, production build,
-container entrypoint and browser smoke tests. See [coverage](docs/testing.md).
-Add tests for application behavior as it is implemented.
+Set `ECHO_DEMO_PASSWORD` in the environment before seeding. The seed creates Lumen
+Labs with 200 fictional staff and 40 fictional customers. Sign in with
+`admin@lumen.example`, `maya@lumen.example`, `sam@lumen.example` or
+`alex@customer.example` and the password you supplied. Directory-only sample
+members have no login credentials. Running the seed again preserves subsequent
+edits. Use sample data only in a disposable instance.
 
-## Deployment and contributions
+For a fresh non-demo workspace, run `pnpm db:bootstrap` once after migrations,
+with `ECHO_WORKSPACE_SLUG`, `ECHO_WORKSPACE_NAME`, `ECHO_ADMIN_EMAIL`,
+`ECHO_ADMIN_NAME` and a unique `ECHO_ADMIN_PASSWORD` in the operator environment.
+The configured workspace slug determines the root redirect. Reassign roles from
+People. Customer signup is offered on public boards and creates a customer
+membership, without any authority based on a name or email domain. Private and
+custom boards require active staff membership or an explicit custom board grant.
 
-`.neander/compose.yaml` and `.neander/Dockerfile` define normal Neander Publish.
-Work in feature branches and submit PRs; `main` requires passing CI and resolved
-review conversations. Independent, code-owner and last-push approvals are not
-required. Neander's current Publish flow can push to `main`, so verify it works
-from a verified main revision without bypassing branch protection.
+## Feedback workflow
 
-This repository remains private. Public release is a maintainer action after
-acceptance; see [release procedure](docs/acceptance.md).
+- The portal lists readable boards and allows searching, filters, pagination,
+  votes, follows, comments, and uploads. Attachments support PNG, JPEG, PDF or
+  UTF-8 text up to 2 MiB, with up to eight attachments per post.
+- Contributors can read staff boards and post internal notes. Managers and
+  administrators can triage, archive, merge and publish releases. Administrators
+  manage boards, categories, individual grants and team access.
+- A duplicate merge keeps original comments and votes. The destination shows
+  each voter once, and unmerge returns original contributions. Votes changed
+  during a merge apply to the combined discussion while it exists. Archive
+  preserves feedback and removes it from public surfaces.
+- The roadmap shows permitted ideas in four status columns. Release drafts
+  stay in the staff workspace until publication. The public changelog includes
+  public linked feedback and removes an entry when it is unpublished.
+- Notifications are delivered in Echo. External email, SSO and integration
+  providers are outside this release.
 
-## Layout
+## Verification and operation
 
-- `app/`: framework shell and `/api/health`.
-- `.github/`: CI, CODEOWNERS and PR checklist.
-- `.neander/`: deployment recipe, Dockerfile and entrypoint.
-- `scripts/`, `tests/`: verification and repository setup tools.
-- `docs/`: technical setup, verification and source provenance.
-
-Third-party packages retain their licenses. No open-source license is supplied
-for this private repository; review licensing before public release. Source
-provenance is recorded in [starter-provenance.json](docs/starter-provenance.json).
-
-## Create a private project
-
-From this starter checkout, a maintainer with GitHub access and a configured Git
-identity runs:
+Run `mise exec -- pnpm verify` for type, lint, policy and build checks. The
+production check creates an isolated database and runs the built application
+container. It covers real database changes, multiple roles, API errors, browser
+journeys, phone and keyboard use, seed replay and container restart.
 
 ```sh
-python3 scripts/repository.py create \
-  --repo neanderhq/your-project \
-  --title 'Your Project'
+mise exec -- pnpm exec playwright install chromium
+docker build -f .neander/Dockerfile -t echo:local .
+mise exec -- pnpm test:production
 ```
 
-The tool creates a private repository, initializes its name/provenance and applies
-required CI and branch settings with zero required approvals. CODEOWNERS contains
-no owner rules, so new clone PRs do not automatically request anyone's review.
-Setup rejects active CODEOWNERS rules. The tool does not invite collaborators.
-Verify green CI and the intended account's Neander repository access before handoff. See
-[technical kickoff](docs/kickoff.md). The reusable starter itself stays private.
+The runtime uses `.neander/compose.yaml`. A configured PostgreSQL database must
+be migrated and initialized explicitly before first use. The same image can run
+`node scripts/migrate.mjs` and `node scripts/seed.mjs --bootstrap` as operator
+jobs with the appropriate database authority. The website process does not
+migrate, seed or request credentials at startup. Keep database and bootstrap
+credentials in the appropriate secret environment. Use a restricted runtime role
+and a separate migration role when operating the app. GitHub settings and
+required checks follow [technical kickoff](docs/kickoff.md).

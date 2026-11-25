@@ -1,0 +1,215 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { absent,audit,current,insist,one,Problem,requireUser,uuid,validate,version,word,type Context } from './db';
+import { canonical,getBoard,postRecord,type PostRecord } from './feedback-read';
+import { priorities,staff,manager,statuses } from './model';
+
+async function categoryOn(ctx: Context, board: string, category: string | null) {
+  if (category && !await one(ctx.db,'SELECT 1 FROM categories WHERE board_id=$1 AND id=$2',[board,category])) {
+    throw new Problem(400,'Choose a category from this board.');
+  }
+}
+type Event = 'status'|'comment'|'assignment';
+async function notify(ctx: Context, post: string, event: Event, recipient: string | null = null) {
+  await ctx.db.query(`
+    INSERT INTO notifications(workspace_id,account_id,post_id,event)
+    SELECT $1,m.account_id,p.id,$4
+    FROM posts p JOIN boards b ON b.id=p.board_id
+    JOIN memberships m ON m.workspace_id=p.workspace_id
+    WHERE p.id=$2 AND p.workspace_id=$1 AND m.active AND m.account_id<>$3
+      AND (b.audience='public' OR m.role<>'customer' OR
+          (b.audience='custom' AND EXISTS(SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=m.account_id)))
+      AND CASE WHEN $4='assignment' THEN m.account_id=$5
+        ELSE EXISTS(SELECT 1 FROM follows f JOIN posts related ON related.id=f.post_id
+          WHERE (related.id=p.id OR related.merged_into=p.id) AND f.account_id=m.account_id) END
+  `,[ctx.workspace.id,post,requireUser(ctx).id,event,recipient]);
+}
+const createPostInput = z.object({
+  board:uuid, title:word('Title',120,4), body:word('Details',6000,10),
+  category:uuid.nullable(), key:uuid,
+}).strict();
+export async function createPost(ctx: Context, value: unknown) {
+  const user=requireUser(ctx), input=validate(createPostInput,value);
+  await getBoard(ctx,input.board);
+  const fingerprint=createHash('sha256').update(JSON.stringify([input.board,input.title,input.body,input.category])).digest('hex');
+  const prior=await one<{post_id:string;fingerprint:string}>(ctx.db,
+    'SELECT post_id,fingerprint FROM post_requests WHERE workspace_id=$1 AND account_id=$2 AND request_key=$3',[ctx.workspace.id,user.id,input.key]);
+  if (prior) {
+    if (prior.fingerprint!==fingerprint) throw new Problem(409,'This submission key was already used for different feedback.');
+    return {id:prior.post_id,replayed:true};
+  }
+  await categoryOn(ctx,input.board,input.category);
+  const post=await one<{id:string}>(ctx.db,`
+    INSERT INTO posts(workspace_id,board_id,author_id,category_id,title,body) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id
+  `,[ctx.workspace.id,input.board,user.id,input.category,input.title,input.body]);
+  if (!post) throw new Error('Post insert returned no record.');
+  await ctx.db.query('INSERT INTO votes VALUES($1,$2)',[post.id,user.id]);
+  await ctx.db.query('INSERT INTO follows VALUES($1,$2)',[post.id,user.id]);
+  await ctx.db.query('INSERT INTO post_requests VALUES($1,$2,$3,$4,$5)',[ctx.workspace.id,user.id,input.key,fingerprint,post.id]);
+  if (staff(user.role)) await audit(ctx,'Created feedback',post.id);
+  return {id:post.id,replayed:false};
+}
+const desired = z.object({active:z.boolean()}).strict();
+export async function feedbackPreference(ctx: Context,id:string,kind:'vote'|'follow',value:unknown) {
+  const user=requireUser(ctx), post=await canonical(ctx,id), input=validate(desired,value);
+  if (kind==='follow') {
+    if (input.active) await ctx.db.query('INSERT INTO follows VALUES($1,$2) ON CONFLICT DO NOTHING',[post.id,user.id]);
+    else await ctx.db.query('DELETE FROM follows WHERE post_id=$1 AND account_id=$2',[post.id,user.id]);
+  } else if (await one(ctx.db,'SELECT 1 FROM posts WHERE merged_into=$1 LIMIT 1',[post.id])) {
+    await ctx.db.query(`INSERT INTO merge_ballots VALUES($1,$2,$3)
+      ON CONFLICT(post_id,account_id) DO UPDATE SET voted=excluded.voted`,[post.id,user.id,input.active]);
+  } else if (input.active) await ctx.db.query('INSERT INTO votes VALUES($1,$2) ON CONFLICT DO NOTHING',[post.id,user.id]);
+  else await ctx.db.query('DELETE FROM votes WHERE post_id=$1 AND account_id=$2',[post.id,user.id]);
+  return {active:input.active};
+}
+const addComment = z.object({body:word('Comment',3000),parent:uuid.nullable(),internal:z.boolean()}).strict();
+const editComment = z.object({body:word('Comment',3000),version}).strict();
+export async function comment(ctx:Context,id:string,commentId:string|undefined,value:unknown) {
+  const user=requireUser(ctx), post=await canonical(ctx,id);
+  if (commentId) {
+    const input=validate(editComment,value);
+    const existing=await one<{id:string;author_id:string;internal:boolean;version:number}>(ctx.db,`
+      SELECT c.id,c.author_id,c.internal,c.version FROM comments c JOIN posts p ON p.id=c.post_id
+      WHERE c.id=$1 AND (p.id=$2 OR p.merged_into=$2)
+    `,[validate(uuid,commentId),post.id]);
+    if (!existing || existing.internal && !staff(user.role)) throw absent();
+    insist(existing.author_id===user.id || manager(user.role));
+    current(existing.version,input.version);
+    await ctx.db.query('UPDATE comments SET body=$2,version=version+1,edited_at=now() WHERE id=$1',[existing.id,input.body]);
+    if(staff(user.role)) await audit(ctx,'Edited discussion',post.id);
+    return {id:existing.id};
+  }
+  const input=validate(addComment,value);
+  if(input.internal) insist(staff(user.role));
+  let discussionPost = post.id;
+  if (input.parent) {
+    const parent=await one<{internal:boolean;parent_id:string|null;post_id:string}>(ctx.db,`
+      SELECT c.internal,c.parent_id,c.post_id FROM comments c JOIN posts p ON p.id=c.post_id
+      WHERE c.id=$1 AND (p.id=$2 OR p.merged_into=$2)
+    `,[input.parent,post.id]);
+    if(!parent || parent.internal!==input.internal || parent.parent_id) throw new Problem(400,'Reply to an available top-level comment with the same visibility.');
+    discussionPost = parent.post_id;
+  }
+  const saved=await one<{id:string}>(ctx.db,`
+    INSERT INTO comments(post_id,author_id,parent_id,body,internal) VALUES($1,$2,$3,$4,$5) RETURNING id
+  `,[discussionPost,user.id,input.parent,input.body,input.internal]);
+  if(!input.internal) await notify(ctx,post.id,'comment');
+  if(staff(user.role)) await audit(ctx,input.internal?'Added internal note':'Added public comment',post.id);
+  return saved;
+}
+const triageInput=z.object({
+  version,status:z.enum(statuses),priority:z.enum(priorities),owner:uuid.nullable(),category:uuid.nullable(),
+  tags:z.array(word('Tag',30)).max(12),
+}).strict();
+async function activeCanonical(ctx:Context,id:string) {
+  const post=await postRecord(ctx,id);
+  if(post.merged_into) throw new Problem(409,'Open the canonical post before making this change.');
+  return post;
+}
+export async function triage(ctx:Context,id:string,value:unknown) {
+  insist(manager(requireUser(ctx).role));
+  const post=await activeCanonical(ctx,id), input=validate(triageInput,value);
+  current(post.version,input.version);
+  await categoryOn(ctx,post.board_id,input.category);
+  if(input.owner && !await one(ctx.db,"SELECT 1 FROM memberships WHERE workspace_id=$1 AND account_id=$2 AND active AND role<>'customer'",[ctx.workspace.id,input.owner])) {
+    throw new Problem(400,'Choose an active staff owner from this workspace.');
+  }
+  const tags=[...new Set(input.tags)];
+  await ctx.db.query(`
+    UPDATE posts SET status=$2,priority=$3,owner_id=$4,category_id=$5,tags=$6,version=version+1,
+    status_at=CASE WHEN status<>$2 THEN now() ELSE status_at END WHERE id=$1
+  `,[post.id,input.status,input.priority,input.owner,input.category,tags]);
+  if(post.status!==input.status) await notify(ctx,post.id,'status');
+  if(input.owner && post.owner_id!==input.owner) await notify(ctx,post.id,'assignment',input.owner);
+  await audit(ctx,'Updated feedback triage',post.id);
+  return {id:post.id};
+}
+
+const mergeInput=z.object({target:uuid,version,targetVersion:version}).strict();
+export async function merge(ctx:Context,id:string,value:unknown,undo=false) {
+  insist(manager(requireUser(ctx).role));
+  const input=validate(mergeInput,value);
+  const source=await postRecord(ctx,id), target=await postRecord(ctx,input.target);
+  if(source.id===target.id || source.board_id!==target.board_id || target.merged_into) throw new Problem(400,'Choose a different active canonical post on the same board.');
+  current(source.version,input.version);
+  current(target.version,input.targetVersion);
+  if (undo ? source.merged_into!==target.id : Boolean(source.merged_into)) throw new Problem(409,'This merge relationship changed.');
+  if (!undo && await one(ctx.db,'SELECT 1 FROM posts WHERE merged_into=$1 LIMIT 1',[source.id])) {
+    throw new Problem(409,'Unmerge this post’s duplicates before making it a source.');
+  }
+  await ctx.db.query('UPDATE posts SET merged_into=$2,version=version+1 WHERE id=$1',[source.id,undo?null:target.id]);
+  await ctx.db.query('UPDATE posts SET version=version+1 WHERE id=$1',[target.id]);
+  if (undo && !await one(ctx.db,'SELECT 1 FROM posts WHERE merged_into=$1 LIMIT 1',[target.id])) {
+    await ctx.db.query('DELETE FROM merge_ballots WHERE post_id=$1',[target.id]);
+  }
+  await audit(ctx,undo?'Unmerged duplicate feedback':'Merged duplicate feedback',source.id);
+  return {id:target.id};
+}
+const archiveInput=z.object({version,archived:z.boolean()}).strict();
+async function hasEngagement(ctx:Context,post:PostRecord) {
+  const engagement=await one<{exists:boolean}>(ctx.db,`
+    SELECT EXISTS(SELECT 1 FROM votes WHERE post_id=$1 AND account_id<>$2)
+      OR EXISTS(SELECT 1 FROM comments WHERE post_id=$1 AND author_id<>$2 AND NOT internal)
+      OR EXISTS(SELECT 1 FROM follows WHERE post_id=$1 AND account_id<>$2)
+      OR EXISTS(SELECT 1 FROM posts WHERE merged_into=$1) AS exists
+  `,[post.id,post.author_id]);
+  return Boolean(engagement?.exists);
+}
+export async function archive(ctx:Context,id:string,value:unknown) {
+  const user=requireUser(ctx), input=validate(archiveInput,value);
+  const post=await postRecord(ctx,id,manager(user.role));
+  if(post.merged_into) throw new Problem(409,'Unmerge this duplicate before archiving it.');
+  current(post.version,input.version);
+  if(!manager(user.role)) {
+    insist(user.id===post.author_id && input.archived && !post.archived);
+    if(await hasEngagement(ctx,post)) throw new Problem(409,'This post has other participation. Ask a workspace manager to archive it.');
+  }
+  await ctx.db.query('UPDATE posts SET archived=$2,version=version+1 WHERE id=$1',[post.id,input.archived]);
+  await audit(ctx,input.archived?'Archived feedback':'Restored feedback',post.id);
+  return {id:post.id};
+}
+
+const maxBytes=2*1024*1024;
+const attachment=z.object({name:word('Filename',120).refine(v=>!/[/\\\r\n]/.test(v),'Choose a filename without slashes.'),mime:z.enum(['image/png','image/jpeg','application/pdf','text/plain']),data:z.string().max(Math.ceil(maxBytes/3)*4).regex(/^[A-Za-z0-9+/]+={0,2}$/)}).strict();
+function matchesFile(bytes:Buffer,mime:string) {
+  if(mime==='image/png') return bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+  if(mime==='image/jpeg') return bytes.subarray(0,3).equals(Buffer.from([255,216,255]));
+  if(mime==='application/pdf') return bytes.subarray(0,5).toString('ascii')==='%PDF-';
+  try { return !new TextDecoder('utf-8',{fatal:true}).decode(bytes).includes('\0'); }
+  catch { return false; }
+}
+export async function upload(ctx:Context,id:string,value:unknown) {
+  const user=requireUser(ctx), post=await activeCanonical(ctx,id);
+  insist(post.author_id===user.id || staff(user.role));
+  const input=validate(attachment,value), bytes=Buffer.from(input.data,'base64');
+  if(!bytes.length || bytes.length>maxBytes || bytes.toString('base64')!==input.data || !matchesFile(bytes,input.mime)) {
+    throw new Problem(400,'Choose a valid PNG, JPEG, PDF or UTF-8 text file up to 2 MiB.');
+  }
+  const count=await one<{total:number}>(ctx.db,'SELECT count(*)::int total FROM attachments WHERE post_id=$1',[post.id]);
+  if((count?.total??0)>=8) throw new Problem(409,'This post already has eight attachments.');
+  return one<{id:string}>(ctx.db,'INSERT INTO attachments(post_id,author_id,name,mime,bytes) VALUES($1,$2,$3,$4,$5) RETURNING id',
+    [post.id,user.id,input.name,input.mime,bytes]);
+}
+export async function file(ctx:Context,id:string,remove:boolean) {
+  const info=await one<{post_id:string;author_id:string;name:string;mime:string}>(ctx.db,`
+    SELECT f.post_id,f.author_id,f.name,f.mime FROM attachments f JOIN posts p ON p.id=f.post_id
+    WHERE f.id=$1 AND p.workspace_id=$2
+  `,[validate(uuid,id),ctx.workspace.id]);
+  if(!info) throw absent();
+  const post=await canonical(ctx,info.post_id,false);
+  if(remove) {
+    const user=requireUser(ctx);
+    insist(user.id===info.author_id || manager(user.role));
+    await ctx.db.query('DELETE FROM attachments WHERE id=$1',[id]);
+    if(staff(user.role)) await audit(ctx,'Removed attachment',post.id);
+    return {id};
+  }
+  const payload=await one<{bytes:Buffer}>(ctx.db,'SELECT bytes FROM attachments WHERE id=$1',[id]);
+  if(!payload) throw absent();
+  const filename=encodeURIComponent(info.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
+  return new Response(Uint8Array.from(payload.bytes),{headers:{
+    'Content-Type':info.mime,'Content-Disposition':"attachment; filename*=UTF-8''"+filename,
+    'Content-Length':String(payload.bytes.length),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
+    'Content-Security-Policy':"default-src 'none'; sandbox",
+  }});
+}

@@ -1,0 +1,122 @@
+'use client';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useState,type FormEvent } from 'react';
+import { Activity, ArrowUpRight, Bell, BookOpen, Compass, LayoutGrid, LogIn, LogOut, MessageCircle, Radio, Shield, Users } from 'lucide-react';
+import { manager,staff,type Board,type Notice,type Viewer } from '../lib/echo/model';
+import {day,Empty,initials,Loading,Modal,NoticeBox,send,useAction,useData} from './echo-ui';
+import {PostList,Roadmap} from './echo-lists';
+import {PostDetail} from './echo-post';
+import {ActivityPage,BoardsSettings,PeopleSettings} from './echo-settings';
+import {PublicReleases,StaffReleases} from './echo-releases';
+
+type Bootstrap={workspace:{slug:string;name:string};viewer:Viewer|null;boards:Board[]};
+function Authentication({base,close,refresh}:{base:string;close:()=>void;refresh:()=>void}){
+  const [signup,setSignup]=useState(false);
+  const [name,setName]=useState('');
+  const [email,setEmail]=useState('');
+  const [password,setPassword]=useState('');
+  const action=useAction();
+  const save=async(e:FormEvent)=>{
+    e.preventDefault();
+    const data=await action.run(()=>send(base+'/auth/'+(signup?'signup':'login'),signup?{name,email,password}:{email,password}));
+    if(data){refresh();close();}
+  };
+  return <Modal title={signup?'Create an account':'Sign in to Echo'} description={signup?'Create a customer account to share feedback and vote.':'Sign in to vote, comment and follow updates.'} close={close}>
+    <form className="form-stack" onSubmit={save}>
+      {signup&&<label>Full name<input autoComplete="name" value={name} onChange={e=>setName(e.target.value)} maxLength={80} required/></label>}
+      <label>Email<input autoComplete="email" type="email" value={email} onChange={e=>setEmail(e.target.value)} required maxLength={254}/></label>
+      <label>Password<input type="password" autoComplete={signup?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} minLength={signup?12:undefined} maxLength={128} required/></label>
+      <NoticeBox error={action.error}/>
+      <button className="button primary" disabled={action.pending}>{signup?'Create customer account':'Sign in'}</button>
+      <button className="text-button" type="button" onClick={()=>{action.setError('');setSignup(!signup);}}>{signup?'Already have an account? Sign in':'New to Echo? Create an account'}</button>
+    </form>
+  </Modal>;
+}
+function Brand({href,name}:{href:string;name?:string}){
+  return <Link className="brand" href={href} aria-label="Echo feedback home"><span className="brand-mark"><Radio size={21} strokeWidth={2.4}/></span><span><strong>Echo</strong>{name&&<small>{name}</small>}</span></Link>;
+}
+function Inbox({base,href,close,revision,refresh}:{base:string;href:string;close:()=>void;revision:number;refresh:()=>void}){
+  const state=useData<Notice[]>(base+'/notices',revision);
+  const action=useAction();
+  return <Modal title="Notifications" description="Updates from the feedback you follow and assignments you receive." close={close}>
+  <div className="form-stack">
+    <NoticeBox error={state?.error||action.error}/>
+    {!state?<Loading/>:state.data?.length?<ul className="notifications">{state.data.map(n=><li key={n.id} className={n.read_at?'':'unread'}>
+      <div><Link href={href+'/post/'+n.post_id} onClick={close}>{n.title}</Link><p>{n.event==='status'?'Status changed':n.event==='comment'?'New comment':'Assigned to you'} · {day(n.created_at)}</p></div>
+      {!n.read_at&&<button className="text-button" disabled={action.pending} onClick={async()=>{if(await action.run(()=>send(base+'/notices/'+n.id)))refresh();}}>Mark read</button>}
+    </li>)}</ul>:!state.error&&<Empty title="You’re all caught up" description="Updates you can access will appear here."/>}
+  </div>
+  </Modal>;
+}
+export function EchoShell({slug,view}:{slug:string;view:string[]}){
+  const base='/api/echo/'+slug, href='/w/'+slug;
+  const [revision,setRevision]=useState(0);
+  const [auth,setAuth]=useState(false);
+  const [inbox,setInbox]=useState(false);
+  const router=useRouter();
+  const action=useAction();
+  const state=useData<Bootstrap>(base,revision);
+  const viewer=state?.data?.viewer??null, boards=state?.data?.boards??[];
+  const [area,sub,id]=view;
+  const staffView=area==='staff';
+  const feedbackView=!area||area==='post';
+  function refresh(){setRevision(n=>n+1);}
+  function signIn(){setAuth(true);}
+  function openPost(id:string,staffMode=staffView){router.push(href+(staffMode?'/staff/post/':'/post/')+id);}
+  const common={base,href,viewer,boards,revision,refresh,signIn};
+
+  const tabs=[
+    {name:'Feedback',to:href,active:feedbackView,icon:MessageCircle},
+    {name:'Roadmap',to:href+'/roadmap',active:area==='roadmap',icon:Compass},
+    {name:'Changelog',to:href+'/changelog',active:area==='changelog',icon:BookOpen},
+  ];
+  const staffTabs=[
+    {name:'Feedback',suffix:'',match:!sub||sub==='post',icon:MessageCircle,enabled:true},
+    {name:'Releases',suffix:'/releases',match:sub==='releases',icon:BookOpen,enabled:manager(viewer?.role)},
+    {name:'Boards',suffix:'/boards',match:sub==='boards',icon:LayoutGrid,enabled:viewer?.role==='admin'},
+    {name:'People',suffix:'/people',match:sub==='people',icon:Users,enabled:viewer?.role==='admin'},
+    {name:'Activity',suffix:'/activity',match:sub==='activity',icon:Activity,enabled:manager(viewer?.role)},
+  ];
+  let content;
+  if(!state)content=<Loading/>;
+  else if(state.error)content=<Empty title="Workspace unavailable" description={state.error} action={<button className="button subtle" onClick={refresh}>Try again</button>}/>;
+  else if(staffView && !staff(viewer?.role))content=<Empty title="Staff access required" description="Use an active workspace staff account to continue."
+    action={viewer?<Link className="button subtle" href={href}>Back to portal</Link>:<button className="button primary" onClick={signIn}>Sign in</button>}/>;
+  else if(staffView){
+    if(sub==='post'&&id)content=<PostDetail key={id} id={id} staffView {...common} openPost={openPost}/>;
+    else if(!sub)content=<PostList staffView {...common} openPost={openPost}/>;
+    else if(sub==='releases'&&manager(viewer?.role))content=<StaffReleases {...common}/>;
+    else if(sub==='boards'&&viewer?.role==='admin')content=<BoardsSettings {...common}/>;
+    else if(sub==='people'&&viewer?.role==='admin')content=<PeopleSettings {...common}/>;
+    else if(sub==='activity'&&manager(viewer?.role))content=<ActivityPage {...common}/>;
+    else content=<Empty title="This staff page is unavailable" action={<Link className="button subtle" href={href+'/staff'}>Back to staff workspace</Link>}/>;
+  } else {
+    if(!area)content=<PostList staffView={false} {...common} openPost={openPost}/>;
+    else if(area==='post'&&sub)content=<PostDetail key={sub} id={sub} staffView={false} {...common} openPost={openPost}/>;
+    else if(area==='roadmap')content=<Roadmap {...common}/>;
+    else if(area==='changelog')content=<PublicReleases key={sub??'changelog'} {...common} id={sub}/>;
+    else content=<Empty title="Page unavailable" action={<Link className="button subtle" href={href}>Back to feedback</Link>}/>;
+  }
+  return <div className={staffView?'echo-app staff-app':'echo-app'}>
+    <a className="skip-link" href="#main-content">Skip to content</a>
+    <header className="site-header"><div className="header-inner">
+      <Brand href={href} name={state?.data?.workspace.name}/>
+      {!staffView&&<nav className="site-nav" aria-label="Portal navigation">{tabs.map(tab=><Link href={tab.to} key={tab.name} aria-current={tab.active?'page':undefined}><tab.icon size={16}/>{tab.name}</Link>)}</nav>}
+      <div className="account-actions">{viewer?<>
+        <button className="icon-button" type="button" onClick={()=>setInbox(true)} aria-label="Notifications"><Bell size={18}/></button>
+        <span className="avatar account-avatar" title={viewer.name}>{initials(viewer.name)}</span>
+        <button className="icon-button" type="button" aria-label="Sign out" disabled={action.pending} onClick={async()=>{if(await action.run(()=>send(base+'/auth/logout'))){refresh();if(staffView)router.push(href);}}}><LogOut size={17}/></button>
+      </>:<button className="button subtle" onClick={signIn}><LogIn size={16}/> Sign in</button>}</div>
+    </div></header>
+    <div className={staffView?'staff-layout':'public-layout'}>
+      {staffView&&staff(viewer?.role)&&<aside className="staff-side"><div className="staff-label"><Shield size={16}/> Staff workspace</div>
+      <nav aria-label="Staff navigation">{staffTabs.filter(tab=>tab.enabled).map(tab=><Link key={tab.name} href={href+'/staff'+tab.suffix} aria-current={tab.match?'page':undefined}><tab.icon size={17}/>{tab.name}</Link>)}</nav>
+      <Link className="staff-portal" href={href}>Open portal <ArrowUpRight size={15}/></Link></aside>}
+      <main id="main-content" tabIndex={-1} className={staffView?'staff-main':'public-main'}><NoticeBox error={action.error}/>{content}</main>
+    </div>
+    {!staffView&&<footer className="site-footer"><span>Echo · {state?.data?.workspace.name??'Feedback workspace'}</span>{staff(viewer?.role)&&<Link href={href+'/staff'}>Staff workspace <ArrowUpRight size={14}/></Link>}</footer>}
+    {auth&&<Authentication base={base} refresh={refresh} close={()=>setAuth(false)}/>}
+    {inbox&&viewer&&<Inbox base={base} href={href} close={()=>setInbox(false)} revision={revision} refresh={refresh}/>}
+  </div>;
+}
