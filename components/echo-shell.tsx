@@ -1,4 +1,7 @@
 'use client';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { Label } from './ui/label';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState,type FormEvent } from 'react';
@@ -32,14 +35,14 @@ function Authentication({base,close,refresh,workspace,board,verified,allowSignup
     description={mode==='reset'?'We’ll send a link to reset your password.':signup?'Create a customer account to share feedback and vote.':'Sign in to vote, comment and follow updates.'} close={close}>
     {emailMode?<EmailLinkForm mode={emailMode} workspace={workspace} board={emailMode==='customer'?board:undefined}
       initialEmail={email} back={()=>switchMode('signin')}/>:<form className="form-stack" onSubmit={save}>
-      {signup&&<label>Full name<input autoComplete="name" value={name} onChange={e=>setName(e.target.value)} maxLength={80} required/></label>}
-      <label>Email<input autoComplete="email" type="email" value={email} onChange={e=>setEmail(e.target.value)} required maxLength={254}/></label>
-      <label>Password<input type="password" autoComplete={signup?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} minLength={signup?12:undefined} maxLength={128} required/></label>
+      {signup&&<Label>Full name<Input autoComplete="name" value={name} onChange={e=>setName(e.target.value)} maxLength={80} required/></Label>}
+      <Label>Email<Input autoComplete="email" type="email" value={email} onChange={e=>setEmail(e.target.value)} required maxLength={254}/></Label>
+      <Label>Password<Input type="password" autoComplete={signup?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} minLength={signup?12:undefined} maxLength={128} required/></Label>
       <NoticeBox error={action.error}/>
-      <button className="button primary" disabled={action.pending}>{signup?'Create customer account':'Sign in'}</button>
-      {verified&&!signup&&<button className="text-button" type="button" onClick={()=>switchMode('reset')}>Forgot your password?</button>}
-      {(allowSignup||signup)&&<button className="text-button" type="button" onClick={()=>switchMode(signup?'signin':'signup')}>
-        {signup?'Already have an account? Sign in':'New to Echo? Create an account'}</button>}
+      <Button disabled={action.pending}>{signup?'Create customer account':'Sign in'}</Button>
+      {verified&&!signup&&<Button variant="link" className="inline-action" type="button" onClick={()=>switchMode('reset')}>Forgot your password?</Button>}
+      {(allowSignup||signup)&&<Button variant="link" className="inline-action" type="button" onClick={()=>switchMode(signup?'signin':'signup')}>
+        {signup?'Already have an account? Sign in':'New to Echo? Create an account'}</Button>}
     </form>}
   </Modal>;
 }
@@ -54,7 +57,7 @@ function Inbox({base,href,close,revision,refresh}:{base:string;href:string;close
     <NoticeBox error={state?.error||action.error}/>
     {!state?<Loading/>:state.data?.length?<ul className="notifications">{state.data.map(n=><li key={n.id} className={n.read_at?'':'unread'}>
       <div><Link href={href+'/post/'+n.post_id} onClick={close}>{n.title}</Link><p>{n.event==='status'?'Status changed':n.event==='comment'?'New comment':'Assigned to you'} · {day(n.created_at)}</p></div>
-      {!n.read_at&&<button className="text-button" disabled={action.pending} onClick={async()=>{if(await action.run(()=>send(base+'/notices/'+n.id)))refresh();}}>Mark read</button>}
+      {!n.read_at&&<Button variant="link" className="inline-action" disabled={action.pending} onClick={async()=>{if(await action.run(()=>send(base+'/notices/'+n.id)))refresh();}}>Mark read</Button>}
     </li>)}</ul>:!state.error&&<Empty title="You’re all caught up" description="Updates you can access will appear here."/>}
   </div>
   </Modal>;
@@ -94,9 +97,9 @@ export function EchoShell({slug,view}:{slug:string;view:string[]}){
   ];
   let content;
   if(!state)content=<Loading/>;
-  else if(state.error)content=<Empty title="Workspace unavailable" description={state.error} action={<button className="button subtle" onClick={refresh}>Try again</button>}/>;
+  else if(state.error)content=<Empty title="Workspace unavailable" description={state.error} action={<Button variant="outline" onClick={refresh}>Try again</Button>}/>;
   else if(staffView && !staff(viewer?.role))content=<Empty title="Staff access required" description="Use an active workspace staff account to continue."
-    action={viewer?<Link className="button subtle" href={href}>Back to portal</Link>:<button className="button primary" onClick={signIn}>Sign in</button>}/>;
+    action={viewer?<Button asChild variant="outline"><Link href={href}>Back to portal</Link></Button>:<Button onClick={signIn}>Sign in</Button>}/>;
   else if(staffView){
     if(sub==='post'&&id)content=<PostDetail key={id} id={id} staffView {...common} openPost={openPost}/>;
     else if(!sub)content=<PostList staffView {...common} openPost={openPost}/>;
@@ -104,16 +107,16 @@ export function EchoShell({slug,view}:{slug:string;view:string[]}){
     else if(sub==='boards'&&viewer?.role==='admin')content=<BoardsSettings {...common}/>;
     else if(sub==='people'&&viewer?.role==='admin')content=<PeopleSettings {...common} invitationsEnabled={verified}/>;
     else if(sub==='activity'&&manager(viewer?.role))content=<ActivityPage {...common}/>;
-    else content=<Empty title="This staff page is unavailable" action={<Link className="button subtle" href={href+'/staff'}>Back to staff workspace</Link>}/>;
+    else content=<Empty title="This staff page is unavailable" action={<Button asChild variant="outline"><Link href={href+'/staff'}>Back to staff workspace</Link></Button>}/>;
   } else {
     if(!area||board)content=<PostList key={board?.id??'all'} initialBoard={board?.id} staffView={false} {...common} openPost={openPost}
       navigateBoard={id=>{const next=boards.find(b=>b.id===id);router.push(next?href+'/board/'+next.slug:href);}}/>;
     else if(boardRoute)content=<Empty title="Board unavailable" description="Sign in if you have access to this board."
-      action={viewer?<Link className="button subtle" href={href}>Back to feedback</Link>:<button className="button primary" onClick={signIn}>Sign in</button>}/>;
+      action={viewer?<Button asChild variant="outline"><Link href={href}>Back to feedback</Link></Button>:<Button onClick={signIn}>Sign in</Button>}/>;
     else if(area==='post'&&sub)content=<PostDetail key={sub} id={sub} staffView={false} {...common} openPost={openPost}/>;
     else if(area==='roadmap')content=<Roadmap {...common}/>;
     else if(area==='changelog')content=<PublicReleases key={sub??'changelog'} {...common} id={sub}/>;
-    else content=<Empty title="Page unavailable" action={<Link className="button subtle" href={href}>Back to feedback</Link>}/>;
+    else content=<Empty title="Page unavailable" action={<Button asChild variant="outline"><Link href={href}>Back to feedback</Link></Button>}/>;
   }
   return <div className={staffView?'echo-app staff-app':'echo-app'}>
     <a className="skip-link" href="#main-content">Skip to content</a>
@@ -121,10 +124,10 @@ export function EchoShell({slug,view}:{slug:string;view:string[]}){
       <Brand href={href} name={state?.data?.workspace.name}/>
       {!staffView&&<nav className="site-nav" aria-label="Portal navigation">{tabs.map(tab=><Link href={tab.to} key={tab.name} aria-current={tab.active?'page':undefined}><tab.icon size={16}/>{tab.name}</Link>)}</nav>}
       <div className="account-actions">{viewer?<>
-        <button className="icon-button" type="button" onClick={()=>setInbox(true)} aria-label="Notifications"><Bell size={18}/></button>
+        <Button variant="ghost" size="icon" type="button" onClick={()=>setInbox(true)} aria-label="Notifications"><Bell size={18}/></Button>
         <span className="avatar account-avatar" title={viewer.name}>{initials(viewer.name)}</span>
-        <button className="icon-button" type="button" aria-label="Sign out" disabled={action.pending} onClick={async()=>{if(await action.run(()=>send(base+'/auth/logout'))){refresh();if(staffView)router.push(href);}}}><LogOut size={17}/></button>
-      </>:<button className="button subtle" onClick={signIn}><LogIn size={16}/> Sign in</button>}</div>
+        <Button variant="ghost" size="icon" type="button" aria-label="Sign out" disabled={action.pending} onClick={async()=>{if(await action.run(()=>send(base+'/auth/logout'))){refresh();if(staffView)router.push(href);}}}><LogOut size={17}/></Button>
+      </>:<Button variant="outline" onClick={signIn}><LogIn size={16}/> Sign in</Button>}</div>
     </div></header>
     <div className={staffView?'staff-layout':'public-layout'}>
       {staffView&&staff(viewer?.role)&&<aside className="staff-side"><div className="staff-label"><Shield size={16}/> Staff workspace</div>

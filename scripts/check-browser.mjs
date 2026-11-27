@@ -30,6 +30,19 @@ async function goto(page,origin,path=''){
   await page.goto(origin+'/w/lumen'+path);
   await expect(page.getByRole('main')).toBeVisible();
 }
+async function choose(page, scope, field, option){
+  await scope.getByRole('combobox',{name:field,exact:true}).click();
+  await page.getByRole('option',{name:option,exact:true}).click();
+}
+async function chooseByKey(page,scope,field,key,option){
+  const picker=scope.getByRole('combobox',{name:field,exact:true});
+  await activate(page,picker);
+  await expect(page.getByRole('option',{selected:true})).toBeFocused();
+  await page.keyboard.press(key);
+  await expect(page.getByRole('option',{name:option,exact:true})).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(picker).toContainText(option);
+}
 async function focusWithin(page,locator,max=65){
   for(let i=0;i<max;i++){
     if(await locator.evaluate(node=>node===document.activeElement))return;
@@ -83,7 +96,7 @@ export async function checkBrowser(origin) {
     const title='Phone feedback '+nonce();
     await customer.getByRole('button',{name:'New post'}).click();
     let modal=dialog(customer);
-    await modal.getByRole('combobox',{name:'Board',exact:true}).selectOption({label:'Feature requests'});
+    await choose(customer,modal,'Board','Feature requests');
     await modal.getByLabel('Title',{exact:true}).fill('    ');
     await modal.getByLabel('Details').fill('A full explanation to exercise the server-side title validation.');
     await modal.getByRole('button',{name:'Create post'}).click();
@@ -152,8 +165,8 @@ export async function checkBrowser(origin) {
     await goto(staff,origin,'/staff/post/'+postId);
     await staff.getByRole('button',{name:'Edit triage'}).click();
     modal=dialog(staff);
-    await modal.getByLabel('Status').selectOption('planned');
-    await modal.getByLabel('Priority').selectOption('high');
+    await choose(staff,modal,'Status','Planned');
+    await choose(staff,modal,'Priority','high');
     await modal.getByLabel('Internal tags').fill('Phone dashboard');
     await capture(staff,'phone-triage');
     await modal.getByRole('button',{name:'Save triage'}).click();
@@ -162,8 +175,7 @@ export async function checkBrowser(origin) {
     modal=dialog(staff);
     await modal.getByLabel('Find a post').fill('Printable weekly');
     await modal.getByRole('button',{name:'Search',exact:true}).click();
-    await expect(modal.getByRole('option',{name:'Printable weekly overview',exact:true})).toBeAttached();
-    await modal.getByLabel('Keep this post').selectOption({label:'Printable weekly overview'});
+    await choose(staff,modal,'Keep this post','Printable weekly overview');
     await modal.getByRole('button',{name:'Confirm merge'}).click();
     await expect(staff.getByRole('heading',{name:'Printable weekly overview'})).toBeVisible();
     await staff.getByRole('button',{name:'Unmerge '+title}).click();
@@ -192,6 +204,10 @@ export async function checkBrowser(origin) {
     await goto(operator,origin,'/staff');
     await signIn(operator,'admin@lumen.example');
     await expect(operator.getByRole('link',{name:'A calmer notifications inbox'})).toBeVisible();
+    const boards=operator.getByRole('navigation',{name:'Feedback boards'});
+    assert(await boards.evaluate(nav=>[...nav.querySelectorAll('button')].every(button=>
+      button.scrollWidth<=button.clientWidth+1 && button.getBoundingClientRect().right<=nav.getBoundingClientRect().right+1)),
+      'board name or count overflows the staff navigation');
     await capture(operator,'staff-desktop');
     await type(operator,operator.getByRole('searchbox',{name:'Search feedback'}),title);
     await operator.keyboard.press('Enter');
@@ -199,9 +215,7 @@ export async function checkBrowser(origin) {
     await activate(operator,operator.getByRole('link',{name:title,exact:true}));
     await activate(operator,operator.getByRole('button',{name:'Edit triage'}));
     modal=dialog(operator);
-    await focusWithin(operator,modal.getByLabel('Status'));
-    await operator.keyboard.press('i');
-    await expect(modal.getByLabel('Status')).toHaveValue('progress');
+    await chooseByKey(operator,modal,'Status','i','In progress');
     await activate(operator,modal.getByRole('button',{name:'Save triage'}));
     await expect(operator.getByRole('dialog')).toHaveCount(0);
     await expect(operator.getByRole('button',{name:'Edit triage'})).toBeFocused();
@@ -225,7 +239,7 @@ export async function checkBrowser(origin) {
     await focusWithin(operator,modal.getByRole('button',{name:'Save board'}));
     await operator.keyboard.press('Tab');
     if(!await modal.evaluate(el=>el.contains(document.activeElement))) await operator.keyboard.press('Tab');
-    assert(await modal.evaluate(el=>el.contains(document.activeElement)),'native dialog focus did not return to its controls');
+    assert(await modal.evaluate(el=>el.contains(document.activeElement)),'dialog focus did not return to its controls');
     await operator.keyboard.press('Escape');
     await expect(boardButton).toBeFocused();
     await activate(operator,boardButton);
@@ -246,9 +260,7 @@ export async function checkBrowser(origin) {
     await expect(edit).toBeFocused();
     await activate(operator,edit);
     modal=dialog(operator);
-    await focusWithin(operator,modal.getByLabel('Role'));
-    await operator.keyboard.press('m');
-    await expect(modal.getByLabel('Role')).toHaveValue('manager');
+    await chooseByKey(operator,modal,'Role','m','Manager');
     await activate(operator,modal.getByRole('button',{name:'Save member'}));
     await expect(operator.getByText('manager',{exact:true})).toBeVisible();
     await expect(edit).toBeFocused();

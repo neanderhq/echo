@@ -1,4 +1,8 @@
 'use client';
+import { Card } from './ui/card';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { Label } from './ui/label';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -44,16 +48,16 @@ export function EmailLinkForm({mode,workspace,board,initialEmail='',back}:{
       'If this address belongs to a verified account in this workspace, you’ll receive a password reset link.':
       <>We sent a link to <strong>{email}</strong>. Open it to continue.</>}</p>
     <div className="inline">
-      <button type="button" className="button subtle" onClick={()=>setSent(false)}>Change email or resend</button>
-      {back&&<button type="button" className="text-button" onClick={back}>Back to sign in</button>}
+      <Button type="button" variant="outline" onClick={()=>setSent(false)}>Change email or resend</Button>
+      {back&&<Button type="button" variant="link" className="inline-action" onClick={back}>Back to sign in</Button>}
     </div>
   </div>;
   return <form className="form-stack" onSubmit={submit}>
-    <label>{mode==='company'?'Work email':'Email'}<input type="email" autoComplete="email" required maxLength={254}
-      value={email} onChange={e=>setEmail(e.target.value)} placeholder={mode==='company'?'you@company.com':undefined}/></label>
+    <Label>{mode==='company'?'Work email':'Email'}<Input type="email" autoComplete="email" required maxLength={254}
+      value={email} onChange={e=>setEmail(e.target.value)} placeholder={mode==='company'?'you@company.com':undefined}/></Label>
     <NoticeBox error={action.error}/>
-    <button className="button primary" disabled={action.pending}>{action.pending?'Sending…':mode==='reset'?'Send reset link':'Email me a link'} <ArrowRight size={16}/></button>
-    {back&&<button type="button" className="text-button" onClick={back}>Back to sign in</button>}
+    <Button disabled={action.pending}>{action.pending?'Sending…':mode==='reset'?'Send reset link':'Email me a link'} <ArrowRight size={16}/></Button>
+    {back&&<Button type="button" variant="link" className="inline-action" onClick={back}>Back to sign in</Button>}
   </form>;
 }
 
@@ -63,9 +67,9 @@ function OpenWorkspace() {
   return <details className="setup-existing">
     <summary>Already have a workspace?</summary>
     <form className="form-stack" onSubmit={e=>{e.preventDefault();router.push('/w/'+encodeURIComponent(slug));}}>
-      <label>Workspace slug<input value={slug} onChange={e=>setSlug(e.target.value.toLowerCase().trim())}
-        pattern={'[a-z0-9][a-z0-9\\-]{1,45}'} required maxLength={46} placeholder="your-company"/></label>
-      <button className="button subtle">Open workspace</button>
+      <Label>Workspace slug<Input value={slug} onChange={e=>setSlug(e.target.value.toLowerCase().trim())}
+        pattern={'[a-z0-9][a-z0-9\\-]{1,45}'} required maxLength={46} placeholder="your-company"/></Label>
+      <Button variant="outline">Open workspace</Button>
     </form>
   </details>;
 }
@@ -76,12 +80,12 @@ export function CompanyStart({available}:{available:boolean}) {
       <h1>Give customer feedback a home.</h1>
       <p>Create an Echo workspace to collect ideas, prioritize requests, and share what’s changing.</p>
     </section>
-    <section className="setup-card content-panel">
+    <Card className="setup-card">
       <h2>Create a workspace</h2>
       <p>Verify your work email to set up your company and become its first administrator.</p>
       {available?<EmailLinkForm mode="company"/>:<NoticeBox error="Workspace sign-up is unavailable. Ask your Echo administrator for access."/>}
       <OpenWorkspace/>
-    </section>
+    </Card>
   </SetupFrame>;
 }
 
@@ -132,10 +136,10 @@ export function CompleteSetup() {
     else if(result)location.assign(result.path);
   }
   return <SetupFrame>
-    <section className="setup-card setup-complete content-panel">
+    <Card className="setup-card setup-complete">
       <h1>{resetPath?'Password updated':details?headings[details.kind]:'Complete setup'}</h1>
-      {resetPath?<><NoticeBox message="You can sign in with your new password."/><Link className="button primary" href={resetPath}>Return to your workspace</Link></>:
-      !state?<Loading/>:state.error?<><NoticeBox error={state.error}/><Link className="button subtle" href="/start">Go to Echo</Link></>:
+      {resetPath?<><NoticeBox message="You can sign in with your new password."/><Button asChild><Link href={resetPath}>Return to your workspace</Link></Button></>:
+      !state?<Loading/>:state.error?<><NoticeBox error={state.error}/><Button asChild variant="outline"><Link href="/start">Go to Echo</Link></Button></>:
       details&&<>
         <p>{details.kind==='staff'?<>Join <strong>{details.workspace}</strong> as <strong>{details.role}</strong>.</>:
           details.kind==='customer'?<>Join the <strong>{details.workspace}</strong> feedback portal.</>:
@@ -143,24 +147,24 @@ export function CompleteSetup() {
         <p className="setup-email">{details.email}</p>
         <form className="form-stack" onSubmit={submit}>
           {company&&<>
-            <label>Company name<input value={workspaceName} onChange={e=>{const next=e.target.value;setWorkspaceName(next);if(!editedSlug)setSlug(suggestedSlug(next));}}
-              autoComplete="organization" minLength={2} maxLength={80} required/></label>
-            <label>Workspace URL<div className="slug-input"><span aria-hidden>/w/</span><input value={slug}
+            <Label>Company name<Input value={workspaceName} onChange={e=>{const next=e.target.value;setWorkspaceName(next);if(!editedSlug)setSlug(suggestedSlug(next));}}
+              autoComplete="organization" minLength={2} maxLength={80} required/></Label>
+            <Label>Workspace URL<div className="slug-input"><span aria-hidden>/w/</span><Input value={slug}
               onChange={e=>{setSlug(e.target.value.toLowerCase().trim());setEditedSlug(true);}} maxLength={46}
-              pattern={'[a-z0-9][a-z0-9\\-]{1,45}'} autoCapitalize="none" spellCheck={false} required/></div></label>
+              pattern={'[a-z0-9][a-z0-9\\-]{1,45}'} autoCapitalize="none" spellCheck={false} required/></div></Label>
           </>}
-          {newAccount&&<label>Full name<input value={name} onChange={e=>setName(e.target.value)} required maxLength={80} autoComplete="name"/></label>}
-          <label>{reset?'New password':details.hasPassword?'Your Echo password':'Password'}
-            <input type="password" value={password} onChange={e=>setPassword(e.target.value)} maxLength={128}
-              minLength={newAccount||reset?12:undefined} autoComplete={newAccount||reset?'new-password':'current-password'} required/></label>
+          {newAccount&&<Label>Full name<Input value={name} onChange={e=>setName(e.target.value)} required maxLength={80} autoComplete="name"/></Label>}
+          <Label>{reset?'New password':details.hasPassword?'Your Echo password':'Password'}
+            <Input type="password" value={password} onChange={e=>setPassword(e.target.value)} maxLength={128}
+              minLength={newAccount||reset?12:undefined} autoComplete={newAccount||reset?'new-password':'current-password'} required/></Label>
           {(newAccount||reset)&&<p className="field-help">Use at least 12 characters.</p>}
           <NoticeBox error={action.error}/>
-          <button className="button primary" disabled={action.pending}>
+          <Button disabled={action.pending}>
             {action.pending?'Saving…':company?'Create workspace':reset?'Update password':details.kind==='staff'?'Join workspace':details.hasPassword?'Join feedback portal':'Create account'}
             <ArrowRight size={16}/>
-          </button>
+          </Button>
         </form>
       </>}
-    </section>
+    </Card>
   </SetupFrame>;
 }

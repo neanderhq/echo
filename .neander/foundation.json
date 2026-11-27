@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "foundation_id": "shadcn",
+  "foundation_version": "1.0.0",
+  "status": "ready",
+  "profile": "nextjs",
+  "theme": {
+    "accent": "#15803d",
+    "mood": "neutral"
+  },
+  "theme_pending": false,
+  "css_seed_sha256": "64bc5ee12801bed86066e2ccafa0a9f3ee04b7808198ab916368b9fdc24ba916",
+  "adjustments": [
+    "Light interactive accent adjusted from #15803d to #157f3c for contrast; brand-accent retains the requested color.",
+    "Dark interactive accent adjusted from #15803d to #50a06e for contrast; brand-accent retains the requested color."
+  ],
+  "foundation_exception": null
+}
