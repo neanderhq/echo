@@ -4,13 +4,14 @@ import type { PoolClient } from 'pg';
 import { absent, one, Problem, type Context, validate, word } from './db';
 import { hashPassword, verifyPassword } from './password.mjs';
 import type { Viewer } from './model';
+import { mailEnabled } from './mail';
 
 export const cookieName = 'echo_session';
 const sessionSeconds = 7 * 24 * 60 * 60;
-const mail = z.email().max(254).transform(email => email.toLowerCase());
-const login = z.object({ email: mail, password: z.string().min(1).max(128) }).strict();
-const signup = z.object({ email: mail, name: word('Name', 80), password: z.string().min(12, 'Use at least 12 characters.').max(128) }).strict();
-const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+export const emailAddress = z.email().max(254).transform(email => email.toLowerCase());
+const login = z.object({ email: emailAddress, password: z.string().min(1).max(128) }).strict();
+const signup = z.object({ email: emailAddress, name: word('Name', 80), password: z.string().min(12, 'Use at least 12 characters.').max(128) }).strict();
+export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 export function sessionToken(req: Request) {
   const token = req.headers.get('cookie')?.split(';').map(cookie => cookie.trim()).find(x => x.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
@@ -35,8 +36,8 @@ export function sameOrigin(req: Request) {
   const canonical = new URL(process.env.ECHO_APP_ORIGIN || req.url).origin;
   if (req.headers.get('origin') !== canonical) throw new Problem(403, 'Open this workspace directly and retry.');
 }
-function reply(req: Request, token: string, viewer: Viewer | null, status = 200) {
-  return Response.json({ viewer }, { status, headers: { 'Set-Cookie': cookie(req, token, viewer ? sessionSeconds : 0), 'Cache-Control': 'no-store' } });
+function reply(req: Request, token: string, viewer: Viewer | null, extra = {}) {
+  return Response.json({ viewer, ...extra }, { headers: { 'Set-Cookie': cookie(req, token, viewer ? sessionSeconds : 0), 'Cache-Control': 'no-store' } });
 }
 export async function authenticate(ctx: Context, req: Request, operation: string, data: unknown) {
   const { db, workspace } = ctx;
@@ -58,7 +59,7 @@ export async function authenticate(ctx: Context, req: Request, operation: string
     if (attempt && attempt.attempts > 8) return Response.json({ error: 'Sign-in is temporarily limited. Try again in 15 minutes.' }, { status: 429 });
     const account = await one<Viewer & { password_hash: string | null }>(db, `
       SELECT a.id,a.name,a.password_hash,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
-      WHERE a.email=$1 AND m.workspace_id=$2 AND m.active
+      WHERE a.email=$1 AND m.workspace_id=$2 AND m.active FOR UPDATE OF a
     `, [input.email, workspace.id]);
     if (!await verifyPassword(input.password, account?.password_hash) || !account) {
       return Response.json({ error: 'The email or password did not match an active account.' }, { status: 401 });
@@ -66,6 +67,7 @@ export async function authenticate(ctx: Context, req: Request, operation: string
     await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND key=$2', [workspace.id,key]);
     viewer = { id: account.id, name: account.name, role: account.role };
   } else if (operation === 'signup') {
+    if (mailEnabled()) throw new Problem(403, 'Verify your email to create an Echo account.');
     const input = validate(signup, data);
     const eligible = await one(db, "SELECT 1 FROM boards WHERE workspace_id=$1 AND audience='public'", [workspace.id]);
     if (!eligible) throw new Problem(403, 'This workspace is not accepting public registrations.');
@@ -80,9 +82,14 @@ export async function authenticate(ctx: Context, req: Request, operation: string
   } else {
     throw absent();
   }
-  if (previous) await db.query('DELETE FROM sessions WHERE token_hash=$1 AND workspace_id=$2', [previous,workspace.id]);
+  return startSession(db, workspace.id, req, viewer);
+}
+
+export async function startSession(db: PoolClient, workspaceId: string, req: Request, viewer: Viewer, extra = {}) {
+  const previous = sessionToken(req);
+  if (previous) await db.query('DELETE FROM sessions WHERE token_hash=$1', [previous]);
   await db.query('DELETE FROM sessions WHERE expires_at<=now()');
   const token = randomBytes(32).toString('base64url');
-  await db.query("INSERT INTO sessions VALUES ($1,$2,$3,now()+interval '7 days')", [digest(token),workspace.id,viewer.id]);
-  return reply(req, token, viewer);
+  await db.query("INSERT INTO sessions VALUES ($1,$2,$3,now()+interval '7 days')", [digest(token),workspaceId,viewer.id]);
+  return reply(req, token, viewer, extra);
 }

@@ -32,6 +32,16 @@ x-neander:
       required: false
       source: user
       provider: null
+    - service: web
+      name: ECHO_SMTP_URL
+      required: false
+      source: user
+      provider: null
+    - service: web
+      name: ECHO_MAIL_FROM
+      required: false
+      source: user
+      provider: null
   probes:
     - path: /api/health
       success_status_range: 2xx

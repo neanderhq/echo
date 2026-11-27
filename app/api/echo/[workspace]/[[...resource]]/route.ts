@@ -2,6 +2,8 @@ import { authenticate,context,sameOrigin } from '../../../../../lib/echo/auth';
 import { absent,insist,Problem,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
 import { boards,csvCell,detail,listPosts } from '../../../../../lib/echo/feedback-read';
 import { archive,comment,createPost,feedbackPreference,file,merge,triage,upload } from '../../../../../lib/echo/feedback-write';
+import { mailEnabled } from '../../../../../lib/echo/mail';
+import { cancelInvitation, invite, pendingInvitations } from '../../../../../lib/echo/onboarding';
 import { manager } from '../../../../../lib/echo/model';
 import { activity,boardGrants,changeBoard,changeMember,memberOptions,members,notices,publishRelease,releases,saveBoard,saveRelease } from '../../../../../lib/echo/workspace';
 
@@ -10,7 +12,7 @@ const headers={ 'Cache-Control':'private, no-store','X-Content-Type-Options':'no
 async function read(ctx:Context,parts:string[],query:URLSearchParams) {
   const [resource,id,action]=parts;
   if(parts.length>3) throw absent();
-  if(!resource) return {workspace:{slug:ctx.workspace.slug,name:ctx.workspace.name},viewer:ctx.viewer,boards:await boards(ctx)};
+  if(!resource) return {workspace:{slug:ctx.workspace.slug,name:ctx.workspace.name},viewer:ctx.viewer,boards:await boards(ctx),verifiedSignup:mailEnabled()};
   if(resource==='boards' && id && action==='grants') return boardGrants(ctx,id);
   if(resource==='posts' && !action) {
     const staffView=query.get('staff')==='1';
@@ -23,6 +25,7 @@ async function read(ctx:Context,parts:string[],query:URLSearchParams) {
   }
   if(resource==='roadmap' && !id) return listPosts(ctx,query,'roadmap');
   if(resource==='releases' && !action) return releases(ctx,id,query.get('staff')==='1');
+  if(resource==='invitations' && !id) return pendingInvitations(ctx);
   if(resource==='staff' && !id) return memberOptions(ctx);
   if(resource==='members' && !id) return members(ctx,query);
   if(resource==='files' && id && !action) return file(ctx,id,false);
@@ -64,6 +67,7 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
     if(!action) return saveRelease(ctx,id,value);
     if(id && action==='publication') return publishRelease(ctx,id,value);
   }
+  if(resource==='invitations' && req.method==='POST' && id && action==='cancel' && !child) return cancelInvitation(ctx,id);
   if(resource==='members' && req.method==='POST' && id && !action) return changeMember(ctx,id,value);
   if(resource==='notices' && req.method==='POST' && id && !action) return notices(ctx,id);
   if(resource==='files' && req.method==='DELETE' && id && !action) return file(ctx,id,true);
@@ -76,6 +80,8 @@ async function handle(req:Request,params:Params,mutate:boolean) {
     if(mutate) sameOrigin(req);
     const large=parts[0]==='posts' && parts[2]==='files';
     const body=mutate && req.method!=='DELETE'?await readBody(req,large?2_820_000:32768):undefined;
+    if(mutate&&req.method==='POST'&&parts.length===1&&parts[0]==='invitations')
+      return Response.json(await invite(workspace,req,body),{headers,status:202});
     const result=await transaction(mutate,async db=>{
       const ctx=await context(db,workspace,req,mutate);
       return mutate?write(ctx,req,parts,body):read(ctx,parts,new URL(req.url).searchParams);

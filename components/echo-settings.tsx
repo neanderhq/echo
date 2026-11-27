@@ -1,7 +1,9 @@
 'use client';
+import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { Plus, Search, Shield, Users } from 'lucide-react';
 import { audiences, roles, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
+import { InviteTeammate, PendingInvitations } from './echo-invitations';
 import { day,Empty,initials,Loading,Modal,NoticeBox,PageNav,send,useAction,useData } from './echo-ui';
 
 type MemberList={members:Member[];total:number;page:number;pageSize:number};
@@ -72,8 +74,25 @@ function Grants({board,base,revision,refresh,close}:{board:Board;base:string;rev
     <div className="form-actions"><button className="button subtle" onClick={close}>Done</button><button className="button primary" disabled={!account||action.pending} onClick={()=>change(account,true)}>Grant access</button></div>
   </div></Modal>;
 }
-export function BoardsSettings({base,boards,revision,refresh}:{base:string;boards:Board[];revision:number;refresh:()=>void}){
-  const [mode,setMode]=useState<{kind:'new'|'edit'|'categories'|'grants';id?:string}>();
+function ShareBoard({href,close}:{href:string;close:()=>void}){
+  const url = new URL(href,location.origin).href;
+  const action=useAction();
+  return <Modal title="Share feedback board" description="Put this link in your product or help center so customers can share feedback." close={close}>
+    <div className="form-stack">
+      <label>Board link<input type="url" value={url} readOnly onFocus={e=>e.target.select()}/></label>
+      <NoticeBox error={action.error} message={action.message}/>
+      <div className="form-actions"><Link className="button subtle" href={href}>Open board</Link>
+        <button className="button primary" onClick={()=>void action.run(async()=>{
+          if(!navigator.clipboard)throw new Error('Select the link to copy it.');
+          await navigator.clipboard.writeText(url);
+          return true;
+        },'Board link copied.')}>Copy link</button></div>
+    </div>
+  </Modal>;
+}
+
+export function BoardsSettings({base,href,boards,revision,refresh}:{base:string;href:string;boards:Board[];revision:number;refresh:()=>void}){
+  const [mode,setMode]=useState<{kind:'new'|'edit'|'categories'|'grants'|'share';id?:string}>();
   const board=boards.find(b=>b.id===mode?.id);
   const close=()=>setMode(undefined);
   return <section className="content-panel">
@@ -81,11 +100,13 @@ export function BoardsSettings({base,boards,revision,refresh}:{base:string;board
     {boards.length?<div className="settings-list">{boards.map(b=><article className="setting-row" key={b.id}>
       <div className="setting-icon"><Shield size={20}/></div><div className="grow"><h3>{b.name}</h3><p>{b.description||'No description'} · {b.total} posts</p><span className="pill neutral">{audienceNames[b.audience]}</span></div>
       <div className="inline"><button className="button subtle" onClick={()=>setMode({kind:'edit',id:b.id})} aria-label={'Edit '+b.name}>Edit</button>
+       {b.audience==='public'&&<button className="button subtle" aria-label={'Share '+b.name} onClick={()=>setMode({kind:'share',id:b.id})}>Share</button>}
        <button className="button subtle" onClick={()=>setMode({kind:'categories',id:b.id})} aria-label={'Categories for '+b.name}>Categories</button>
        {b.audience==='custom'&&<button className="button subtle" onClick={()=>setMode({kind:'grants',id:b.id})} aria-label={'Access for '+b.name}>Access</button>}</div>
     </article>)}</div>:<Empty title="No boards yet" description="Create a board to start receiving feedback."/>}
     {(mode?.kind==='new'||mode?.kind==='edit'&&board)&&<BoardEditor board={board} base={base} close={close} refresh={refresh}/>}
     {mode?.kind==='categories'&&board&&<Categories board={board} base={base} close={close} refresh={refresh}/>}
+    {mode?.kind==='share'&&board&&<ShareBoard href={href+'/board/'+board.slug} close={close}/>}
     {mode?.kind==='grants'&&board&&<Grants board={board} base={base} revision={revision} close={close} refresh={refresh}/>}
   </section>;
 }
@@ -103,14 +124,17 @@ function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>v
     </form>
   </Modal>;
 }
-export function PeopleSettings({base,revision,refresh}:{base:string;revision:number;refresh:()=>void}){
+export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:string;revision:number;refresh:()=>void;invitationsEnabled:boolean}){
   const [draft,setDraft]=useState('');
   const [q,setQ]=useState('');
   const [kind,setKind]=useState('staff');
   const [page,setPage]=useState(1);
   const [selected,setSelected]=useState<Member>();
+  const [inviting,setInviting]=useState(false);
+  const [inviteSent,setInviteSent]=useState(false);
   const {data,error}=useData<MemberList>(base+'/members?'+new URLSearchParams({q,page:String(page),kind}),revision)??{};
-  return <section className="content-panel"><header className="section-head"><div><h1>People</h1><p>Review members and manage workspace access.</p></div><span className="setting-icon"><Users size={20}/></span></header>
+  return <section className="content-panel"><header className="section-head"><div><h1>People</h1><p>Review members and manage workspace access.</p></div>{invitationsEnabled?<button className="button primary" onClick={()=>{setInviteSent(false);setInviting(true);}}><Plus size={17}/> Invite teammate</button>:
+    <span className="setting-icon"><Users size={20}/></span>}</header>
     <form className="filter-bar" onSubmit={e=>{e.preventDefault();setQ(draft);setPage(1);}}>
       <label className="searchbox"><Search size={16}/><span className="sr-only">Search people</span><input type="search" value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Name or email" maxLength={100}/></label>
       <label className="inline"><span>Group</span><select value={kind} onChange={e=>{setKind(e.target.value);setPage(1);}}><option value="staff">Staff</option><option value="customer">Customers</option><option value="all">Everyone</option></select></label><button className="button subtle">Search</button>
@@ -121,6 +145,9 @@ export function PeopleSettings({base,revision,refresh}:{base:string;revision:num
       <button className="button subtle" aria-label={'Edit '+m.name} onClick={()=>setSelected(m)}>Edit</button></article>)}</div>:<Empty title="No matching members"/>}
      <PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage}/>
     </>}
+    <NoticeBox message={inviteSent?'Invitation sent.':undefined}/>
+    {invitationsEnabled&&<PendingInvitations base={base} revision={revision} refresh={refresh}/>}
+    {inviting&&<InviteTeammate base={base} close={()=>setInviting(false)} sent={()=>{setInviting(false);setInviteSent(true);refresh();}}/>}
     {selected&&<MemberEditor m={selected} base={base} refresh={refresh} close={()=>setSelected(undefined)}/>}
   </section>;
 }

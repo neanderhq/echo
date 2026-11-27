@@ -270,3 +270,27 @@ dialog > .form-stack { padding: 16px 19px 20px; }
   .setting-row > .inline { flex-basis: 100%; }
   .site-footer { padding: 12px; }
 }
+
+.setup-page { min-height: 100vh; background: #eef3eb; }
+.setup-main { width: min(100% - 40px, 1050px); margin: 0 auto; padding: clamp(35px, 9vw, 110px) 0 48px; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,440px); align-items: start; gap: clamp(24px,6vw,88px); }
+.setup-intro { padding: clamp(6px,5vw,60px) 0 0; }
+.setup-intro h1 { font: 700 clamp(2.5rem,5vw,4.5rem)/1.02 Georgia,serif; letter-spacing: -.055em; color: #174432; margin: 0 0 18px; }
+.setup-intro p { color: var(--muted); max-width: 34ch; font-size: 1.08rem; }
+.setup-card { display: grid; gap: 14px; padding: clamp(19px,4vw,36px); }
+.setup-card h1,.setup-card h2 { margin: 0; }
+.setup-card > p { color: var(--muted); overflow-wrap: anywhere; }
+.setup-complete { grid-column: 1/-1; width: min(100%,560px); justify-self: center; }
+.setup-complete .setup-email { color: #174432; font-weight: 700; }
+.setup-existing { border-top: 1px solid var(--line); padding-top: 13px; }
+.setup-existing summary { cursor: pointer; color: var(--accent); font-weight: 650; }
+.setup-existing .form-stack { margin-top: 10px; }
+.slug-input { display: flex; gap: 8px; align-items: center; }
+.slug-input span { color: var(--muted); }
+.mail-state { overflow-wrap: anywhere; }
+.mail-state h2 { font-size: 1.22rem; }
+.invitation-list { border-top: 1px solid var(--line); }
+.invitation-list > h2 { font-size: 1.13rem; padding: 14px 20px; }
+@media(max-width: 700px) {
+  .setup-main { width: min(100% - 24px,460px); grid-template-columns: minmax(0,1fr); gap: 20px; }
+  .setup-intro h1 { margin-bottom: 10px; }
+}
