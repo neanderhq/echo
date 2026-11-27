@@ -9,10 +9,15 @@ import {PostList,Roadmap} from './echo-lists';
 import {PostDetail} from './echo-post';
 import {ActivityPage,BoardsSettings,PeopleSettings} from './echo-settings';
 import {PublicReleases,StaffReleases} from './echo-releases';
+import {EmailLinkForm} from './echo-onboarding';
 
-type Bootstrap={workspace:{slug:string;name:string};viewer:Viewer|null;boards:Board[]};
-function Authentication({base,close,refresh}:{base:string;close:()=>void;refresh:()=>void}){
-  const [signup,setSignup]=useState(false);
+type Bootstrap={workspace:{slug:string;name:string};viewer:Viewer|null;boards:Board[];verifiedSignup:boolean};
+function Authentication({base,close,refresh,workspace,board,verified,allowSignup}:{
+  base:string;close:()=>void;refresh:()=>void;workspace:string;board?:string;verified:boolean;allowSignup:boolean;
+}){
+  const [mode,setMode]=useState<'signin'|'signup'|'reset'>('signin');
+  const signup=mode==='signup';
+  const emailMode=mode==='reset'?'reset':signup&&verified?'customer':undefined;
   const [name,setName]=useState('');
   const [email,setEmail]=useState('');
   const [password,setPassword]=useState('');
@@ -22,15 +27,20 @@ function Authentication({base,close,refresh}:{base:string;close:()=>void;refresh
     const data=await action.run(()=>send(base+'/auth/'+(signup?'signup':'login'),signup?{name,email,password}:{email,password}));
     if(data){refresh();close();}
   };
-  return <Modal title={signup?'Create an account':'Sign in to Echo'} description={signup?'Create a customer account to share feedback and vote.':'Sign in to vote, comment and follow updates.'} close={close}>
-    <form className="form-stack" onSubmit={save}>
+  function switchMode(next:typeof mode){action.setError('');setPassword('');setMode(next);}
+  return <Modal title={mode==='reset'?'Reset your password':signup?'Create an account':'Sign in to Echo'}
+    description={mode==='reset'?'We’ll send a link to reset your password.':signup?'Create a customer account to share feedback and vote.':'Sign in to vote, comment and follow updates.'} close={close}>
+    {emailMode?<EmailLinkForm mode={emailMode} workspace={workspace} board={emailMode==='customer'?board:undefined}
+      initialEmail={email} back={()=>switchMode('signin')}/>:<form className="form-stack" onSubmit={save}>
       {signup&&<label>Full name<input autoComplete="name" value={name} onChange={e=>setName(e.target.value)} maxLength={80} required/></label>}
       <label>Email<input autoComplete="email" type="email" value={email} onChange={e=>setEmail(e.target.value)} required maxLength={254}/></label>
       <label>Password<input type="password" autoComplete={signup?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} minLength={signup?12:undefined} maxLength={128} required/></label>
       <NoticeBox error={action.error}/>
       <button className="button primary" disabled={action.pending}>{signup?'Create customer account':'Sign in'}</button>
-      <button className="text-button" type="button" onClick={()=>{action.setError('');setSignup(!signup);}}>{signup?'Already have an account? Sign in':'New to Echo? Create an account'}</button>
-    </form>
+      {verified&&!signup&&<button className="text-button" type="button" onClick={()=>switchMode('reset')}>Forgot your password?</button>}
+      {(allowSignup||signup)&&<button className="text-button" type="button" onClick={()=>switchMode(signup?'signin':'signup')}>
+        {signup?'Already have an account? Sign in':'New to Echo? Create an account'}</button>}
+    </form>}
   </Modal>;
 }
 function Brand({href,name}:{href:string;name?:string}){
@@ -60,7 +70,11 @@ export function EchoShell({slug,view}:{slug:string;view:string[]}){
   const viewer=state?.data?.viewer??null, boards=state?.data?.boards??[];
   const [area,sub,id]=view;
   const staffView=area==='staff';
-  const feedbackView=!area||area==='post';
+  const boardRoute=area==='board'&&sub;
+  const board=boardRoute?boards.find(item=>item.slug===sub):undefined;
+  const feedbackView=!area||area==='post'||Boolean(boardRoute);
+  const verified=state?.data?.verifiedSignup??false;
+  const allowSignup=boardRoute?board?.audience==='public':boards.some(b=>b.audience==='public');
   function refresh(){setRevision(n=>n+1);}
   function signIn(){setAuth(true);}
   function openPost(id:string,staffMode=staffView){router.push(href+(staffMode?'/staff/post/':'/post/')+id);}
@@ -88,11 +102,14 @@ export function EchoShell({slug,view}:{slug:string;view:string[]}){
     else if(!sub)content=<PostList staffView {...common} openPost={openPost}/>;
     else if(sub==='releases'&&manager(viewer?.role))content=<StaffReleases {...common}/>;
     else if(sub==='boards'&&viewer?.role==='admin')content=<BoardsSettings {...common}/>;
-    else if(sub==='people'&&viewer?.role==='admin')content=<PeopleSettings {...common}/>;
+    else if(sub==='people'&&viewer?.role==='admin')content=<PeopleSettings {...common} invitationsEnabled={verified}/>;
     else if(sub==='activity'&&manager(viewer?.role))content=<ActivityPage {...common}/>;
     else content=<Empty title="This staff page is unavailable" action={<Link className="button subtle" href={href+'/staff'}>Back to staff workspace</Link>}/>;
   } else {
-    if(!area)content=<PostList staffView={false} {...common} openPost={openPost}/>;
+    if(!area||board)content=<PostList key={board?.id??'all'} initialBoard={board?.id} staffView={false} {...common} openPost={openPost}
+      navigateBoard={id=>{const next=boards.find(b=>b.id===id);router.push(next?href+'/board/'+next.slug:href);}}/>;
+    else if(boardRoute)content=<Empty title="Board unavailable" description="Sign in if you have access to this board."
+      action={viewer?<Link className="button subtle" href={href}>Back to feedback</Link>:<button className="button primary" onClick={signIn}>Sign in</button>}/>;
     else if(area==='post'&&sub)content=<PostDetail key={sub} id={sub} staffView={false} {...common} openPost={openPost}/>;
     else if(area==='roadmap')content=<Roadmap {...common}/>;
     else if(area==='changelog')content=<PublicReleases key={sub??'changelog'} {...common} id={sub}/>;
@@ -116,7 +133,8 @@ export function EchoShell({slug,view}:{slug:string;view:string[]}){
       <main id="main-content" tabIndex={-1} className={staffView?'staff-main':'public-main'}><NoticeBox error={action.error}/>{content}</main>
     </div>
     {!staffView&&<footer className="site-footer"><span>Echo · {state?.data?.workspace.name??'Feedback workspace'}</span>{staff(viewer?.role)&&<Link href={href+'/staff'}>Staff workspace <ArrowUpRight size={14}/></Link>}</footer>}
-    {auth&&<Authentication base={base} refresh={refresh} close={()=>setAuth(false)}/>}
+    {auth&&state?.data&&<Authentication base={base} workspace={slug} board={board?.slug} verified={verified} allowSignup={allowSignup}
+      refresh={refresh} close={()=>setAuth(false)}/>}
     {inbox&&viewer&&<Inbox base={base} href={href} close={()=>setInbox(false)} revision={revision} refresh={refresh}/>}
   </div>;
 }

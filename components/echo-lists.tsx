@@ -54,11 +54,12 @@ export function Vote({post,base,viewer,signIn,refresh}:{post:Post;base:string;vi
     <ChevronUp size={17}/><span>{post.votes}</span></button>
     {action.error&&<span className="vote-error" role="alert">{action.error}</span>}</div>;
 }
-export function PostList({base,href,boards,viewer,staffView,revision,refresh,signIn,openPost}:{
- base:string;href:string;boards:Board[];viewer:Viewer|null;staffView:boolean;revision:number;refresh:()=>void;signIn:()=>void;openPost:(id:string,staffView?:boolean)=>void;
+export function PostList({base,href,boards,viewer,staffView,revision,refresh,signIn,openPost,initialBoard,navigateBoard}:{
+ base:string;href:string;boards:Board[];viewer:Viewer|null;staffView:boolean;revision:number;refresh:()=>void;signIn:()=>void;openPost:(id:string,staffView?:boolean)=>void;initialBoard?:string;navigateBoard?:(id:string)=>void;
 }){
-  const [draft,setDraft]=useState<Filters>(defaults);
-  const [filter,setFilter]=useState<Filters>(defaults);
+  const initial=initialBoard?{...defaults,board:initialBoard}:defaults;
+  const [draft,setDraft]=useState<Filters>(initial);
+  const [filter,setFilter]=useState<Filters>(initial);
   const [page,setPage]=useState(1);
   const [creating,setCreating]=useState(false);
   const [filterOpen,setFilterOpen]=useState(false);
@@ -69,9 +70,9 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,sig
   const {data,error}=useData<List>(base+'/posts?'+params,revision+retry)??{};
   const selected=boards.find(b=>b.id===filter.board);
   const board=boards.find(b=>b.id===draft.board);
-  function choose(id:string){const next={...draft,board:id,category:''};setDraft(next);setFilter(next);setPage(1);}
+  function choose(id:string){if(navigateBoard){navigateBoard(id);return;}const next={...draft,board:id,category:''};setDraft(next);setFilter(next);setPage(1);}
   function apply(event:FormEvent){event.preventDefault();setFilter(draft);setPage(1);}
-  function clear(){setDraft(defaults);setFilter(defaults);setPage(1);}
+  function clear(){setDraft(initial);setFilter(initial);setPage(1);}
   const csv=new URLSearchParams(params);csv.delete('staff');csv.delete('page');
   return <>
     {!staffView&&<section className="hero"><div className="hero-content">

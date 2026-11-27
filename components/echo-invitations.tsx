@@ -1,0 +1,44 @@
+'use client';
+
+import { useState, type FormEvent } from 'react';
+import { day, Loading, Modal, NoticeBox, send, useAction, useData } from './echo-ui';
+
+type Invitation = {id:string;email:string;role:'admin'|'manager'|'contributor';expires_at:string};
+
+export function InviteTeammate({base,close,sent}:{base:string;close:()=>void;sent:()=>void}) {
+  const [email,setEmail]=useState('');
+  const [role,setRole]=useState('contributor');
+  const action=useAction();
+  async function submit(e:FormEvent) {
+    e.preventDefault();
+    if(await action.run(()=>send(base+'/invitations',{email,role})))sent();
+  }
+  return <Modal title="Invite teammate" description="We’ll email them a link to join this workspace." close={close}>
+    <form className="form-stack" onSubmit={submit}>
+      <label>Email<input type="email" autoComplete="email" required maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></label>
+      <label>Role<select value={role} onChange={e=>setRole(e.target.value)}>
+        <option value="contributor">Contributor</option><option value="manager">Manager</option><option value="admin">Admin</option>
+      </select></label>
+      <p className="field-help">{role==='admin'?'Admins can manage people, permissions, feedback, and boards.':role==='manager'?'Managers can triage feedback and publish releases.':'Contributors can view staff feedback and add internal notes.'}</p>
+      <NoticeBox error={action.error}/>
+      <div className="form-actions"><button type="button" className="button subtle" onClick={close}>Cancel</button>
+        <button className="button primary" disabled={action.pending}>Send invitation</button></div>
+    </form>
+  </Modal>;
+}
+
+export function PendingInvitations({base,revision,refresh}:{base:string;revision:number;refresh:()=>void}) {
+  const {data,error}=useData<Invitation[]>(base+'/invitations',revision)??{};
+  const action=useAction();
+  if(!error&&data&&!data.length&&!action.message)return null;
+  return <section className="invitation-list" aria-label="Pending invitations">
+    <h2>Pending invitations</h2>
+    <NoticeBox error={error||action.error}/><NoticeBox message={action.message}/>
+    {!error&&!data?<Loading/>:data?.map(invite=><article className="setting-row" key={invite.id}>
+      <div className="grow"><h3>{invite.email}</h3><p><span className="capitalize">{invite.role}</span> · Expires {day(invite.expires_at)}</p></div>
+      <button className="button subtle" aria-label={'Cancel invitation to '+invite.email} disabled={action.pending} onClick={async()=>{
+        if(await action.run(()=>send(base+'/invitations/'+invite.id+'/cancel'),'Invitation cancelled.'))refresh();
+      }}>Cancel invite</button>
+    </article>)}
+  </section>;
+}

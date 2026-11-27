@@ -1,0 +1,246 @@
+import { randomBytes } from 'node:crypto';
+import type { PoolClient } from 'pg';
+import { z } from 'zod';
+import { context, digest, emailAddress, startSession } from './auth';
+import { absent, audit, insist, one, Problem, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
+import { deliverLink, mailConfig } from './mail';
+import { hashPassword, verifyPassword } from './password.mjs';
+import type { Role } from './model';
+
+const staffRoles = z.enum(['admin', 'manager', 'contributor']);
+type StaffRole = z.infer<typeof staffRoles>;
+type Kind = 'company' | 'customer' | 'staff' | 'reset';
+type Link = {
+  id: string; kind: Kind; email: string; workspace_id: string | null; board_slug: string | null;
+  staff_role: StaffRole | null; workspace_slug: string | null; workspace_name: string | null;
+};
+type Account = { id: string; name: string; password_hash: string | null };
+const emailInput = z.object({email: emailAddress}).strict();
+const workspaceEmailInput = emailInput.extend({workspace: slug, board: slug.optional()}).strict();
+const tokenInput = z.string().regex(/^[\w-]{43}$/);
+const confirmInput = z.object({
+  token: tokenInput, password: z.string().min(1).max(128), name: word('Name', 80).optional(),
+  workspaceName: word('Company name', 80, 2).optional(), slug: slug.optional(),
+}).strict();
+const titles: Record<Kind, string> = {
+  company: 'Verify your email to create an Echo workspace',
+  customer: 'Verify your email to join an Echo feedback portal',
+  staff: 'You’re invited to an Echo workspace',
+  reset: 'Reset your Echo password',
+};
+const usedLink = () => new Problem(410, 'This link has expired or has already been used. Request a new link from Echo.');
+const newPassword = z.string().min(12, 'Use at least 12 characters.').max(128);
+
+async function limit(db: PoolClient, key: string, max: number) {
+  await db.query('DELETE FROM onboarding_attempts WHERE expires_at <= now()');
+  const row = await one(db, `
+    INSERT INTO onboarding_attempts VALUES ($1,1,now()+interval '15 minutes')
+    ON CONFLICT(key) DO UPDATE SET attempts=onboarding_attempts.attempts+1
+    WHERE onboarding_attempts.attempts < $2 RETURNING attempts
+  `, [digest(key), max]);
+  if (!row) throw new Problem(429, 'Too many requests. Try again in 15 minutes.');
+}
+
+async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: string|null = null, board: string|null = null, role: StaffRole|null = null) {
+  await limit(db, 'mail:' + email, 5);
+  await db.query("DELETE FROM onboarding_links WHERE expires_at < now()-interval '1 day'");
+  const token = randomBytes(32).toString('base64url');
+  const link = await one<{id:string}>(db, `
+    INSERT INTO onboarding_links(token_hash,kind,email,workspace_id,board_slug,staff_role,expires_at)
+    VALUES ($1,$2,$3,$4,$5,$6,now()+$7::int*interval '1 minute') RETURNING id
+  `, [digest(token), kind, email, workspaceId, board, role, kind === 'staff' ? 2880 : 30]);
+  return {id: link!.id, token, kind, email};
+}
+
+async function send(link: Awaited<ReturnType<typeof issue>>, introduction: string) {
+  try {
+    await deliverLink(link.email, titles[link.kind], introduction, link.token);
+  } catch (error) {
+    await transaction(true, db => db.query('UPDATE onboarding_links SET revoked_at=now() WHERE id=$1 AND used_at IS NULL', [link.id]));
+    throw error;
+  }
+}
+async function eligibleBoard(db: PoolClient, workspaceId: string, board?: string|null) {
+  const found = await one(db, "SELECT 1 FROM boards WHERE workspace_id=$1 AND audience='public' AND ($2::text IS NULL OR slug=$2)", [workspaceId,board??null]);
+  if (!found) throw new Problem(403, 'This board is not accepting public registrations. Ask the workspace team for access.');
+}
+
+export async function requestLink(operation: 'company'|'customer'|'reset', value: unknown) {
+  mailConfig();
+  if (operation === 'company') {
+    const {email} = validate(emailInput, value);
+    const link = await transaction(true, async db => {
+      await limit(db, 'public-mail', 300);
+      return issue(db, 'company', email);
+    });
+    await send(link, 'Verify this email address to create your company’s Echo workspace. This link is valid for 30 minutes.');
+    return {sent: true};
+  }
+  const input = validate(workspaceEmailInput, value);
+  const outcome = await transaction(true, async db => {
+    await limit(db, 'public-mail', 300);
+    const workspace = await one<{id:string;name:string}>(db, 'SELECT id,name FROM workspaces WHERE slug=$1', [input.workspace]);
+    if (operation === 'reset') {
+      if (!workspace || !await one(db, `
+        SELECT 1 FROM accounts a JOIN memberships m ON m.account_id=a.id
+        WHERE m.workspace_id=$1 AND m.active AND a.email=$2 AND a.email_verified_at IS NOT NULL
+      `, [workspace.id,input.email])) {
+        await limit(db, 'mail:' + input.email, 5);
+        return null;
+      }
+      return { workspace, link: await issue(db, 'reset', input.email, workspace.id) };
+    }
+    if (!workspace) throw absent();
+    await eligibleBoard(db,workspace.id,input.board);
+    return { workspace, link: await issue(db, 'customer', input.email, workspace.id,input.board ?? null) };
+  });
+  if (operation === 'reset') {
+    if (outcome) {
+      // Use the same response for eligible and unknown addresses.
+      await send(outcome.link, 'Use this link to set a new password for your Echo account. It is valid for 30 minutes.').catch(() => undefined);
+    }
+    return {accepted: true};
+  }
+  await send(outcome!.link, 'Verify your email to contribute feedback to ' + outcome!.workspace.name + '. This link is valid for 30 minutes.');
+  return {sent: true};
+}
+
+function invitationsContext(ctx: Context) {
+  insist(requireUser(ctx).role === 'admin');
+}
+
+export function pendingInvitations(ctx: Context) {
+  invitationsContext(ctx);
+  return ctx.db.query<{id:string;email:string;role:StaffRole;expires_at:string}>(`
+    SELECT id,email,staff_role AS role,expires_at FROM onboarding_links
+    WHERE kind='staff' AND workspace_id=$1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now()
+    ORDER BY expires_at DESC LIMIT 100
+  `,[ctx.workspace.id]).then(result => result.rows);
+}
+
+export async function invite(workspace: string, req: Request, value: unknown) {
+  const input = validate(emailInput.extend({role:staffRoles}).strict(), value);
+  mailConfig();
+  const outcome = await transaction(true, async db => {
+    const ctx = await context(db,workspace,req,true);
+    invitationsContext(ctx);
+    const existing = await one<{role:string;active:boolean}>(db, `
+      SELECT m.role,m.active FROM memberships m JOIN accounts a ON a.id=m.account_id
+      WHERE m.workspace_id=$1 AND a.email=$2
+    `,[ctx.workspace.id,input.email]);
+    if (existing && (!existing.active || existing.role !== 'customer'))
+      throw new Problem(409, 'Manage this person’s access in People.');
+    if (await one(db, `
+      SELECT 1 FROM onboarding_links WHERE kind='staff' AND workspace_id=$1 AND email=$2
+      AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now()
+    `,[ctx.workspace.id,input.email])) throw new Problem(409, 'An invitation is already pending. Cancel it to send a new one.');
+    const link = await issue(db,'staff',input.email,ctx.workspace.id,null,input.role);
+    await audit(ctx,'invitation.create',link.id);
+    return {name:ctx.workspace.name,link};
+  });
+  await send(outcome.link,'You’ve been invited to join ' + outcome.name + ' in Echo as ' + input.role + '. The invitation is valid for 48 hours.');
+  return {sent: true};
+}
+
+export async function cancelInvitation(ctx: Context, value: string) {
+  invitationsContext(ctx);
+  const id = validate(uuid,value);
+  const removed = await one(ctx.db, `
+    UPDATE onboarding_links SET revoked_at=now() WHERE id=$1 AND workspace_id=$2
+    AND kind='staff' AND used_at IS NULL AND revoked_at IS NULL RETURNING id
+  `,[id,ctx.workspace.id]);
+  if (!removed) throw absent();
+  await audit(ctx,'invitation.cancel',id);
+  return {cancelled:true};
+}
+
+async function activeLink(db: PoolClient, raw: string, lock = false) {
+  const row = await one<Link>(db, `
+    SELECT l.id,l.kind,l.email,l.workspace_id,l.board_slug,l.staff_role,w.slug AS workspace_slug,w.name AS workspace_name
+    FROM onboarding_links l LEFT JOIN workspaces w ON w.id=l.workspace_id
+    WHERE l.token_hash=$1 AND l.expires_at>now() AND l.used_at IS NULL AND l.revoked_at IS NULL
+  ` + (lock ? ' FOR UPDATE OF l' : ''), [digest(raw)]);
+  if (!row) throw usedLink();
+  return row;
+}
+export async function inspectLink(value: unknown) {
+  const {token} = validate(z.object({token:tokenInput}).strict(),value);
+  return transaction(false,async db => {
+    const link = await activeLink(db,token);
+    const account = await one<{has_password:boolean}>(db,'SELECT password_hash IS NOT NULL AS has_password FROM accounts WHERE email=$1',[link.email]);
+    return {kind:link.kind,email:link.email,workspace:link.workspace_name,workspaceSlug:link.workspace_slug,
+      role:link.staff_role,hasPassword:Boolean(account?.has_password)};
+  });
+}
+
+async function accountFor(db: PoolClient, email: string, password: string, name?: string) {
+  const old = await one<Account>(db,'SELECT id,name,password_hash FROM accounts WHERE email=$1 FOR UPDATE',[email]);
+  if (old?.password_hash) {
+    if (!await verifyPassword(password,old.password_hash)) throw new Problem(401,'Use the password for your existing Echo account.');
+    await db.query('UPDATE accounts SET email_verified_at=coalesce(email_verified_at,now()) WHERE id=$1',[old.id]);
+    return old;
+  }
+  const label = validate(word('Name',80),name);
+  const hash = await hashPassword(validate(newPassword,password));
+  const account = old ?
+    await one<Account>(db,'UPDATE accounts SET name=$1,password_hash=$2,email_verified_at=now() WHERE id=$3 RETURNING id,name',[label,hash,old.id]) :
+    await one<Account>(db,'INSERT INTO accounts(email,name,password_hash,email_verified_at) VALUES ($1,$2,$3,now()) RETURNING id,name',[email,label,hash]);
+  return account!;
+}
+
+export async function completeLink(req: Request, value: unknown) {
+  const input = validate(confirmInput,value);
+  const initial = await transaction(true,async db => {
+    const link = await activeLink(db,input.token);
+    await limit(db,'confirm:'+input.token,10);
+    return link;
+  });
+  return transaction(true,async db => {
+    if (initial.workspace_id) await one(db,'SELECT id FROM workspaces WHERE id=$1 FOR UPDATE',[initial.workspace_id]);
+    // Serialize claims of a mailbox across workspaces, and recheck the link under lock.
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[initial.email]);
+    const link = await activeLink(db,input.token,true);
+    const used = () => db.query('UPDATE onboarding_links SET used_at=now() WHERE id=$1',[link.id]);
+    const portal = '/w/' + link.workspace_slug;
+    if (link.kind === 'reset') {
+      const pass = await hashPassword(validate(newPassword,input.password));
+      const updated = await one<{id:string}>(db, `
+        UPDATE accounts a SET password_hash=$2 WHERE a.email=$1 AND a.email_verified_at IS NOT NULL
+        AND EXISTS (SELECT 1 FROM memberships m WHERE m.account_id=a.id AND m.workspace_id=$3 AND m.active)
+        RETURNING a.id
+      `,[link.email,pass,link.workspace_id]);
+      if (!updated) throw usedLink();
+      await used();
+      await db.query("UPDATE onboarding_links SET revoked_at=now() WHERE email=$1 AND kind='reset' AND used_at IS NULL",[link.email]);
+      await db.query('DELETE FROM sessions WHERE account_id=$1',[updated.id]);
+      return {path:portal,reset:true};
+    }
+    if (link.kind === 'company') {
+      const title = validate(word('Company name',80,2),input.workspaceName);
+      const workspaceSlug = validate(slug,input.slug);
+      const workspace = await one<{id:string}>(db, `
+        INSERT INTO workspaces(slug,name) VALUES ($1,$2) ON CONFLICT(slug) DO NOTHING RETURNING id
+      `,[workspaceSlug,title]);
+      if (!workspace) throw new Problem(409,'That workspace URL is in use. Choose another.');
+      const {id,name} = await accountFor(db,link.email,input.password,input.name);
+      await db.query("INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,'admin')",[workspace.id,id]);
+      await used();
+      return startSession(db,workspace.id,req,{id,name,role:'admin'},{path:'/w/'+workspaceSlug+'/staff/boards'});
+    }
+    if (link.kind === 'customer') await eligibleBoard(db,link.workspace_id!,link.board_slug);
+    const {id,name} = await accountFor(db,link.email,input.password,input.name);
+    const member = await one<{role:Role;active:boolean}>(db,
+      'SELECT role,active FROM memberships WHERE workspace_id=$1 AND account_id=$2',[link.workspace_id,id]);
+    if (member && (!member.active || (link.kind === 'staff' && member.role !== 'customer'))) throw usedLink();
+    if (link.kind === 'staff') {
+      const role = link.staff_role!;
+      if (member) await db.query('UPDATE memberships SET role=$3,version=version+1 WHERE workspace_id=$1 AND account_id=$2',[link.workspace_id,id,role]);
+      else await db.query('INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,$3)',[link.workspace_id,id,role]);
+      await used();
+      return startSession(db,link.workspace_id!,req,{id,name,role},{path:portal+'/staff'});
+    }
+    if (!member) await db.query("INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,'customer')",[link.workspace_id,id]);
+    await used();
+    return startSession(db,link.workspace_id!,req,{id,name,role:member?.role??'customer'},{path:portal+(link.board_slug?'/board/'+link.board_slug:'')});
+  });
+}
