@@ -53,7 +53,8 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     const form=page.getByRole('dialog');
     await form.getByLabel('Name',{exact:true}).fill('Feature requests');
     await form.getByLabel('Description').fill('Share product ideas for Harbor Studio.');
-    await form.getByLabel('Audience').selectOption('public');
+    await form.getByRole('combobox',{name:'Audience'}).click();
+    await page.getByRole('option',{name:'Public',exact:true}).click();
     await form.getByRole('button',{name:'Save board'}).click();
     await expect(page.getByRole('heading',{name:'Feature requests'})).toBeVisible();
   }
@@ -69,7 +70,12 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     const admin=await newActor();
     const guest=await newActor();
     await admin.page.goto(origin+'/');
-    await expect(admin.page.getByRole('heading',{name:'Create a workspace'})).toBeVisible();
+    const startHeading=admin.page.getByRole('heading',{name:'Create a workspace'});
+    await expect(startHeading).toBeVisible();
+    await expect(startHeading.locator('..')).toHaveAttribute('data-slot','card');
+    await expect(admin.page.getByLabel('Work email')).toHaveAttribute('data-slot','input');
+    await expect(admin.page.getByRole('button',{name:'Email me a link'})).toHaveAttribute('data-slot','button');
+    await admin.page.screenshot({path:'test-results/onboarding-company-desktop.png'});
     await admin.page.getByLabel('Work email').fill(companyEmail);
     await admin.page.getByRole('button',{name:'Email me a link'}).click();
     await expect(admin.page.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
@@ -99,6 +105,7 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await admin.page.keyboard.press('Escape');
     await guest.page.goto(origin+boardPath);
     await expect(guest.page.getByRole('heading',{name:'Feature requests'})).toBeVisible();
+    assert.match(await guest.page.locator('body').evaluate(el=>getComputedStyle(el).fontFamily),/Inter/);
     await expect(guest.page.getByText('Share product ideas for Harbor Studio.')).toBeVisible();
     const oldSignup={name:'Unverified',email:'fake@customer.example',password};
     await api(guest.ctx,base+'/auth/signup',oldSignup,403);
@@ -109,7 +116,8 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await admin.page.getByRole('button',{name:'Invite teammate'}).click();
     let form=admin.page.getByRole('dialog');
     await form.getByLabel('Email').fill(staffEmail);
-    await form.getByLabel('Role',{exact:false}).selectOption('manager');
+    await form.getByRole('combobox',{name:'Role'}).click();
+    await admin.page.getByRole('option',{name:'Manager',exact:true}).click();
     await form.getByRole('button',{name:'Send invitation'}).click();
     await expect(admin.page.getByText('Invitation sent.')).toBeVisible();
     await expect(admin.page.getByRole('heading',{name:staffEmail})).toBeVisible();

@@ -1,4 +1,9 @@
 'use client';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { Textarea } from './ui/textarea';
+import { Label } from './ui/label';
+import { Choice, ChoiceGroup, ChoiceItem } from './echo-choice';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { ArrowUpRight, ChevronUp, Download, Filter, Globe, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck } from 'lucide-react';
@@ -13,9 +18,9 @@ function boardIcon(board:Board){return board.audience==='public'?<Globe size={15
 export function BoardList({boards,selected,choose}:{boards:Board[];selected:string;choose:(id:string)=>void}){
   return <nav className="board-nav" aria-label="Feedback boards">
     <h2>Boards</h2>
-    <button className={selected?'':'selected'} onClick={()=>choose('')} aria-pressed={!selected}><MessageCircle size={15}/><span>All feedback</span><small>{boards.reduce((n,b)=>n+b.total,0)}</small></button>
-    {boards.map(b=><button key={b.id} className={selected===b.id?'selected':''} onClick={()=>choose(b.id)} aria-pressed={selected===b.id}>
-      {boardIcon(b)}<span>{b.name}</span><small>{b.total}</small></button>)}
+    <Button variant="ghost" className={selected?'':'selected'} onClick={()=>choose('')} aria-pressed={!selected}><MessageCircle size={15}/><span>All feedback</span><small>{boards.reduce((n,b)=>n+b.total,0)}</small></Button>
+    {boards.map(b=><Button variant="ghost" key={b.id} className={selected===b.id?'selected':''} onClick={()=>choose(b.id)} aria-pressed={selected===b.id}>
+      {boardIcon(b)}<span>{b.name}</span><small>{b.total}</small></Button>)}
   </nav>;
 }
 export function CreatePost({base,href,boards,board,close,refresh,onOpen}:{base:string;href:string;boards:Board[];board:string;close:()=>void;refresh:()=>void;onOpen:(id:string)=>void}){
@@ -34,24 +39,24 @@ export function CreatePost({base,href,boards,board,close,refresh,onOpen}:{base:s
   }
   return <Modal title="Share feedback" description="Tell us what you want to do and what’s getting in the way." close={close}>
     <form className="form-stack" onSubmit={submit}>
-      <label>Board<select required value={selected} onChange={e=>{setSelected(e.target.value);setCategory('');}}>
-        {boards.map(b=><option key={b.id} value={b.id}>{b.name}{b.audience==='public'?'':' · restricted'}</option>)}</select></label>
-      <label>Title<input required minLength={4} maxLength={120} placeholder="A short, specific title" value={title} onChange={e=>setTitle(e.target.value)}/></label>
+      <Choice label="Board" required value={selected} onValueChange={next=>{setSelected(next);setCategory('');}}>
+        {boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}{b.audience==='public'?'':' · restricted'}</ChoiceItem>)}</Choice>
+      <Label>Title<Input required minLength={4} maxLength={120} placeholder="A short, specific title" value={title} onChange={e=>setTitle(e.target.value)}/></Label>
       {suggestions?.data?.posts.length ? <div className="suggestions"><strong>Similar feedback</strong>{suggestions.data.posts.slice(0,3).map(p=><Link href={href+'/post/'+p.id} key={p.id}>{p.title} <ArrowUpRight size={13}/></Link>)}</div>:null}
-      <label>Details<textarea rows={5} minLength={10} maxLength={6000} required placeholder="What would help, and why?" value={body} onChange={e=>setBody(e.target.value)}/></label>
-      <label>Category<select value={category} onChange={e=>setCategory(e.target.value)}><option value="">Uncategorized</option>{current?.categories.map(c=><option value={c.id} key={c.id}>{c.name}</option>)}</select></label>
+      <Label>Details<Textarea rows={5} minLength={10} maxLength={6000} required placeholder="What would help, and why?" value={body} onChange={e=>setBody(e.target.value)}/></Label>
+      <Choice label="Category" value={category} onValueChange={next=>setCategory(next)}><ChoiceItem value="">Uncategorized</ChoiceItem>{current?.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</Choice>
       <NoticeBox error={action.error}/>
-      <div className="form-actions"><button type="button" className="button subtle" onClick={close}>Cancel</button>
-      <button className="button primary" disabled={action.pending||!selected}>{action.pending?'Posting…':'Create post'}</button></div>
+      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button>
+      <Button disabled={action.pending||!selected}>{action.pending?'Posting…':'Create post'}</Button></div>
     </form>
   </Modal>;
 }
 export function Vote({post,base,viewer,signIn,refresh}:{post:Post;base:string;viewer:Viewer|null;signIn:()=>void;refresh:()=>void}){
   const action=useAction();
-  return <div className="vote-wrap"><button className={`vote ${post.voted?'voted':''}`} type="button" disabled={action.pending}
+  return <div className="vote-wrap"><Button variant="outline" className={`vote ${post.voted?'voted':''}`} type="button" disabled={action.pending}
     aria-pressed={post.voted} aria-label={`${post.voted?'Remove vote':'Vote'} for ${post.title}, ${post.votes} votes`}
     onClick={async()=>{if(!viewer){signIn();return;}const result=await action.run(()=>send(base+'/posts/'+post.id+'/vote',{active:!post.voted}));if(result)refresh();}}>
-    <ChevronUp size={17}/><span>{post.votes}</span></button>
+    <ChevronUp size={17}/><span>{post.votes}</span></Button>
     {action.error&&<span className="vote-error" role="alert">{action.error}</span>}</div>;
 }
 export function PostList({base,href,boards,viewer,staffView,revision,refresh,signIn,openPost,initialBoard,navigateBoard}:{
@@ -82,22 +87,22 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,sig
       <BoardList boards={boards} selected={filter.board} choose={choose}/>
       <section className="content-panel">
         <header className="section-head"><div><h2>{staffView?'Feedback inbox':selected?.name??'All feedback'}</h2><p>{staffView?'Review and organize what customers are asking for.':selected?.description??'Explore ideas from the community.'}</p></div>
-          <div className="inline">{staffView&&['admin','manager'].includes(viewer?.role??'')&&<a className="button subtle" href={base+'/export?'+csv}><Download size={16}/> CSV</a>}
-            <button className="button primary" disabled={!boards.length} onClick={()=>viewer?setCreating(true):signIn()}><Plus size={18}/> New post</button></div></header>
+          <div className="inline">{staffView&&['admin','manager'].includes(viewer?.role??'')&&<Button asChild variant="outline"><a href={base+'/export?'+csv}><Download size={16}/> CSV</a></Button>}
+            <Button disabled={!boards.length} onClick={()=>viewer?setCreating(true):signIn()}><Plus size={18}/> New post</Button></div></header>
         <form className="filter-bar" aria-label="Feedback filters" onSubmit={apply}>
-          <label className="searchbox"><Search size={17}/><span className="sr-only">Search feedback</span><input type="search" value={draft.q} maxLength={120} placeholder="Search feedback" onChange={e=>setDraft({...draft,q:e.target.value})}/></label>
-          <button className="button subtle" type="button" aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}><Filter size={16}/> Filters</button>
-          <button className="button subtle" type="submit">Apply</button>
+          <Label className="searchbox"><Search size={17}/><span className="sr-only">Search feedback</span><Input type="search" value={draft.q} maxLength={120} placeholder="Search feedback" onChange={e=>setDraft({...draft,q:e.target.value})}/></Label>
+          <Button variant="outline" type="button" aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}><Filter size={16}/> Filters</Button>
+          <Button variant="outline" type="submit">Apply</Button>
           {filterOpen&&<div className="filter-extra">
-            <label>Sort<select value={draft.sort} onChange={e=>setDraft({...draft,sort:e.target.value})}><option value="trending">Trending</option><option value="top">Top voted</option><option value="newest">Newest</option></select></label>
-            <label>Status<select value={draft.status} onChange={e=>setDraft({...draft,status:e.target.value})}><option value="">All statuses</option>{statuses.map(s=><option key={s} value={s}>{statusNames[s]}</option>)}</select></label>
-            <label>Category<select value={draft.category} onChange={e=>setDraft({...draft,category:e.target.value})}><option value="">All categories</option>{(board?[board]:boards).map(b=><optgroup key={b.id} label={b.name}>{b.categories.map(c=><option value={c.id} key={c.id}>{c.name}</option>)}</optgroup>)}</select></label>
-            {staffView&&<label>Visibility<select value={draft.archived} onChange={e=>setDraft({...draft,archived:e.target.value})}><option value="0">Active</option><option value="1">Archived</option></select></label>}
-            <button type="button" className="button quiet" onClick={clear}>Clear filters</button>
+            <Choice label="Sort" value={draft.sort} onValueChange={next=>setDraft({...draft,sort:next})}><ChoiceItem value="trending">Trending</ChoiceItem><ChoiceItem value="top">Top voted</ChoiceItem><ChoiceItem value="newest">Newest</ChoiceItem></Choice>
+            <Choice label="Status" value={draft.status} onValueChange={next=>setDraft({...draft,status:next})}><ChoiceItem value="">All statuses</ChoiceItem>{statuses.map(s=><ChoiceItem key={s} value={s}>{statusNames[s]}</ChoiceItem>)}</Choice>
+            <Choice label="Category" value={draft.category} onValueChange={next=>setDraft({...draft,category:next})}><ChoiceItem value="">All categories</ChoiceItem>{(board?[board]:boards).map(b=><ChoiceGroup key={b.id} label={b.name}>{b.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</ChoiceGroup>)}</Choice>
+            {staffView&&<Choice label="Visibility" value={draft.archived} onValueChange={next=>setDraft({...draft,archived:next})}><ChoiceItem value="0">Active</ChoiceItem><ChoiceItem value="1">Archived</ChoiceItem></Choice>}
+            <Button type="button" variant="ghost" onClick={clear}>Clear filters</Button>
           </div>}
         </form>
         {data&&<div className="result-meta" aria-live="polite">{data.total} {data.total===1?'result':'results'}{filter.q&&<> for “{filter.q}”</>}</div>}
-        {error?<div className="panel-padded"><NoticeBox error={error}/><button className="button subtle" onClick={()=>setRetry(n=>n+1)}>Try again</button></div>:!data?<Loading/>:!data.posts.length?<Empty title="No matching feedback" description="Try a different search or clear your filters." action={<button className="button subtle" onClick={clear}>Clear filters</button>}/>:<div className="post-list">
+        {error?<div className="panel-padded"><NoticeBox error={error}/><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Try again</Button></div>:!data?<Loading/>:!data.posts.length?<Empty title="No matching feedback" description="Try a different search or clear your filters." action={<Button variant="outline" onClick={clear}>Clear filters</Button>}/>:<div className="post-list">
           {data.posts.map(p=><article key={p.id} className="post-row">
             <Vote post={p} base={base} viewer={viewer} signIn={signIn} refresh={refresh}/>
             <div className="post-summary"><h3><Link href={href+(staffView?'/staff/post/':'/post/')+p.id}>{p.title}</Link></h3>
@@ -117,7 +122,7 @@ export function Roadmap({base,href,boards,viewer,revision,refresh,signIn}:{base:
   const [board,setBoard]=useState('');
   const {data,error}=useData<List>(base+'/roadmap'+(board?'?board='+board:''),revision)??{};
   return <><section className="hero roadmap-hero"><div className="hero-content"><p className="eyebrow">PRODUCT ROADMAP</p><h1>From idea to shipped.</h1><p>Follow the ideas moving through the product team.</p></div><div className="hero-decoration" aria-hidden><span/><span/><span/></div></section>
-  <div className="section-head roadmap-head"><div><h2>What we’re working on</h2><p>Updates appear as each idea moves forward.</p></div><label>Board<select value={board} onChange={e=>setBoard(e.target.value)}><option value="">All accessible boards</option>{boards.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label></div>
+  <div className="section-head roadmap-head"><div><h2>What we’re working on</h2><p>Updates appear as each idea moves forward.</p></div><Choice label="Board" value={board} onValueChange={next=>setBoard(next)}><ChoiceItem value="">All accessible boards</ChoiceItem>{boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}</ChoiceItem>)}</Choice></div>
   <NoticeBox error={error}/>
   {!data&&!error?<Loading/>:<div className="roadmap-grid">{columns.map(s=>{
     const posts=data?.posts.filter(p=>p.status===s)??[];

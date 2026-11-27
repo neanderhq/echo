@@ -1,4 +1,8 @@
 'use client';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { Label } from './ui/label';
+import { Choice, ChoiceItem } from './echo-choice';
 
 import { useState, type FormEvent } from 'react';
 import { day, Loading, Modal, NoticeBox, send, useAction, useData } from './echo-ui';
@@ -15,14 +19,14 @@ export function InviteTeammate({base,close,sent}:{base:string;close:()=>void;sen
   }
   return <Modal title="Invite teammate" description="We’ll email them a link to join this workspace." close={close}>
     <form className="form-stack" onSubmit={submit}>
-      <label>Email<input type="email" autoComplete="email" required maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></label>
-      <label>Role<select value={role} onChange={e=>setRole(e.target.value)}>
-        <option value="contributor">Contributor</option><option value="manager">Manager</option><option value="admin">Admin</option>
-      </select></label>
+      <Label>Email<Input type="email" autoComplete="email" required maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></Label>
+      <Choice label="Role" value={role} onValueChange={next=>setRole(next)}>
+        <ChoiceItem value="contributor">Contributor</ChoiceItem><ChoiceItem value="manager">Manager</ChoiceItem><ChoiceItem value="admin">Admin</ChoiceItem>
+      </Choice>
       <p className="field-help">{role==='admin'?'Admins can manage people, permissions, feedback, and boards.':role==='manager'?'Managers can triage feedback and publish releases.':'Contributors can view staff feedback and add internal notes.'}</p>
       <NoticeBox error={action.error}/>
-      <div className="form-actions"><button type="button" className="button subtle" onClick={close}>Cancel</button>
-        <button className="button primary" disabled={action.pending}>Send invitation</button></div>
+      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button>
+        <Button disabled={action.pending}>Send invitation</Button></div>
     </form>
   </Modal>;
 }
@@ -36,9 +40,9 @@ export function PendingInvitations({base,revision,refresh}:{base:string;revision
     <NoticeBox error={error||action.error}/><NoticeBox message={action.message}/>
     {!error&&!data?<Loading/>:data?.map(invite=><article className="setting-row" key={invite.id}>
       <div className="grow"><h3>{invite.email}</h3><p><span className="capitalize">{invite.role}</span> · Expires {day(invite.expires_at)}</p></div>
-      <button className="button subtle" aria-label={'Cancel invitation to '+invite.email} disabled={action.pending} onClick={async()=>{
+      <Button variant="outline" aria-label={'Cancel invitation to '+invite.email} disabled={action.pending} onClick={async()=>{
         if(await action.run(()=>send(base+'/invitations/'+invite.id+'/cancel'),'Invitation cancelled.'))refresh();
-      }}>Cancel invite</button>
+      }}>Cancel invite</Button>
     </article>)}
   </section>;
 }

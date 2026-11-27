@@ -1,6 +1,11 @@
 'use client';
+import { Alert, AlertDescription } from './ui/alert';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
+import { Skeleton } from './ui/skeleton';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, LoaderCircle, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, X } from 'lucide-react';
 import { statusNames, type Status } from '../lib/echo/model';
 
 export class RequestProblem extends Error {
@@ -43,40 +48,48 @@ export function useAction(){
   return {pending,error,message,run,setError};
 }
 export function NoticeBox({error,message}:{error?:string;message?:string}){
-  if(error)return <p role="alert" className="notice error"><CircleAlert size={16}/>{error}</p>;
-  return message?<p role="status" className="notice success"><CircleCheck size={16}/>{message}</p>:null;
+  if(!error&&!message)return null;
+  return <Alert role={error?'alert':'status'} variant={error?'destructive':'default'} className={error?'notice':'notice notice-success'}>
+    {error?<CircleAlert/>:<CircleCheck/>}
+    <AlertDescription>{error||message}</AlertDescription>
+  </Alert>;
 }
-export function Loading(){return <p role="status" className="loading"><LoaderCircle size={18}/> Loading workspace…</p>;}
+export function Loading(){
+  return <div role="status" className="loading"><span className="sr-only">Loading workspace…</span>
+    <Skeleton className="h-3 w-32"/><Skeleton className="h-3 w-3/4"/>
+  </div>;
+}
 export function Empty({title,description,action}:{title:string;description?:string;action?:ReactNode}){
   return <div className="empty"><span className="empty-mark" aria-hidden>◇</span><h3>{title}</h3>{description&&<p>{description}</p>}{action}</div>;
 }
 export function Modal({title,description,children,close}:{title:string;description?:string;children:ReactNode;close:()=>void}){
-  const dialog=useRef<HTMLDialogElement>(null);
-  useEffect(()=>{
-    const element=dialog.current!, origin=document.activeElement;
-    element.showModal();
-    return ()=>{
-      if(element.open)element.close();
-      if(origin instanceof HTMLElement && origin.isConnected)origin.focus();
-    };
-  },[]);
-  return <dialog ref={dialog} aria-labelledby="echo-dialog-title" aria-describedby={description?'echo-dialog-description':undefined}
-    onCancel={event=>{event.preventDefault();close();}}>
-    <div className="dialog-head"><div><h2 id="echo-dialog-title">{title}</h2>{description&&<p id="echo-dialog-description">{description}</p>}</div>
-      <button type="button" className="icon-button" onClick={close} aria-label="Close dialog"><X size={20}/></button></div>
-    {children}
-  </dialog>;
+  const origin=useRef<HTMLElement|null>(null);
+  return <Dialog open onOpenChange={open=>{if(!open)close();}}>
+    <DialogContent showCloseButton={false} className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl"
+      {...(!description?{'aria-describedby':undefined}:{})}
+      onOpenAutoFocus={()=>{if(document.activeElement instanceof HTMLElement)origin.current=document.activeElement;}}
+      onCloseAutoFocus={e=>{e.preventDefault();if(origin.current?.isConnected)origin.current.focus();}}
+      onPointerDownOutside={e=>e.preventDefault()}>
+      <DialogHeader className="dialog-head"><div><DialogTitle>{title}</DialogTitle>
+        {description&&<DialogDescription>{description}</DialogDescription>}</div>
+        <DialogClose asChild><Button variant="ghost" size="icon" aria-label="Close dialog"><X/></Button></DialogClose>
+      </DialogHeader>
+      {children}
+    </DialogContent>
+  </Dialog>;
 }
 export function StatusPill({status}:{status:Status}){
-  return <span className={`pill status-${status}`}><span aria-hidden className="status-dot"/>{statusNames[status]}</span>;
+  return <Badge variant="secondary" className={'status-pill status-'+status}>
+    <span aria-hidden className="status-dot"/>{statusNames[status]}
+  </Badge>;
 }
 export function PageNav({page,total,size,change}:{page:number;total:number;size:number;change:(page:number)=>void}){
   if(total<=size && page===1)return null;
   const end=Math.ceil(total/size);
   return <nav aria-label="Pagination" className="pagination">
-    <button type="button" className="button subtle" onClick={()=>change(page-1)} disabled={page<=1}><ArrowLeft size={16}/> Previous</button>
+    <Button type="button" variant="outline" onClick={()=>change(page-1)} disabled={page<=1}><ArrowLeft size={16}/> Previous</Button>
     <span>Page {page} of {Math.max(1,end)}</span>
-    <button type="button" className="button subtle" onClick={()=>change(page+1)} disabled={page>=end}>Next <ArrowRight size={16}/></button>
+    <Button type="button" variant="outline" onClick={()=>change(page+1)} disabled={page>=end}>Next <ArrowRight size={16}/></Button>
   </nav>;
 }
 export function day(value:string){

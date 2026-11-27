@@ -4,6 +4,15 @@ Echo is a customer feedback workspace. Customers can submit requests, vote,
 follow and discuss them. Product staff can assign and organize ideas, merge
 duplicates, share a roadmap and publish release notes.
 
+## Interface foundation
+
+Echo uses Neander’s shadcn foundation 1.0.0. The shared components live in
+`components/ui` and are wired through `app/globals.css` and `components.json`.
+The theme uses Neander’s green support preset and self-hosted Inter. Echo
+composes those controls for its board, roadmap, onboarding, and staff layouts.
+See the [pinned Neander release](https://github.com/neanderhq/neander_backend/tree/50f71d04329ec8fc9fd54b641e606c233f1c603d/agent-runtime/neander_agent_runtime/foundations/shadcn/1.0.0)
+and the [third-party notices](public/neander-foundation-LICENSE.txt).
+
 ## Run locally
 
 Use Node **24.22.3** and pnpm **11.18.0** from `mise.toml`. Set `DATABASE_URL`
