@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { absent,audit,current,insist,one,Problem,requireUser,uuid,validate,version,word,type Context } from './db';
 import { canonical,getBoard,postRecord,type PostRecord } from './feedback-read';
+import { enqueueFeedbackEmail } from './feedback-email';
 import { priorities,staff,manager,statuses } from './model';
 
 async function categoryOn(ctx: Context, board: string, category: string | null) {
@@ -62,7 +63,7 @@ export async function feedbackPreference(ctx: Context,id:string,kind:'vote'|'fol
   else await ctx.db.query('DELETE FROM votes WHERE post_id=$1 AND account_id=$2',[post.id,user.id]);
   return {active:input.active};
 }
-const addComment = z.object({body:word('Comment',3000),parent:uuid.nullable(),internal:z.boolean()}).strict();
+const addComment = z.object({body:word('Comment',3000),parent:uuid.nullable(),internal:z.boolean(),key:uuid.optional()}).strict();
 const editComment = z.object({body:word('Comment',3000),version}).strict();
 export async function comment(ctx:Context,id:string,commentId:string|undefined,value:unknown) {
   const user=requireUser(ctx), post=await canonical(ctx,id);
@@ -81,6 +82,17 @@ export async function comment(ctx:Context,id:string,commentId:string|undefined,v
   }
   const input=validate(addComment,value);
   if(input.internal) insist(staff(user.role));
+  const fingerprint=createHash('sha256').update(JSON.stringify([input.body,input.parent,input.internal])).digest('hex');
+  if(input.key) {
+    const prior=await one<{id:string;request_fingerprint:string}>(ctx.db,`
+      SELECT c.id,c.request_fingerprint FROM comments c JOIN posts related ON related.id=c.post_id
+      WHERE (related.id=$1 OR related.merged_into=$1) AND c.author_id=$2 AND c.request_key=$3
+    `,[post.id,user.id,input.key]);
+    if(prior) {
+      if(prior.request_fingerprint!==fingerprint) throw new Problem(409,'This submission key was already used for a different comment.');
+      return {id:prior.id,emailQueued:0};
+    }
+  }
   let discussionPost = post.id;
   if (input.parent) {
     const parent=await one<{internal:boolean;parent_id:string|null;post_id:string}>(ctx.db,`
@@ -91,15 +103,20 @@ export async function comment(ctx:Context,id:string,commentId:string|undefined,v
     discussionPost = parent.post_id;
   }
   const saved=await one<{id:string}>(ctx.db,`
-    INSERT INTO comments(post_id,author_id,parent_id,body,internal) VALUES($1,$2,$3,$4,$5) RETURNING id
-  `,[discussionPost,user.id,input.parent,input.body,input.internal]);
+    INSERT INTO comments(post_id,author_id,parent_id,body,internal,request_key,request_fingerprint)
+    VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id
+  `,[discussionPost,user.id,input.parent,input.body,input.internal,input.key??null,input.key?fingerprint:null]);
+  if(!saved) throw new Error('Comment insert returned no record.');
+  const event=input.parent?'reply':staff(user.role)?'announcement':null;
+  const emailQueued=!input.internal && event ?
+    await enqueueFeedbackEmail(ctx,post.id,event,saved.id,{comment:saved.id}) : 0;
   if(!input.internal) await notify(ctx,post.id,'comment');
   if(staff(user.role)) await audit(ctx,input.internal?'Added internal note':'Added public comment',post.id);
-  return saved;
+  return {...saved,emailQueued};
 }
 const triageInput=z.object({
   version,status:z.enum(statuses),priority:z.enum(priorities),owner:uuid.nullable(),category:uuid.nullable(),
-  tags:z.array(word('Tag',30)).max(12),
+  tags:z.array(word('Tag',30)).max(12),notifyCustomers:z.boolean().optional(),
 }).strict();
 async function activeCanonical(ctx:Context,id:string) {
   const post=await postRecord(ctx,id);
@@ -119,10 +136,13 @@ export async function triage(ctx:Context,id:string,value:unknown) {
     UPDATE posts SET status=$2,priority=$3,owner_id=$4,category_id=$5,tags=$6,version=version+1,
     status_at=CASE WHEN status<>$2 THEN now() ELSE status_at END WHERE id=$1
   `,[post.id,input.status,input.priority,input.owner,input.category,tags]);
-  if(post.status!==input.status) await notify(ctx,post.id,'status');
+  const statusChanged=post.status!==input.status;
+  if(statusChanged) await notify(ctx,post.id,'status');
+  const emailQueued=statusChanged && input.notifyCustomers ?
+    await enqueueFeedbackEmail(ctx,post.id,'status',String(post.version+1),{status:input.status}) : 0;
   if(input.owner && post.owner_id!==input.owner) await notify(ctx,post.id,'assignment',input.owner);
   await audit(ctx,'Updated feedback triage',post.id);
-  return {id:post.id};
+  return {id:post.id,emailQueued};
 }
 
 const mergeInput=z.object({target:uuid,version,targetVersion:version}).strict();

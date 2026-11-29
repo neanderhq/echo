@@ -11,6 +11,19 @@ secrets:
   neander_environment:
     file: /run/neander/secrets/neander_environment
 x-neander:
+  contract_version: 2
+  managed_services:
+    web: [email, scheduling]
+  functions:
+    feedback-email:
+      source: functions/feedback-email
+      runtime: nodejs22.x
+      handler: dispatch.handler
+      managed_services: [scheduling]
+      environment:
+        ECHO_DISPATCH_URL:
+          binding: public_origin
+          path: /api/email/dispatch
   ingress:
     service: web
     port: 8080
@@ -19,8 +32,8 @@ x-neander:
     - service: web
       name: DATABASE_URL
       required: true
-      source: user
-      provider: null
+      source: provisioned
+      provider: Neon
     - service: web
       name: ECHO_APP_ORIGIN
       required: true
@@ -33,15 +46,14 @@ x-neander:
       source: user
       provider: null
     - service: web
-      name: ECHO_SMTP_URL
-      required: false
-      source: user
-      provider: null
-    - service: web
-      name: ECHO_MAIL_FROM
-      required: false
-      source: user
-      provider: null
+      name: ECHO_EMAIL_DISPATCH_ARN
+      required: true
+      source: provisioned
+      provider: Neander
+      binding: function_arn
+      resource: feedback-email
   probes:
     - path: /api/health
+      success_status_range: 2xx
+    - path: /api/ready
       success_status_range: 2xx

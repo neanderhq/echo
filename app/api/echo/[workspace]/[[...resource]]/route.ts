@@ -1,3 +1,6 @@
+import { after } from 'next/server';
+import { drainFeedbackEmail, emailCounts, emailPreference } from '../../../../../lib/echo/feedback-email';
+import { ensureEmailSchedule,publishedEmailRuntime } from '../../../../../lib/echo/email-schedule';
 import { authenticate,context,sameOrigin } from '../../../../../lib/echo/auth';
 import { absent,insist,Problem,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
 import { boards,csvCell,detail,listPosts } from '../../../../../lib/echo/feedback-read';
@@ -30,6 +33,7 @@ async function read(ctx:Context,parts:string[],query:URLSearchParams) {
   if(resource==='members' && !id) return members(ctx,query);
   if(resource==='files' && id && !action) return file(ctx,id,false);
   if(resource==='notices' && !id) return notices(ctx);
+  if(resource==='email-preference' && !id) return emailPreference(ctx);
   if(resource==='activity' && !id) return activity(ctx,query);
   if(resource==='export' && !id) {
     insist(manager(requireUser(ctx).role));
@@ -46,6 +50,7 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
   if(parts.length>4) throw absent();
   if(resource==='auth' && id && !action && req.method==='POST') return authenticate(ctx,req,id,value);
   requireUser(ctx);
+  if(resource==='email-preference' && !id && req.method==='POST') return emailPreference(ctx,value);
   if(resource==='posts') {
     if(!id && req.method==='POST') return createPost(ctx,value);
     if(id && req.method==='POST') {
@@ -82,9 +87,27 @@ async function handle(req:Request,params:Params,mutate:boolean) {
     const body=mutate && req.method!=='DELETE'?await readBody(req,large?2_820_000:32768):undefined;
     if(mutate&&req.method==='POST'&&parts.length===1&&parts[0]==='invitations')
       return Response.json(await invite(workspace,req,body),{headers,status:202});
+    if(parts.length===1 && parts[0]==='email-delivery') {
+      const retry=req.method==='POST';
+      if(req.method==='DELETE') throw absent();
+      const counts=await transaction(retry,async db=>emailCounts(await context(db,workspace,req,retry),retry));
+      const preview=!publishedEmailRuntime();
+      if(preview && retry && mailEnabled()) after(async()=>{
+        await drainFeedbackEmail().catch(()=>console.error('Echo could not drain preview feedback email.'));
+      });
+      const scheduled=await ensureEmailSchedule(true);
+      return Response.json({counts,scheduled,preview},{headers});
+    }
     const result=await transaction(mutate,async db=>{
       const ctx=await context(db,workspace,req,mutate);
       return mutate?write(ctx,req,parts,body):read(ctx,parts,new URL(req.url).searchParams);
+    });
+    if(result && 'emailQueued' in result && Number(result.emailQueued)>0) after(async()=>{
+      if(publishedEmailRuntime()) {
+        if(!await ensureEmailSchedule()) console.error('Echo feedback email is queued while scheduling is unavailable.');
+      } else if(mailEnabled()) {
+        await drainFeedbackEmail().catch(()=>console.error('Echo could not drain preview feedback email.'));
+      }
     });
     return result instanceof Response?result:Response.json(result,{headers});
   } catch(error) {

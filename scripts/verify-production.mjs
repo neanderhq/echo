@@ -2,17 +2,21 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { checkFeedback, demoPassword } from './check-feedback.mjs';
 import { checkBrowser } from './check-browser.mjs';
+import { checkPreviewEmail } from './check-preview-email.mjs';
+import { checkEmail } from './check-email.mjs';
 import { checkOnboarding } from './check-onboarding.mjs';
 import { freePort, waitReady } from './test-server.mjs';
 
 const image=process.env.NEANDER_TEMPLATE_IMAGE || 'echo:local';
 const suffix=randomUUID().slice(0,12), db='echo-postgres-'+suffix, app='echo-app-'+suffix, network='echo-test-'+suffix;
 const onboardingDb='echo-setup-postgres-'+suffix, onboardingApp='echo-setup-app-'+suffix, smtp='echo-smtp-'+suffix;
+const aws='echo-aws-'+suffix;
+const previewDb='echo-preview-db-'+suffix, previewApp='echo-preview-'+suffix;
 const origin='http://127.0.0.1:'+await freePort();
 const credentialsFor=(database)=>['--env',`DATABASE_URL=postgresql://echo@${database}:5432/echo`];
 const credentials=credentialsFor(db);
@@ -37,10 +41,12 @@ try {
   await startDatabase(db);
   await chmod(legacyMigrations,0o755);
   await copyFile('db/migrations/001-product.sql',join(legacyMigrations,'001-product.sql'));
+  await copyFile('db/migrations/002-onboarding.sql',join(legacyMigrations,'002-onboarding.sql'));
   assert.match(docker('run','--rm','--network',network,...credentials,
     '--volume',legacyMigrations+':/app/db/migrations:ro','--entrypoint','node',image,'scripts/migrate.mjs'),/Applied 001-product\.sql/);
   assert.match(seed(),/200 fictional staff, 40 fictional customers/);
-  assert.match(migrate(),/Applied 002-onboarding\.sql/);
+  assert.match(migrate(),/Applied 003-feedback-email\.sql/);
+  assert.match(docker('exec',db,'psql','-U','echo','-d','echo','-Atc','SELECT count(*) FROM feedback_emails'),/^0\s*$/);
   assert.equal(migrate(),'');
   const host=new URL(origin);
   docker('run','--detach','--name',app,'--network',network,'--publish',host.host+':8080',
@@ -75,6 +81,7 @@ try {
   await startDatabase(onboardingDb);
   const selfServeHost='127.0.0.1:'+await freePort();
   const mailboxHost='127.0.0.1:'+await freePort();
+  const awsHost='127.0.0.1:'+await freePort();
   const selfServe='http://'+selfServeHost;
   docker('run','--detach','--name',smtp,'--network',network,'--publish',mailboxHost+':8025',
     'axllent/mailpit:v1.34.0');
@@ -86,32 +93,64 @@ try {
     throw new Error('Test SMTP mailbox failed to become ready.');
   };
   await startEmail();
+  const awsFixture='http://'+awsHost+'/fixture';
+  docker('run','--detach','--name',aws,'--network',network,'--publish',awsHost+':9000',
+    '--env','TEST_SMTP_HOST='+smtp,'--volume',resolve('scripts/managed-email-fixture.mjs')+':/fixture.mjs:ro',
+    'node:24.22.3-bookworm-slim','node','/fixture.mjs');
+  for(let i=0;i<80;i++){
+    if((await fetch(awsFixture,{signal:AbortSignal.timeout(1000)}).catch(()=>null))?.ok)break;
+    await setTimeout(250);
+  }
+  const dispatchArn='arn:aws:lambda:us-east-1:000000000000:function:echo-feedback-email';
+  const managed={
+    AWS_ACCESS_KEY_ID:'echo-fixture',AWS_SECRET_ACCESS_KEY:'echo-fixture-secret',AWS_REGION:'us-east-1',
+    AWS_ENDPOINT_URL:'http://'+aws+':9000',AWS_SES_CONFIGURATION_SET:'echo-fixture',
+    NEANDER_EMAIL_FROM:'echo@sender.example',AWS_SCHEDULER_GROUP:'echo-fixture',
+    AWS_SCHEDULER_EXECUTION_ROLE_ARN:'arn:aws:iam::000000000000:role/echo-fixture',
+    ECHO_EMAIL_DISPATCH_ARN:dispatchArn,K_SERVICE:'echo-fixture',
+  };
+  const env=Object.entries(managed).flatMap(([key,value])=>['--env',key+'='+value]);
   docker('run','--detach','--name',onboardingApp,'--network',network,'--publish',selfServeHost+':8080',
-    ...credentialsFor(onboardingDb),'--env','ECHO_APP_ORIGIN='+selfServe,
-    '--env','ECHO_SMTP_URL=smtp://'+smtp+':1025','--env','ECHO_MAIL_FROM=echo@sender.example',image);
+    ...credentialsFor(onboardingDb),'--env','ECHO_APP_ORIGIN='+selfServe,...env,
+    '--entrypoint','node',image,'server.js');
   await waitReady(selfServe);
   assert.equal((await fetch(selfServe+'/api/ready')).status,503);
-  assert.match(migrate(onboardingDb),/Applied 002-onboarding\.sql/);
+  docker('rm','--force',onboardingApp);
+  docker('run','--detach','--name',onboardingApp,'--network',network,'--publish',selfServeHost+':8080',
+    ...credentialsFor(onboardingDb),'--env','ECHO_APP_ORIGIN='+selfServe,...env,image);
+  await waitReady(selfServe);
   assert.deepEqual(await (await fetch(selfServe+'/api/ready')).json(),{status:'ready'});
-  check('production readiness detects an uninitialized database');
+  check('production readiness detects an uninitialized database and normal startup migrates');
+  const sql=statement=>docker('exec',onboardingDb,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
   await checkOnboarding(selfServe,'http://'+mailboxHost,check,{
     pauseMail:()=>docker('stop',smtp),
     resumeMail:async()=>{docker('start',smtp);await startEmail();},
-    expireMail:()=>docker('exec',onboardingDb,'psql','-U','echo','-d','echo','-c',
-      "UPDATE onboarding_links SET expires_at=now()-interval '1 minute' WHERE email='expired@harbor.example'"),
+    expireMail:()=>sql("UPDATE onboarding_links SET expires_at=now()-interval '1 minute' WHERE email='expired@harbor.example'"),
   });
+  await checkEmail(selfServe,'http://'+mailboxHost,check,{
+    sql,awsFixture,dispatchArn,
+    restart:async()=>{docker('restart',onboardingApp);await waitReady(selfServe);},
+  });
+  await startDatabase(previewDb);
+  const previewHost='127.0.0.1:'+await freePort();
+  const previewOrigin='http://'+previewHost;
+  const previewEnv=Object.entries(managed).filter(([key])=>key!=='K_SERVICE').flatMap(([key,value])=>['--env',key+'='+value]);
+  docker('run','--detach','--name',previewApp,'--network',network,'--publish',previewHost+':8080',
+    ...credentialsFor(previewDb),'--env','ECHO_APP_ORIGIN='+previewOrigin,...previewEnv,image);
+  await waitReady(previewOrigin);
+  await checkPreviewEmail(previewOrigin,'http://'+mailboxHost,awsFixture,check);
   succeeded=true;
 } finally {
   await mkdir('test-results',{recursive:true});
   const candidate=process.env.ECHO_TEST_COMMIT??spawnSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).stdout.trim();
   await writeFile('test-results/qualification.json',JSON.stringify({candidate,checks,result:succeeded?'passed':'failed'},null,2)+'\n');
   if(!succeeded){
-    for (const container of [app,onboardingApp]) {
+    for (const container of [app,onboardingApp,previewApp,aws]) {
       const logs=spawnSync('docker',['logs','--tail','80',container],{encoding:'utf8'});
       if(!logs.status)await writeFile('test-results/'+container+'.log',logs.stdout+logs.stderr);
     }
   }
-  for(const name of [onboardingApp,app,smtp,onboardingDb,db])spawnSync('docker',['rm','--force',name],{stdio:'ignore'});
+  for(const name of [previewApp,onboardingApp,app,aws,smtp,previewDb,onboardingDb,db])spawnSync('docker',['rm','--force',name],{stdio:'ignore'});
   spawnSync('docker',['network','rm',network],{stdio:'ignore'});
   await rm(legacyMigrations,{recursive:true,force:true});
 }

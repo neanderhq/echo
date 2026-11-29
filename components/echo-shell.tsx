@@ -12,6 +12,7 @@ import {PostList,Roadmap} from './echo-lists';
 import {PostDetail} from './echo-post';
 import {ActivityPage,BoardsSettings,PeopleSettings} from './echo-settings';
 import {PublicReleases,StaffReleases} from './echo-releases';
+import { FeedbackEmailDelivery, FeedbackEmailPreference } from './echo-email';
 import {EmailLinkForm} from './echo-onboarding';
 
 type Bootstrap={workspace:{slug:string;name:string};viewer:Viewer|null;boards:Board[];verifiedSignup:boolean};
@@ -49,8 +50,9 @@ function Authentication({base,close,refresh,workspace,board,verified,allowSignup
 function Brand({href,name}:{href:string;name?:string}){
   return <Link className="brand" href={href} aria-label="Echo feedback home"><span className="brand-mark"><Radio size={21} strokeWidth={2.4}/></span><span><strong>Echo</strong>{name&&<small>{name}</small>}</span></Link>;
 }
-function Inbox({base,href,close,revision,refresh}:{base:string;href:string;close:()=>void;revision:number;refresh:()=>void}){
+function Inbox({base,href,close,revision,refresh,viewer}:{base:string;href:string;close:()=>void;revision:number;refresh:()=>void;viewer:Viewer}){
   const state=useData<Notice[]>(base+'/notices',revision);
+  const [showDelivery,setShowDelivery]=useState(false);
   const action=useAction();
   return <Modal title="Notifications" description="Updates from the feedback you follow and assignments you receive." close={close}>
   <div className="form-stack">
@@ -59,6 +61,11 @@ function Inbox({base,href,close,revision,refresh}:{base:string;href:string;close
       <div><Link href={href+'/post/'+n.post_id} onClick={close}>{n.title}</Link><p>{n.event==='status'?'Status changed':n.event==='comment'?'New comment':'Assigned to you'} · {day(n.created_at)}</p></div>
       {!n.read_at&&<Button variant="link" className="inline-action" disabled={action.pending} onClick={async()=>{if(await action.run(()=>send(base+'/notices/'+n.id)))refresh();}}>Mark read</Button>}
     </li>)}</ul>:!state.error&&<Empty title="You’re all caught up" description="Updates you can access will appear here."/>}
+    {viewer.role==='customer'&&<FeedbackEmailPreference base={base}/>}
+    {manager(viewer.role)&&<>
+      <Button variant="outline" type="button" aria-expanded={showDelivery} onClick={()=>setShowDelivery(value=>!value)}>View email delivery</Button>
+      {showDelivery&&<FeedbackEmailDelivery base={base}/>}
+    </>}
   </div>
   </Modal>;
 }
@@ -138,6 +145,6 @@ export function EchoShell({slug,view}:{slug:string;view:string[]}){
     {!staffView&&<footer className="site-footer"><span>Echo · {state?.data?.workspace.name??'Feedback workspace'}</span>{staff(viewer?.role)&&<Link href={href+'/staff'}>Staff workspace <ArrowUpRight size={14}/></Link>}</footer>}
     {auth&&state?.data&&<Authentication base={base} workspace={slug} board={board?.slug} verified={verified} allowSignup={allowSignup}
       refresh={refresh} close={()=>setAuth(false)}/>}
-    {inbox&&viewer&&<Inbox base={base} href={href} close={()=>setInbox(false)} revision={revision} refresh={refresh}/>}
+    {inbox&&viewer&&<Inbox base={base} href={href} viewer={viewer} close={()=>setInbox(false)} revision={revision} refresh={refresh}/>}
   </div>;
 }

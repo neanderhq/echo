@@ -10,4 +10,7 @@ if [ -f /run/secrets/neander_environment ]; then
     export "$line"
   done < /run/secrets/neander_environment
 fi
+if [ "${1:-}" = node ] && [ "${2:-}" = server.js ]; then
+  node scripts/migrate.mjs
+fi
 exec "$@"

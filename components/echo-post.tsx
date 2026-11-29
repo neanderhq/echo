@@ -7,7 +7,7 @@ import { Label } from './ui/label';
 import { Checkbox } from './ui/checkbox';
 import { Choice, ChoiceItem } from './echo-choice';
 import Link from 'next/link';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Archive, ArrowLeft, Bell, BellOff, FileText, GitMerge, MessageCircle, Pencil, Plus, Undo2 } from 'lucide-react';
 import { manager, priorities,statuses,statusNames, type Attachment, type Board, type Comment, type Post, type Priority, type Status, type Viewer } from '../lib/echo/model';
 import { day,initials,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,StatusPill,useAction,useData } from './echo-ui';
@@ -16,9 +16,13 @@ import { Vote } from './echo-lists';
 type Detail={post:Post;discussion:Comment[];attachments:Attachment[];merged:{id:string;title:string;version:number}[];canArchive:boolean;canManage:boolean};
 type Shared={base:string;href:string;boards:Board[];viewer:Viewer|null;revision:number;refresh:()=>void;signIn:()=>void};
 
-function Triage({post,boards,base,close,refresh}:{post:Post;boards:Board[];base:string;close:()=>void;refresh:()=>void}){
+type EmailResult = {id:string;emailQueued?:number};
+const queuedMessage=(count:number)=>count===1?'1 feedback email queued.':count+' feedback emails queued.';
+
+function Triage({post,boards,base,close,refresh,saved}:{post:Post;boards:Board[];base:string;close:()=>void;refresh:()=>void;saved:(message:string)=>void}){
   const [version]=useState(post.version);
   const [status,setStatus]=useState<Status>(post.status);
+  const [notifyCustomers,setNotifyCustomers]=useState(true);
   const [priority,setPriority]=useState<Priority>(post.priority??'normal');
   const [owner,setOwner]=useState(post.owner_id??'');
   const [category,setCategory]=useState(post.category_id??'');
@@ -29,13 +33,19 @@ function Triage({post,boards,base,close,refresh}:{post:Post;boards:Board[];base:
     e.preventDefault();
     const result=await action.run(async()=>{
       try {
-        return await send(base+'/posts/'+post.id+'/triage',{version,status,priority,owner:owner||null,category:category||null,tags:splitWords(tags)});
+        return await send<EmailResult>(base+'/posts/'+post.id+'/triage',{
+          version,status,priority,owner:owner||null,category:category||null,tags:splitWords(tags),notifyCustomers,
+        });
       } catch (error) {
         if(error instanceof RequestProblem&&error.status===409)refresh();
         throw error;
       }
     });
-    if(result){refresh();close();}
+    if(result){
+      saved(result.emailQueued?queuedMessage(result.emailQueued):
+        status!==post.status&&notifyCustomers?'Status updated. No eligible customer emails were queued.':'Triage saved.');
+      refresh();close();
+    }
   }
   return <Modal title="Edit triage" description="Status and category are visible to people who can read this post." close={close}>
    <form className="form-stack" onSubmit={save}>
@@ -46,6 +56,14 @@ function Triage({post,boards,base,close,refresh}:{post:Post;boards:Board[];base:
     <Choice label="Owner" value={owner} onValueChange={next=>setOwner(next)}><ChoiceItem value="">Unassigned</ChoiceItem>{owner&&!members?.data?.some(m=>m.id===owner)&&<ChoiceItem value={owner}>{post.owner??'Current owner'}</ChoiceItem>}
      {members?.data?.map(m=><ChoiceItem value={m.id} key={m.id}>{m.name}</ChoiceItem>)}</Choice>
     <Choice label="Category" value={category} onValueChange={next=>setCategory(next)}><ChoiceItem value="">Uncategorized</ChoiceItem>{boards.find(b=>b.id===post.board_id)?.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</Choice>
+    {status!==post.status&&<div className="rounded-md border bg-muted/30 p-3">
+      <div className="flex min-h-8 items-center gap-2">
+        <Checkbox id="email-status-voters" checked={notifyCustomers}
+          onCheckedChange={value=>setNotifyCustomers(value===true)} aria-describedby="email-status-voters-help"/>
+        <Label htmlFor="email-status-voters">Email eligible voters</Label>
+      </div>
+      <p className="text-sm text-muted-foreground" id="email-status-voters-help">Customers with email updates enabled will hear about this status change.</p>
+    </div>}
     <Label>Internal tags<Input value={tags} maxLength={400} onChange={e=>setTags(e.target.value)} placeholder="Comma-separated tags"/></Label>
     <NoticeBox error={action.error||members?.error}/>
     <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||!members?.data}>Save triage</Button></div>
@@ -83,16 +101,23 @@ function MergeDialog({post,base,close,refresh,openTarget}:{post:Post;base:string
 
 function CommentForm({base,post,refresh,comment,parent,internal=false,done}:{base:string;post:Post;refresh:()=>void;comment?:Comment;parent?:string;internal?:boolean;done?:()=>void}){
   const [body,setBody]=useState(comment?.body??'');
+  const request=useRef<{body:string;key:string}>(null);
   const action=useAction();
+  const [message,saved]=useState('');
   const label=comment?'Edit comment':parent?'Reply':internal?'Internal note':'Your comment';
   return <form className="form-stack comment-form" onSubmit={async e=>{
     e.preventDefault();
     const url=base+'/posts/'+post.id+'/comments'+(comment?'/'+comment.id:'');
-    const result=await action.run(()=>send(url,comment?{body,version:comment.version}:{body,parent:parent??null,internal}),comment?'Comment updated.':'Comment saved.');
-    if(result){setBody('');refresh();done?.();}
+    if(request.current?.body!==body) request.current={body,key:crypto.randomUUID()};
+    const result=await action.run(()=>send<EmailResult>(url,comment?{body,version:comment.version}:{body,parent:parent??null,internal,key:request.current?.key}));
+    if(result){
+      saved(result.emailQueued?queuedMessage(result.emailQueued):comment?'Comment updated.':'Comment saved.');
+      request.current=null;
+      setBody('');refresh();done?.();
+    }
   }}>
     <Label>{label}<Textarea value={body} onChange={e=>setBody(e.target.value)} rows={parent||comment?2:3} required maxLength={3000} placeholder={internal?'Visible to workspace staff only':'Add to the discussion'}/></Label>
-    <NoticeBox error={action.error} message={action.message}/>
+    <NoticeBox error={action.error} message={message}/>
     <div className="form-actions">{done&&<Button type="button" variant="outline" onClick={done}>Cancel</Button>}
       <Button disabled={action.pending}>{comment?'Save comment':parent?'Post reply':internal?'Add internal note':'Post comment'}</Button></div>
   </form>;
@@ -153,6 +178,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,revision,refres
   const {data,error}=useData<Detail>(base+'/posts/'+id+(staffView?'?staff=1':''),revision)??{};
   const [dialog,setDialog]=useState<'triage'|'merge'|'archive'|null>(null);
   const [undo,setUndo]=useState<{id:string;title:string;version:number}>();
+  const [triageMessage,setTriageMessage]=useState('');
   const action=useAction();
   if(error)return <><Link className="back-link" href={href+(staffView?'/staff':'')}><ArrowLeft size={17}/> Back to feedback</Link><NoticeBox error={error}/></>;
   if(!data)return <Loading/>;
@@ -173,7 +199,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,revision,refres
             <Button variant="outline" aria-pressed={p.following} onClick={async()=>{if(!viewer){signIn();return;}const saved=await action.run(()=>send(base+'/posts/'+p.id+'/follow',{active:!p.following}));if(saved)refresh();}}>{p.following?<BellOff size={17}/>:<Bell size={17}/>} {p.following?'Following':'Follow updates'}</Button></>}
             {(data.canArchive||staffView&&data.canManage)&&<Button variant="ghost" onClick={()=>setDialog('archive')}><Archive size={16}/> {p.archived?'Restore post':'Archive post'}</Button>}
           </div>
-          {!dialog&&!undo&&<NoticeBox error={action.error} message={action.message}/>}
+          {!dialog&&!undo&&<NoticeBox error={action.error} message={action.message||triageMessage}/>}
         </section>
         <Discussion data={data} base={base} refresh={refresh} viewer={viewer} staffView={staffView} signIn={signIn}/>
       </div>
@@ -188,7 +214,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,revision,refres
       {!staffView&&<section className="content-panel detail-side"><h2><MessageCircle size={17}/> Feedback board</h2><p>{p.board}</p><Button asChild variant="outline"><Link href={href}>Browse feedback</Link></Button></section>}
       </aside>
     </div>
-    {dialog==='triage'&&<Triage post={p} boards={boards} base={base} close={close} refresh={refresh}/>}
+    {dialog==='triage'&&<Triage post={p} boards={boards} base={base} close={close} refresh={refresh} saved={setTriageMessage}/>}
     {dialog==='merge'&&<MergeDialog post={p} base={base} close={close} refresh={refresh} openTarget={openPost}/>}
     {(dialog==='archive'||undo)&&<Modal title={undo?'Unmerge feedback':p.archived?'Restore feedback':'Archive feedback'}
       description={undo?'Restore the original post with its comments and votes.':p.archived?'The post and its original activity will be visible again to its board audience.':'The post will disappear from the board and roadmap. Its history stays available to staff.'} close={close}>

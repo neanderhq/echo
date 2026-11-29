@@ -236,7 +236,7 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     const retry=await mail(retryEmail,'create an Echo workspace');
     await api(second.ctx,'/api/onboarding/inspect',{token:retry.token});
     assert.deepEqual(browserErrors,[]);
-    check('SMTP failure offers a working retry');
+    check('account email rejection offers a working retry');
   } finally {
     await browser.close();
   }

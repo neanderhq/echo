@@ -1,0 +1,351 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { setTimeout } from 'node:timers/promises';
+import { chromium, expect } from '@playwright/test';
+import { handler } from '../functions/feedback-email/dispatch.mjs';
+
+const workspace='mail-workshop';
+const portal='/w/'+workspace;
+const apiRoot='/api/echo/'+workspace;
+const email=handle=>handle+'@workshop.example';
+const password='echo-mail-fixture-'+randomUUID();
+const size={width:375,height:812};
+
+export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatchArn,restart}) {
+  const browser=await chromium.launch();
+  const accountIds={};
+  const resultDir='test-results/';
+  const errors=[];
+  let schedule;
+  async function mode(mode){
+    const response=await fetch(awsFixture,{method:'POST',body:JSON.stringify({mode}),signal:AbortSignal.timeout(3000)});
+    assert.equal(response.status,200);
+    return response.json();
+  }
+  async function runSchedule(){
+    process.env.ECHO_DISPATCH_URL=origin+'/api/email/dispatch';
+    const response=await handler(JSON.parse(schedule.Target.Input));
+    assert.deepEqual(response,{status:200});
+  }
+  async function request(ctx,path,data,status=200,originHeader=origin) {
+    const options={headers:{Origin:originHeader,'Content-Type':'application/json'},failOnStatusCode:false};
+    const response=data===undefined?await ctx.request.get(origin+path,options):await ctx.request.post(origin+path,{...options,data});
+    const result=await response.json();
+    assert.equal(response.status(),status,JSON.stringify({path,result}));
+    return result;
+  }
+  async function actor(viewport={width:1440,height:900}){
+    const ctx=await browser.newContext({viewport});
+    const page=await ctx.newPage();
+    page.on('pageerror',error=>errors.push(error.message));
+    return {ctx,page};
+  }
+  async function messages(){
+    const response=await fetch(mailbox+'/api/v1/messages?limit=200',{signal:AbortSignal.timeout(3000)});
+    return (await response.json()).messages;
+  }
+  async function readMessage(id){
+    const response=await fetch(mailbox+'/api/v1/message/'+id,{signal:AbortSignal.timeout(3000)});
+    return response.json();
+  }
+  async function signup(person,handle,kind='customer'){
+    await request(person.ctx,'/api/onboarding/'+kind,kind==='company'?{email:email(handle)}:
+      {email:email(handle),workspace, ...(kind==='customer'?{board:'feature-requests'}:{})},202);
+    const mail=(await messages()).find(row=>row.To.some(a=>a.Address===email(handle))&&
+      row.Subject.includes(kind==='company'?'create an Echo workspace':'join an Echo feedback portal'));
+    assert(mail,'missing verification email for '+handle);
+    const text=(await readMessage(mail.ID)).Text;
+    const link=new URL(text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)[0]);
+    const data={token:new URLSearchParams(link.hash.slice(1)).get('token'),name:handle,password};
+    const joined=await request(person.ctx,'/api/onboarding/complete',kind==='company'?{...data,workspaceName:'Mail Workshop',slug:workspace}:data);
+    accountIds[handle]=joined.viewer.id;
+  }
+  const api=(person,path,data,status)=>request(person.ctx,apiRoot+path,data,status);
+  const createBoard=(owner,name,slug,audience)=>api(owner,'/boards',{name,slug,audience,description:'Fictional feedback for Mail Workshop.'});
+  const addPost=(person,board,title)=>api(person,'/posts',{board,title,category:null,body:'Help the fictional customer team keep track of progress.',key:randomUUID()});
+  const addComment=(person,post,body,{parent=null,internal=false,key=randomUUID()}={})=>api(person,'/posts/'+post+'/comments',{body,parent,internal,key});
+  const interact=(person,post,kind,active=true)=>api(person,'/posts/'+post+'/'+kind,{active});
+  async function statusPayload(owner,id,status,notifyCustomers=true){
+    const {post}=await api(owner,'/posts/'+id+'?staff=1');
+    return {version:post.version,status,priority:'normal',owner:null,category:null,tags:['Priority research'],notifyCustomers};
+  }
+  async function status(owner,id,value,notifyCustomers=true){
+    return api(owner,'/posts/'+id+'/triage',await statusPayload(owner,id,value,notifyCustomers));
+  }
+  async function feedback() {
+    return (await messages()).filter(row=>['Your feedback has a new update','New reply to your comment','Feedback status changed'].includes(row.Subject));
+  }
+  const recipients=(rows,subject)=>rows.filter(row=>row.Subject===subject).flatMap(row=>row.To.map(a=>a.Address)).sort();
+  function assertRecipients(rows,subject,handles){
+    assert.deepEqual(recipients(rows,subject),handles.map(email).sort(),subject);
+  }
+  async function focusByTab(page,target){
+    for(let i=0;i<50;i++){
+      if(await target.evaluate(el=>document.activeElement===el)){
+        assert(await target.evaluate(el=>el.matches(':focus-visible')),'expected visible keyboard focus');
+        return;
+      }
+      await page.keyboard.press('Tab');
+    }
+    throw new Error('Keyboard target did not receive focus.');
+  }
+  async function noOverflow(page){
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'document overflows at 375px');
+  }
+  const states=post=>Object.fromEntries(sql("SELECT state,count(*) FROM feedback_emails WHERE post_id='"+post+"' GROUP BY state")
+    .split('\n').filter(Boolean).map(line=>{const [state,count]=line.split('|');return [state,Number(count)];}));
+  try {
+    const admin=await actor(size), author=await actor(), voter=await actor(size), follower=await actor();
+    const parent=await actor(), visitor=await actor(size), legacy=await actor(), outsider=await actor();
+    await signup(admin,'owner','company');
+    const board=(await createBoard(admin,'Feature requests','feature-requests','public')).id;
+    const restricted=(await createBoard(admin,'Customer council','council','custom')).id;
+    const privateBoard=(await createBoard(admin,'Staff planning','staff-planning','staff')).id;
+    for(const [person,handle] of [[author,'author'],[voter,'voter'],[follower,'follower'],[parent,'parent'],[legacy,'legacy']]) await signup(person,handle);
+    const foreignWorkspace='outside-mail';
+    await request(outsider.ctx,'/api/onboarding/company',{email:email('outsider')},202);
+    const other=(await messages()).find(m=>m.To.some(a=>a.Address===email('outsider')));
+    const otherToken=(await readMessage(other.ID)).Text.match(/#token=([\w-]{43})/)[1];
+    await request(outsider.ctx,'/api/onboarding/complete',{token:otherToken,workspaceName:'Outside Mail',slug:foreignWorkspace,name:'Outside Member',password});
+    await request(outsider.ctx,'/api/echo/'+foreignWorkspace+'/boards',
+      {name:'Feature requests',slug:'feature-requests',audience:'public',description:''});
+    const voterElsewhere=await actor();
+    const existingMailIds=new Set((await messages()).map(row=>row.ID));
+    await request(voterElsewhere.ctx,'/api/onboarding/customer',{workspace:foreignWorkspace,board:'feature-requests',email:email('voter')},202);
+    const otherVoterLink=(await messages()).find(row=>!existingMailIds.has(row.ID)&&row.To.some(a=>a.Address===email('voter')));
+    assert(otherVoterLink);
+    const otherVoterToken=(await readMessage(otherVoterLink.ID)).Text.match(/#token=([\w-]{43})/)[1];
+    await request(voterElsewhere.ctx,'/api/onboarding/complete',{token:otherVoterToken,password});
+    sql("UPDATE accounts SET email_verified_at=NULL WHERE id='"+accountIds.legacy+"'");
+    await api(outsider,'/email-preference',{enabled:false},401);
+    await api(voter,'/email-delivery',undefined,403);
+    await api(admin,'/email-preference',undefined,403);
+    assert.equal((await fetch(origin+'/api/email/dispatch',{method:'POST'})).status,404);
+    assert.equal((await fetch(origin+'/api/email/dispatch',{method:'POST',headers:{Authorization:'Bearer invalid'}})).status,404);
+    for(let i=0;i<20;i++){
+      schedule=(await mode('normal')).schedule;
+      if(schedule)break;
+      await setTimeout(200);
+    }
+    assert(schedule,'normal startup requested a managed schedule');
+    assert.equal(schedule.Target.Arn,dispatchArn);
+    assert.equal(schedule.GroupName,'echo-fixture');
+    assert.equal(schedule.ScheduleExpression,'rate(1 minute)');
+    assert.equal(schedule.State,'ENABLED');
+    assert.equal((await api(admin,'/email-delivery')).scheduled,true);
+
+    const post=(await addPost(author,board,'Export a monthly activity summary')).id;
+    await interact(author,post,'vote',false);
+    await interact(voter,post,'vote');
+    await interact(follower,post,'follow');
+    await interact(legacy,post,'vote');
+    await api(outsider,'/posts/'+post+'/vote',{active:true},401);
+    const parentComment=(await addComment(parent,post,'Could this exclude archived work?')).id;
+    const key=randomUUID();
+    const announcement=await addComment(admin,post,'Our public progress update.',{key});
+    assert.equal(announcement.emailQueued,2);
+    assert.deepEqual(await addComment(admin,post,'Our public progress update.',{key}),{id:announcement.id,emailQueued:0});
+    await api(admin,'/posts/'+post+'/comments/'+announcement.id,{body:'Corrected update.',version:1});
+    assert.equal((await addComment(admin,post,'Private internal strategy.',{internal:true})).emailQueued,0);
+    assert.equal((await addComment(admin,post,'Yes, it can.',{parent:parentComment})).emailQueued,1);
+    assert.equal((await addComment(parent,post,'A self reply.',{parent:parentComment})).emailQueued,0);
+    assert.equal((await status(admin,post,'planned',false)).emailQueued,0);
+
+    await admin.page.goto(origin+portal+'/staff/post/'+post);
+    await admin.page.getByRole('button',{name:'Edit triage'}).click();
+    const triage=admin.page.getByRole('dialog');
+    await triage.getByRole('combobox',{name:'Status'}).click();
+    await admin.page.getByRole('option',{name:'Complete',exact:true}).click();
+    await expect(triage.getByRole('checkbox',{name:'Email eligible voters'})).toBeChecked();
+    await noOverflow(admin.page);
+    await admin.page.screenshot({path:resultDir+'email-triage-phone.png'});
+    await triage.getByRole('button',{name:'Save triage'}).click();
+    await expect(admin.page.getByText('1 feedback email queued.')).toBeVisible();
+    await expect(admin.page.getByText('Complete',{exact:true})).toBeVisible();
+    await api(admin,'/posts/'+post+'/triage',{version:1,status:'complete',priority:'normal',category:null,owner:null,tags:[],notifyCustomers:true},409);
+    assert.equal((await status(admin,post,'complete')).emailQueued,0);
+    assert.deepEqual(states(post),{queued:4});
+    assert.equal((await feedback()).length,0);
+    await Promise.all([runSchedule(),runSchedule()]);
+    let received=await feedback();
+    assert.equal(received.length,4);
+    assert.deepEqual(states(post),{accepted:4});
+    assertRecipients(received,'Your feedback has a new update',['author','voter']);
+    assertRecipients(received,'New reply to your comment',['parent']);
+    assertRecipients(received,'Feedback status changed',['voter']);
+    check('email-events');
+
+    const update=received.find(row=>row.Subject==='Feedback status changed');
+    const message=await readMessage(update.ID);
+    assert.match(message.Text,/Mail Workshop/);
+    assert.match(message.Text,/moved to Complete/);
+    assert.match(message.Text,/Export a monthly activity summary/);
+    assert.doesNotMatch(message.Text,/Priority research|strategy|Corrected update/);
+    assert(update.From.Address==='echo@sender.example');
+    assert.match(message.HTML,/View feedback/);
+    assert.match(message.HTML,/Unsubscribe from feedback emails/);
+    const [postLink,optOut]=message.Text.match(/http[^\s]+/g);
+    assert.equal(postLink,origin+portal+'/post/'+post);
+    assert.equal(new URL(optOut).pathname,'/email/unsubscribe');
+    await voter.page.goto(postLink);
+    await expect(voter.page.getByRole('heading',{name:'Export a monthly activity summary'})).toBeVisible();
+    await noOverflow(voter.page);
+    await visitor.page.goto(optOut);
+    await expect(visitor.page.getByRole('heading',{name:'Unsubscribe from feedback emails'})).toBeVisible();
+    assert.equal((await api(voter,'/email-preference')).enabled,true);
+    await noOverflow(visitor.page);
+    await expect(visitor.page.getByRole('button',{name:'Unsubscribe',exact:true})).toBeEnabled();
+    await visitor.page.screenshot({path:resultDir+'email-unsubscribe-phone.png',animations:'disabled'});
+    await focusByTab(visitor.page,visitor.page.getByRole('button',{name:'Unsubscribe',exact:true}));
+    await visitor.page.keyboard.press('Enter');
+    await expect(visitor.page.getByRole('heading',{name:'You’re unsubscribed'})).toBeVisible();
+    assert.equal((await api(voter,'/email-preference')).enabled,false);
+    assert.equal((await request(voterElsewhere.ctx,'/api/echo/'+foreignWorkspace+'/email-preference')).enabled,true);
+    await interact(voter,post,'follow');
+    assert.equal((await status(admin,post,'review')).emailQueued,0);
+    assert((await api(voter,'/notices')).some(row=>row.event==='status'));
+    assert.equal((await feedback()).length,4);
+
+    const notifications=voter.page.getByRole('button',{name:'Notifications',exact:true});
+    await focusByTab(voter.page,notifications);
+    await voter.page.keyboard.press('Enter');
+    const modal=voter.page.getByRole('dialog');
+    const toggle=modal.getByRole('switch',{name:'Feedback emails'});
+    await expect(toggle).not.toBeChecked();
+    await focusByTab(voter.page,toggle);
+    await voter.page.keyboard.press('Space');
+    const save=modal.getByRole('button',{name:'Save email settings'});
+    await focusByTab(voter.page,save);
+    await voter.page.screenshot({path:resultDir+'email-preferences-keyboard.png',animations:'disabled'});
+    await voter.page.keyboard.press('Enter');
+    await expect(modal.getByText('Email settings saved.')).toBeVisible();
+    await noOverflow(voter.page);
+    await voter.page.keyboard.press('Escape');
+    await expect(notifications).toBeFocused();
+    assert.equal((await api(voter,'/email-preference')).enabled,true);
+    await visitor.page.goto(optOut);
+    await visitor.page.getByRole('button',{name:'Unsubscribe',exact:true}).click();
+    await expect(visitor.page.getByText('This link has already been used or your email settings have changed.')).toBeVisible();
+    assert.equal((await api(voter,'/email-preference')).enabled,true);
+    await request(visitor.ctx,'/api/email/unsubscribe',{token:randomUUID()},404);
+    await request(visitor.ctx,'/api/email/unsubscribe',{token:randomUUID()},403,'https://elsewhere.example');
+    assert((await api(follower,'/notices')).length>0);
+    check('email-preferences');
+    check('email-phone');
+    check('email-keyboard');
+
+    const grant=(person,active,version)=>api(admin,'/boards/'+restricted+'/grants',{account:accountIds[person],active,version});
+    await grant('author',true,1);
+    await grant('voter',true,2);
+    const restrictedPost=(await addPost(author,restricted,'Confidential prototype fixture')).id;
+    await interact(voter,restrictedPost,'vote');
+    const staffPost=(await addPost(admin,privateBoard,'Internal launch fixture')).id;
+    assert.equal((await addComment(admin,staffPost,'Staff update.')).emailQueued,0);
+    assert.equal((await addComment(admin,restrictedPost,'A sensitive statement visible only on the board.')).emailQueued,2);
+    await grant('voter',false,3);
+    await api(voter,'/posts/'+restrictedPost,undefined,404);
+    await runSchedule();
+    assert.deepEqual(states(restrictedPost),{accepted:1,suppressed:1});
+    received=await feedback();
+    const newest=await Promise.all(received.filter(row=>row.To.some(a=>a.Address===email('author'))).map(row=>readMessage(row.ID)));
+    const restrictedMessage=newest.find(mail=>mail.Text.includes(restrictedPost));
+    assert(restrictedMessage);
+    assert.doesNotMatch(restrictedMessage.Text,/Confidential prototype|sensitive statement|Customer council/);
+    await api(outsider,'/posts/'+restrictedPost,undefined,404);
+
+    const duplicate=(await addPost(voter,board,'Duplicate voter fixture')).id;
+    const canonical=(await addPost(author,board,'Canonical voter fixture')).id;
+    await api(admin,'/posts/'+duplicate+'/merge',{target:canonical,version:1,targetVersion:1});
+    assert.equal((await status(admin,canonical,'planned')).emailQueued,2);
+    await interact(voter,canonical,'vote',false);
+    await runSchedule();
+    assert.deepEqual(states(canonical),{accepted:1,suppressed:1});
+    const archived=(await addPost(author,board,'Archive before delivery fixture')).id;
+    await status(admin,archived,'planned');
+    const archivedVersion=(await api(admin,'/posts/'+archived+'?staff=1')).post.version;
+    await api(admin,'/posts/'+archived+'/archive',{version:archivedVersion,archived:true});
+    await runSchedule();
+    assert.deepEqual(states(archived),{suppressed:1});
+
+    const suppressed=(await addPost(author,board,'Preference and access changes')).id;
+    await interact(voter,suppressed,'vote');
+    await interact(parent,suppressed,'vote');
+    assert.equal((await status(admin,suppressed,'planned')).emailQueued,3);
+    await api(author,'/email-preference',{enabled:false});
+    await api(author,'/email-preference',{enabled:true});
+    const membership=(await api(admin,'/members?kind=customer')).members;
+    await api(admin,'/members/'+accountIds.voter,{role:'contributor',active:true,version:membership.find(m=>m.id===accountIds.voter).version});
+    await api(admin,'/members/'+accountIds.parent,{role:'customer',active:false,version:membership.find(m=>m.id===accountIds.parent).version});
+    const priorLength=(await feedback()).length;
+    await runSchedule();
+    assert.deepEqual(states(suppressed),{suppressed:3});
+    assert.equal((await feedback()).length,priorLength);
+    await api(voter,'/email-preference',undefined,403);
+    check('email-privacy');
+
+    await mode('schedule-unavailable');
+    assert.equal((await api(admin,'/email-delivery')).scheduled,false);
+    await mode('normal');
+    assert.equal((await api(admin,'/email-delivery')).scheduled,true);
+
+    const retry=(await addPost(author,board,'Export alerts <b> for the team')).id;
+    await mode('throttle');
+    await status(admin,retry,'planned');
+    await runSchedule();
+    assert.deepEqual(states(retry),{queued:1});
+    assert.equal(sql("SELECT attempts FROM feedback_emails WHERE post_id='"+retry+"'"),'1');
+    await restart();
+    await mode('normal');
+    sql("UPDATE feedback_emails SET due_at=now() WHERE post_id='"+retry+"'");
+    await runSchedule();
+    assert.deepEqual(states(retry),{accepted:1});
+    const escaped=await readMessage((await feedback())[0].ID);
+    assert.match(escaped.HTML,/Export alerts &lt;b&gt; for the team/);
+    assert.doesNotMatch(escaped.HTML,/<b> for the team/);
+
+    await mode('reject');
+    await status(admin,retry,'progress');
+    await runSchedule();
+    assert.deepEqual(states(retry),{accepted:1,failed:1});
+    await mode('normal');
+    await api(admin,'/email-delivery',{});
+    await runSchedule();
+    assert.deepEqual(states(retry),{accepted:2});
+
+    await mode('lose-response');
+    await status(admin,retry,'complete');
+    await runSchedule();
+    assert.deepEqual(states(retry),{accepted:2,uncertain:1});
+    const afterLoss=(await feedback()).length;
+    await mode('normal');
+    const recovery=(await addPost(author,board,'Recover an interrupted claim')).id;
+    await status(admin,recovery,'progress');
+    sql("UPDATE feedback_emails SET state='sending',claimed_at=now()-interval '3 minutes' WHERE post_id='"+recovery+"'");
+    await restart();
+    await api(admin,'/email-delivery',{});
+    await runSchedule();
+    assert.deepEqual(states(recovery),{uncertain:1});
+    assert.equal((await feedback()).length,afterLoss);
+    assert.equal((await api(admin,'/email-delivery')).counts.find(row=>row.state==='uncertain').count,2);
+    check('email-delivery');
+
+    const desktop=await actor();
+    await api(desktop,'/auth/login',{email:email('owner'),password});
+    await desktop.page.goto(origin+portal+'/staff/post/'+post);
+    await desktop.page.getByRole('button',{name:'Notifications',exact:true}).click();
+    await desktop.page.getByRole('button',{name:'View email delivery'}).click();
+    await expect(desktop.page.getByText('The delivery schedule is active.')).toBeVisible();
+    await expect(desktop.page.getByText('Unconfirmed by email provider')).toBeVisible();
+    await desktop.page.screenshot({path:resultDir+'email-delivery-desktop.png'});
+    await desktop.page.goto(mailbox+'/view/'+update.ID);
+    const emailFrame=desktop.page.frameLocator('iframe').first();
+    await expect(emailFrame.getByRole('link',{name:'View feedback'})).toHaveAttribute('href',postLink);
+    await desktop.page.screenshot({path:resultDir+'feedback-email-mailbox.png',animations:'disabled'});
+    await desktop.page.setViewportSize(size);
+    await expect(emailFrame.getByRole('link',{name:'Unsubscribe from feedback emails'})).toBeVisible();
+    await desktop.page.screenshot({path:resultDir+'feedback-email-mailbox-phone.png',animations:'disabled'});
+    assert.deepEqual(errors,[]);
+  } finally {
+    await browser.close();
+  }
+}

@@ -6,7 +6,7 @@ export async function GET() {
   try {
     if (mailEnabled()) mailConfig();
     const configured = await transaction(false,db =>
-      one(db,"SELECT 1 FROM echo_migrations WHERE name='002-onboarding.sql' AND to_regclass('onboarding_links') IS NOT NULL"));
+      one(db,"SELECT 1 FROM echo_migrations WHERE name='003-feedback-email.sql' AND to_regclass('feedback_emails') IS NOT NULL"));
     if (!configured) throw new Error('Migration is missing');
     return Response.json({status:'ready'},{headers:{'Cache-Control':'no-store'}});
   } catch {
