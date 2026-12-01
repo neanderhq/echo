@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
+import { checkEmailFormat } from './check-email-format.mjs';
 
 const companyEmail='nora@harbor.example';
 const staffEmail='sam@harbor.example';
@@ -14,8 +15,10 @@ const resetPassword='reset-echo-fixture-'+randomUUID();
 const portal='/w/harbor-studio';
 const base='/api/echo/harbor-studio';
 const boardPath=portal+'/board/feature-requests';
+const ignoredMail='If you did not request this, you can ignore this email.';
+const longWorkspace='Harbor 東京 <b> R&D '+ 'Interoperability'.repeat(3);
 
-export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeMail,expireMail,dispatchFeedback}) {
+export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeMail,expireMail,dispatchFeedback,requireHtml=true}) {
   const browser=await chromium.launch();
   const recordDir=process.env.ECHO_FIRST_USE_VIDEO_DIR;
   const actors=[];
@@ -56,7 +59,7 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     assert.equal(res.status(),status,JSON.stringify({path,result}));
     return result;
   }
-  async function mail(email,subject) {
+  async function mail(email,subject,format) {
     for(let attempt=0;attempt<60;attempt++){
       const response=await fetch(mailbox+'/api/v1/messages',{signal:AbortSignal.timeout(3000)});
       const data=await response.json();
@@ -66,6 +69,12 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
         const link=new URL(message.Text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)?.[0]);
         assert.equal(link.origin,origin);
         assert.equal(link.pathname,'/join');
+        if(format){
+          const [kind,label,introduction]=format;
+          assert.equal(message.Text.replaceAll('\r\n','\n').trim(),introduction+'\n\n'+link.href+'\n\n'+ignoredMail);
+          await checkEmailFormat(browser,kind,message,{copy:[introduction,ignoredMail],
+            links:[{label,href:link.href}],requireHtml});
+        }
         return {id:row.ID,url:link.href,token:new URLSearchParams(link.hash.slice(1)).get('token')};
       }
       await setTimeout(200);
@@ -118,7 +127,9 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await admin.page.getByRole('button',{name:'Email me a link'}).click();
     await expect(admin.page.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
     await api(guest.ctx,base,undefined,404);
-    const company=await mail(companyEmail,'create an Echo workspace');
+    const company=await mail(companyEmail,'create an Echo workspace',[
+      'company-verification','Verify email','Verify this email address to create your company’s Echo workspace. This link is valid for 30 minutes.',
+    ]);
     if(recordDir){await admin.page.goto(mailbox+'/view/'+company.id);await hold();}
     await admin.page.goto(company.url);
     await expect(admin.page.getByRole('heading',{name:'Set up your company'})).toBeVisible();
@@ -163,7 +174,9 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await expect(admin.page.getByText('Invitation sent.')).toBeVisible();
     await expect(admin.page.getByRole('heading',{name:staffEmail})).toBeVisible();
     await hold();
-    const invite=await mail(staffEmail,'invited to an Echo workspace');
+    const invite=await mail(staffEmail,'invited to an Echo workspace',[
+      'staff-invitation','Accept invitation','You’ve been invited to join Harbor Studio in Echo as manager. The invitation is valid for 48 hours.',
+    ]);
     chapter(staff,'Invited manager | Accept the scoped invitation');
     await staff.page.goto(invite.url);
     const inviteHeading=staff.page.getByRole('heading',{name:'Accept your invitation'});
@@ -207,7 +220,9 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await form.getByLabel('Email').fill(customerEmail);
     await form.getByRole('button',{name:'Email me a link'}).click();
     await expect(form.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
-    const verify=await mail(customerEmail,'join an Echo feedback portal');
+    const verify=await mail(customerEmail,'join an Echo feedback portal',[
+      'customer-verification','Verify email','Verify your email to contribute feedback to Harbor Studio. This link is valid for 30 minutes.',
+    ]);
     if(recordDir){await phone.page.goto(mailbox+'/view/'+verify.id);await hold();}
     await phone.page.goto(verify.url);
     await expect(phone.page.getByRole('heading',{name:'Create your Echo account'})).toBeVisible();
@@ -292,7 +307,7 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await api(second.ctx,'/api/onboarding/company',{email:companyEmail},202);
     const newMail=await mail(companyEmail,'create an Echo workspace');
     assert.notEqual(newMail.token,company.token);
-    const next={token:newMail.token,password,workspaceName:'Juniper Studio',slug:'juniper-studio'};
+    const next={token:newMail.token,password,workspaceName:longWorkspace,slug:'juniper-studio'};
     await api(second.ctx,'/api/onboarding/complete',{...next,slug:'harbor-studio'},409);
     await api(second.ctx,'/api/onboarding/complete',{...next,password:'wrong password'},401);
     await api(second.ctx,'/api/onboarding/complete',next);
@@ -300,6 +315,14 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     assert.equal((await api(second.ctx,base)).viewer,null);
     await api(second.ctx,base+'/invitations',{email:'isolated@harbor.example',role:'contributor'},401);
     await api(staff.ctx,'/api/echo/juniper-studio/invitations',{email:'isolated@harbor.example',role:'contributor'},401);
+    const longInvite='long-invite@harbor.example';
+    await api(second.ctx,'/api/echo/juniper-studio/invitations',{email:longInvite,role:'contributor'},202);
+    const longMail=await mail(longInvite,'invited to an Echo workspace',[
+      'staff-invitation-long','Accept invitation','You’ve been invited to join '+longWorkspace+' in Echo as contributor. The invitation is valid for 48 hours.',
+    ]);
+    const longPreview=await api(second.ctx,'/api/onboarding/inspect',{token:longMail.token});
+    assert.equal(longPreview.workspace,longWorkspace);
+
     check('workspace URL collision and account reuse preserve tenant boundaries');
 
     const hidden=await api(admin.ctx,base+'/boards',{name:'Temporary public board',slug:'temporary',description:'Changes audience during onboarding.',audience:'public'});
@@ -327,7 +350,9 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await form.getByLabel('Email').fill(customerEmail);
     await form.getByRole('button',{name:'Send reset link'}).click();
     await expect(form.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
-    const reset=await mail(customerEmail,'Reset your Echo password');
+    const reset=await mail(customerEmail,'Reset your Echo password',[
+      'password-reset','Reset password','Use this link to set a new password for your Echo account. It is valid for 30 minutes.',
+    ]);
     await guest.page.goto(reset.url);
     await guest.page.getByLabel('New password').fill(resetPassword);
     await guest.page.getByRole('button',{name:'Update password'}).click();
@@ -338,6 +363,7 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await guest.page.getByRole('link',{name:'Return to your workspace'}).click();
     await signIn(guest.page,customerEmail,resetPassword);
     check('verified password recovery revokes existing sessions');
+    if(requireHtml) check('four account email alternatives and actions, including a long literal workspace name');
 
     const retryEmail='retry@harbor.example';
     await pauseMail();

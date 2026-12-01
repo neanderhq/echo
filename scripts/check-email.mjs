@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
 import { handler } from '../functions/feedback-email/dispatch.mjs';
+import { checkEmailFormat } from './check-email-format.mjs';
 
 const workspace='mail-workshop';
 const portal='/w/'+workspace;
@@ -175,6 +176,22 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assertRecipients(received,'New reply to your comment',['parent']);
     assertRecipients(received,'Feedback status changed',['voter']);
     check('email-events');
+    for(const [subject,kind,action] of [
+      ['Your feedback has a new update','feedback-announcement','The team posted an update.'],
+      ['New reply to your comment','discussion-reply','Someone replied to your comment.'],
+      ['Feedback status changed','status-change','The request moved to Complete.'],
+    ]){
+      const delivered=await readMessage(received.find(row=>row.Subject===subject).ID);
+      const unsubscribe=delivered.Text.match(/https?:\/\/[^\s]+/g)?.[1];
+      assert.equal(new URL(unsubscribe).origin,origin);
+      assert.equal(new URL(unsubscribe).pathname,'/email/unsubscribe');
+      assert.match(new URL(unsubscribe).hash,/^#token=[0-9a-f-]{36}$/);
+      await checkEmailFormat(browser,kind,delivered,{
+        copy:[action,'Export a monthly activity summary','View feedback','Unsubscribe from feedback emails'],
+        links:[{label:'View feedback',href:origin+portal+'/post/'+post},{label:'Unsubscribe from feedback emails',href:unsubscribe}],
+      });
+    }
+    check('three feedback email alternatives and actions');
 
     const update=received.find(row=>row.Subject==='Feedback status changed');
     const message=await readMessage(update.ID);
@@ -289,7 +306,16 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await mode('normal');
     assert.equal((await api(admin,'/email-delivery')).scheduled,true);
 
-    const retry=(await addPost(author,board,'Export alerts <b> for the team')).id;
+    const interrupted=(await addPost(author,board,'Check an interrupted acknowledgement after restart')).id;
+    await mode('lose-response');
+    await status(admin,interrupted,'complete');
+    const beforeLoss=(await feedback()).length;
+    await runSchedule();
+    assert.deepEqual(states(interrupted),{uncertain:1});
+    assert.equal((await feedback()).length,beforeLoss+1);
+
+    const longTitle='Export alerts <b> for the 東京 team '+ 'Interoperability'.repeat(4);
+    const retry=(await addPost(author,board,longTitle)).id;
     await mode('throttle');
     await status(admin,retry,'planned');
     await runSchedule();
@@ -298,11 +324,19 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await restart();
     await mode('normal');
     sql("UPDATE feedback_emails SET due_at=now() WHERE post_id='"+retry+"'");
-    await runSchedule();
+    await Promise.all([runSchedule(),runSchedule()]);
     assert.deepEqual(states(retry),{accepted:1});
+    assert.deepEqual(states(interrupted),{uncertain:1});
+    assert.equal((await feedback()).length,beforeLoss+2);
+    check('restart and concurrent claims preserve pending and interrupted sends');
     const escaped=await readMessage((await feedback())[0].ID);
-    assert.match(escaped.HTML,/Export alerts &lt;b&gt; for the team/);
-    assert.doesNotMatch(escaped.HTML,/<b> for the team/);
+    assert.match(escaped.HTML,/Export alerts &lt;b&gt; for the 東京 team/);
+    assert.doesNotMatch(escaped.HTML,/<b> for the 東京 team/);
+    const unsubscribe=escaped.Text.match(/https?:\/\/[^\s]+/g)[1];
+    await checkEmailFormat(browser,'status-change-long',escaped,{
+      copy:[longTitle,'The request moved to Planned.'],
+      links:[{label:'View feedback',href:origin+portal+'/post/'+retry},{label:'Unsubscribe from feedback emails',href:unsubscribe}],
+    });
 
     await mode('reject');
     await status(admin,retry,'progress');
@@ -327,7 +361,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await runSchedule();
     assert.deepEqual(states(recovery),{uncertain:1});
     assert.equal((await feedback()).length,afterLoss);
-    assert.equal((await api(admin,'/email-delivery')).counts.find(row=>row.state==='uncertain').count,2);
+    assert.equal((await api(admin,'/email-delivery')).counts.find(row=>row.state==='uncertain').count,3);
     check('email-delivery');
 
     const desktop=await actor();

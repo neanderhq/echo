@@ -22,11 +22,11 @@ const confirmInput = z.object({
   token: tokenInput, password: z.string().min(1).max(128), name: word('Name', 80).optional(),
   workspaceName: word('Company name', 80, 2).optional(), slug: slug.optional(),
 }).strict();
-const titles: Record<Kind, string> = {
-  company: 'Verify your email to create an Echo workspace',
-  customer: 'Verify your email to join an Echo feedback portal',
-  staff: 'You’re invited to an Echo workspace',
-  reset: 'Reset your Echo password',
+const messages: Record<Kind, {subject:string;label:string}> = {
+  company: {subject:'Verify your email to create an Echo workspace',label:'Verify email'},
+  customer: {subject:'Verify your email to join an Echo feedback portal',label:'Verify email'},
+  staff: {subject:'You’re invited to an Echo workspace',label:'Accept invitation'},
+  reset: {subject:'Reset your Echo password',label:'Reset password'},
 };
 const usedLink = () => new Problem(410, 'This link has expired or has already been used. Request a new link from Echo.');
 const newPassword = z.string().min(12, 'Use at least 12 characters.').max(128);
@@ -54,7 +54,8 @@ async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: str
 
 async function send(link: Awaited<ReturnType<typeof issue>>, introduction: string) {
   try {
-    await deliverLink(link.email, titles[link.kind], introduction, link.token);
+    const {subject,label} = messages[link.kind];
+    await deliverLink(link.email, subject, introduction, label, link.token);
   } catch (error) {
     await transaction(true, db => db.query('UPDATE onboarding_links SET revoked_at=now() WHERE id=$1 AND used_at IS NULL', [link.id]));
     throw error;

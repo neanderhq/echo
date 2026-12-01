@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { createConnection } from 'node:net';
 import { createInterface } from 'node:readline/promises';
 import { randomUUID } from 'node:crypto';
+import { appendFile } from 'node:fs/promises';
 
 const schedules = new Map();
 let mode = 'normal';
@@ -73,6 +74,9 @@ const server=createServer(async(req,res)=>{
       if(body.ConfigurationSetName!=='echo-fixture' || body.FromEmailAddress!=='echo@sender.example' ||
          body.Destination.ToAddresses.length!==1 || !body.Destination.ToAddresses[0].endsWith('.example')) {
         return respond(400,{message:'Unexpected fixture envelope'},'BadRequestException');
+      }
+      if(process.env.TEST_EMAIL_CAPTURE_FILE){
+        await appendFile(process.env.TEST_EMAIL_CAPTURE_FILE,JSON.stringify({mode,body})+'\n');
       }
       if(mode==='throttle') return respond(429,{message:'Fixture throttled'},'TooManyRequestsException');
       if(mode==='reject') return respond(400,{message:'Fixture rejected'},'MessageRejected');
