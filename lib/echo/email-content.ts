@@ -29,7 +29,7 @@ export function emailHtml({brand, heading, message, action, footer, preview}: Em
     <body style="margin:0;background:#f4f6f5;color:#192620;font-family:Arial,sans-serif">${preheader}
       <div style="padding:24px 16px">
         <div style="max-width:520px;margin:auto;padding:24px;background:#ffffff;border:1px solid #dce5df;border-radius:12px">
-          <p style="margin:0 0 20px;color:#17653c;font-weight:bold">${escapeHtml(brand)}</p>
+          <p style="margin:0 0 20px;color:#17653c;font-weight:bold;overflow-wrap:anywhere;word-wrap:break-word">${escapeHtml(brand)}</p>
           <h1 style="font-size:24px;line-height:1.25;margin:0 0 12px;overflow-wrap:anywhere">${escapeHtml(heading)}</h1>
           <p style="margin:0 0 22px;line-height:1.5">${body}</p>
           <a href="${escapeHtml(action.url)}" style="display:inline-block;border-radius:6px;background:#17653c;color:#ffffff;padding:12px 16px;font-weight:bold">${escapeHtml(action.label)}</a>

@@ -8,6 +8,7 @@ export async function checkEmailFormat(browser, kind, message, {copy, links, req
   assert.deepEqual(text.match(/https?:\/\/[^\s]+/g),links.map(({href})=>href),kind+' text links');
   const evidenceDir=process.env.ECHO_EMAIL_RENDER_DIR;
   const widthChecks=[];
+  const layoutWidths=[];
   if(message.HTML){
     const page=await browser.newPage();
     try {
@@ -19,7 +20,12 @@ export async function checkEmailFormat(browser, kind, message, {copy, links, req
         assert.equal(await page.locator('img, script, iframe, link[rel="stylesheet"]').count(),0,kind+' external dependencies');
         const visible=await page.locator('body').innerText();
         for(const part of copy) assert(visible.includes(part),kind+' HTML is missing '+part);
-        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),kind+' overflows at '+width);
+        const layout=await page.evaluate(()=>({
+          viewport:innerWidth,document:document.documentElement.scrollWidth,body:document.body.scrollWidth,
+        }));
+        assert(layout.document<=width&&layout.body<=width,
+          kind+' overflows at '+width+'px: document '+layout.document+'px, body '+layout.body+'px');
+        layoutWidths.push(layout);
         const actions=page.getByRole('link');
         assert.equal(await actions.count(),links.length,kind+' action count');
         for(const [index,{label,href}] of links.entries()){
@@ -53,7 +59,7 @@ export async function checkEmailFormat(browser, kind, message, {copy, links, req
   if(evidenceDir){
     await mkdir(evidenceDir,{recursive:true});
     await writeFile(join(evidenceDir,kind+'.json'),JSON.stringify({
-      subject:message.Subject,messageId:message.MessageID,text,html:message.HTML||null,widthChecks,
+      subject:message.Subject,messageId:message.MessageID,text,html:message.HTML||null,widthChecks,layoutWidths,
     },null,2)+'\n');
     if(message.HTML) await writeFile(join(evidenceDir,kind+'.html'),message.HTML);
   }

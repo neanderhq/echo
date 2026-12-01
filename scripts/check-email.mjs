@@ -6,6 +6,7 @@ import { handler } from '../functions/feedback-email/dispatch.mjs';
 import { checkEmailFormat } from './check-email-format.mjs';
 
 const workspace='mail-workshop';
+const longWorkspaceName='W'.repeat(80);
 const portal='/w/'+workspace;
 const apiRoot='/api/echo/'+workspace;
 const email=handle=>handle+'@workshop.example';
@@ -58,7 +59,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     const text=(await readMessage(mail.ID)).Text;
     const link=new URL(text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)[0]);
     const data={token:new URLSearchParams(link.hash.slice(1)).get('token'),name:handle,password};
-    const joined=await request(person.ctx,'/api/onboarding/complete',kind==='company'?{...data,workspaceName:'Mail Workshop',slug:workspace}:data);
+    const joined=await request(person.ctx,'/api/onboarding/complete',kind==='company'?{...data,workspaceName:longWorkspaceName,slug:workspace}:data);
     accountIds[handle]=joined.viewer.id;
   }
   const api=(person,path,data,status)=>request(person.ctx,apiRoot+path,data,status);
@@ -96,10 +97,14 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
   }
   const states=post=>Object.fromEntries(sql("SELECT state,count(*) FROM feedback_emails WHERE post_id='"+post+"' GROUP BY state")
     .split('\n').filter(Boolean).map(line=>{const [state,count]=line.split('|');return [state,Number(count)];}));
+  const setWorkspaceName=name=>sql("UPDATE workspaces SET name='"+name+"' WHERE slug='"+workspace+"'");
   try {
     const admin=await actor(size), author=await actor(), voter=await actor(size), follower=await actor();
     const parent=await actor(), visitor=await actor(size), legacy=await actor(), outsider=await actor();
     await signup(admin,'owner','company');
+    assert.equal(sql("SELECT name FROM workspaces WHERE slug='"+workspace+"'"),longWorkspaceName);
+    // Keep the normal app layout fixture independent of the email width edge case.
+    setWorkspaceName('Mail Workshop');
     const board=(await createBoard(admin,'Feature requests','feature-requests','public')).id;
     const restricted=(await createBoard(admin,'Customer council','council','custom')).id;
     const privateBoard=(await createBoard(admin,'Staff planning','staff-planning','staff')).id;
@@ -168,7 +173,9 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.equal((await status(admin,post,'complete')).emailQueued,0);
     assert.deepEqual(states(post),{queued:4});
     assert.equal((await feedback()).length,0);
+    setWorkspaceName(longWorkspaceName);
     await Promise.all([runSchedule(),runSchedule()]);
+    setWorkspaceName('Mail Workshop');
     let received=await feedback();
     assert.equal(received.length,4);
     assert.deepEqual(states(post),{accepted:4});
@@ -187,7 +194,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
       assert.equal(new URL(unsubscribe).pathname,'/email/unsubscribe');
       assert.match(new URL(unsubscribe).hash,/^#token=[0-9a-f-]{36}$/);
       await checkEmailFormat(browser,kind,delivered,{
-        copy:[action,'Export a monthly activity summary','View feedback','Unsubscribe from feedback emails'],
+        copy:[longWorkspaceName,action,'Export a monthly activity summary','View feedback','Unsubscribe from feedback emails'],
         links:[{label:'View feedback',href:origin+portal+'/post/'+post},{label:'Unsubscribe from feedback emails',href:unsubscribe}],
       });
     }
@@ -195,7 +202,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
 
     const update=received.find(row=>row.Subject==='Feedback status changed');
     const message=await readMessage(update.ID);
-    assert.match(message.Text,/Mail Workshop/);
+    assert(message.Text.includes(longWorkspaceName));
     assert.match(message.Text,/moved to Complete/);
     assert.match(message.Text,/Export a monthly activity summary/);
     assert.doesNotMatch(message.Text,/Priority research|strategy|Corrected update/);
@@ -270,6 +277,25 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert(restrictedMessage);
     assert.doesNotMatch(restrictedMessage.Text,/Confidential prototype|sensitive statement|Customer council/);
     await api(outsider,'/posts/'+restrictedPost,undefined,404);
+    const privateParent=await addComment(author,restrictedPost,'Private question from the granted customer.');
+    const privateReply=await addComment(admin,restrictedPost,'Private reply from the team.',{parent:privateParent.id});
+    assert.equal(privateReply.emailQueued,1);
+    setWorkspaceName(longWorkspaceName);
+    await runSchedule();
+    setWorkspaceName('Mail Workshop');
+    const privateRow=(await feedback()).find(row=>row.Subject==='New reply to your comment'&&row.To.some(a=>a.Address===email('author')));
+    assert(privateRow);
+    const privateMessage=await readMessage(privateRow.ID);
+    for(const alternative of [privateMessage.Text,privateMessage.HTML]){
+      assert.doesNotMatch(alternative,/Confidential prototype|Private question|Private reply|Customer council/);
+    }
+    const privateUnsubscribe=privateMessage.Text.match(/https?:\/\/[^\s]+/g)[1];
+    await checkEmailFormat(browser,'restricted-discussion-reply',privateMessage,{
+      copy:[longWorkspaceName,'There is an update to a request you can access.'],
+      links:[{label:'View feedback',href:origin+portal+'/post/'+restrictedPost},
+        {label:'Unsubscribe from feedback emails',href:privateUnsubscribe}],
+    });
+    check('feedback email fits a maximum-length workspace name, including restricted-board reply');
 
     const duplicate=(await addPost(voter,board,'Duplicate voter fixture')).id;
     const canonical=(await addPost(author,board,'Canonical voter fixture')).id;
