@@ -73,7 +73,8 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     return api(owner,'/posts/'+id+'/triage',await statusPayload(owner,id,value,notifyCustomers));
   }
   async function feedback() {
-    return (await messages()).filter(row=>['Your feedback has a new update','New reply to your comment','Feedback status changed'].includes(row.Subject));
+    return (await messages()).filter(row=>row.To.some(recipient=>recipient.Address.endsWith('@workshop.example')) &&
+      ['Your feedback has a new update','New reply to your comment','Feedback status changed'].includes(row.Subject));
   }
   const recipients=(rows,subject)=>rows.filter(row=>row.Subject===subject).flatMap(row=>row.To.map(a=>a.Address)).sort();
   function assertRecipients(rows,subject,handles){

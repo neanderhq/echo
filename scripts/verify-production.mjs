@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { chmod, copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -10,6 +10,7 @@ import { checkBrowser } from './check-browser.mjs';
 import { checkPreviewEmail } from './check-preview-email.mjs';
 import { checkEmail } from './check-email.mjs';
 import { checkOnboarding } from './check-onboarding.mjs';
+import { handler } from '../functions/feedback-email/dispatch.mjs';
 import { freePort, waitReady } from './test-server.mjs';
 
 const image=process.env.NEANDER_TEMPLATE_IMAGE || 'echo:local';
@@ -17,6 +18,7 @@ const suffix=randomUUID().slice(0,12), db='echo-postgres-'+suffix, app='echo-app
 const onboardingDb='echo-setup-postgres-'+suffix, onboardingApp='echo-setup-app-'+suffix, smtp='echo-smtp-'+suffix;
 const aws='echo-aws-'+suffix;
 const previewDb='echo-preview-db-'+suffix, previewApp='echo-preview-'+suffix;
+const bootstrapDb='echo-bootstrap-db-'+suffix;
 const origin='http://127.0.0.1:'+await freePort();
 const credentialsFor=(database)=>['--env',`DATABASE_URL=postgresql://echo@${database}:5432/echo`];
 const credentials=credentialsFor(db);
@@ -24,9 +26,9 @@ const checks={};
 const docker=(...args)=>execFileSync('docker',args,{stdio:'pipe',encoding:'utf8'});
 const seed=()=>docker('run','--rm','--network',network,...credentials,'--env','ECHO_DEMO_PASSWORD='+demoPassword,'--entrypoint','node',image,'scripts/seed.mjs','--demo');
 const migrate=(database=db)=>docker('run','--rm','--network',network,...credentialsFor(database),'--entrypoint','node',image,'scripts/migrate.mjs');
-async function startDatabase(database) {
+async function startDatabase(database, localPort) {
   docker('run','--detach','--name',database,'--network',network,'--env','POSTGRES_DB=echo','--env','POSTGRES_USER=echo',
-    '--env','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
+    '--env','POSTGRES_HOST_AUTH_METHOD=trust',...(localPort?['--publish','127.0.0.1:'+localPort+':5432']:[]),'postgres:16-alpine');
   for(let attempt=0;attempt<80;attempt++){
     if(spawnSync('docker',['exec',database,'pg_isready','-h','127.0.0.1','-U','echo','-d','echo'],{stdio:'ignore'}).status===0)return;
     await setTimeout(250);
@@ -35,6 +37,7 @@ async function startDatabase(database) {
 }
 const check=(name)=>{if(checks[name])throw new Error('Duplicate check '+name);checks[name]='passed';console.log('PASS '+name);};
 let succeeded=false;
+let dev;
 const legacyMigrations=await mkdtemp(join(tmpdir(),'echo-legacy-migrations-'));
 try {
   docker('network','create',network);
@@ -126,6 +129,12 @@ try {
     pauseMail:()=>docker('stop',smtp),
     resumeMail:async()=>{docker('start',smtp);await startEmail();},
     expireMail:()=>sql("UPDATE onboarding_links SET expires_at=now()-interval '1 minute' WHERE email='expired@harbor.example'"),
+    dispatchFeedback:async()=>{
+      const {schedule}=await (await fetch(awsFixture,{signal:AbortSignal.timeout(3000)})).json();
+      assert(schedule,'Normal startup did not create the feedback schedule');
+      process.env.ECHO_DISPATCH_URL=selfServe+'/api/email/dispatch';
+      assert.deepEqual(await handler(JSON.parse(schedule.Target.Input)),{status:200});
+    },
   });
   await checkEmail(selfServe,'http://'+mailboxHost,check,{
     sql,awsFixture,dispatchArn,
@@ -139,8 +148,29 @@ try {
     ...credentialsFor(previewDb),'--env','ECHO_APP_ORIGIN='+previewOrigin,...previewEnv,image);
   await waitReady(previewOrigin);
   await checkPreviewEmail(previewOrigin,'http://'+mailboxHost,awsFixture,check);
+
+  const dbPort=await freePort(), devPort=await freePort();
+  await startDatabase(bootstrapDb,dbPort);
+  const devOrigin='http://127.0.0.1:'+devPort;
+  dev=spawn('pnpm',['dev'],{detached:true,stdio:['ignore','pipe','pipe'],
+    env:{...process.env,DATABASE_URL:'postgresql://echo@127.0.0.1:'+dbPort+'/echo',
+      ECHO_APP_ORIGIN:devOrigin,PORT:String(devPort),NEXT_TELEMETRY_DISABLED:'1'}});
+  let devLogs='';
+  for (const stream of [dev.stdout,dev.stderr])stream.on('data',chunk=>{devLogs=(devLogs+chunk).slice(-6000);});
+  try {
+    await waitReady(devOrigin,()=>dev.exitCode!==null);
+    assert.deepEqual(await (await fetch(devOrigin+'/api/ready')).json(),{status:'ready'});
+    const tables=docker('exec',bootstrapDb,'psql','-U','echo','-d','echo','-Atc',
+      'SELECT count(*) FROM echo_migrations').trim();
+    assert.equal(Number(tables),(await readdir('db/migrations')).filter(name=>name.endsWith('.sql')).length);
+  } catch(error) {
+    console.error(devLogs);
+    throw error;
+  }
+  check('preview-bootstrap');
   succeeded=true;
 } finally {
+  if(dev?.pid)try{process.kill(-dev.pid,'SIGTERM');}catch{}
   await mkdir('test-results',{recursive:true});
   const candidate=process.env.ECHO_TEST_COMMIT??spawnSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).stdout.trim();
   await writeFile('test-results/qualification.json',JSON.stringify({candidate,checks,result:succeeded?'passed':'failed'},null,2)+'\n');
@@ -150,7 +180,7 @@ try {
       if(!logs.status)await writeFile('test-results/'+container+'.log',logs.stdout+logs.stderr);
     }
   }
-  for(const name of [previewApp,onboardingApp,app,aws,smtp,previewDb,onboardingDb,db])spawnSync('docker',['rm','--force',name],{stdio:'ignore'});
+  for(const name of [previewApp,onboardingApp,app,aws,smtp,bootstrapDb,previewDb,onboardingDb,db])spawnSync('docker',['rm','--force',name],{stdio:'ignore'});
   spawnSync('docker',['network','rm',network],{stdio:'ignore'});
   await rm(legacyMigrations,{recursive:true,force:true});
 }

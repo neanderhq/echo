@@ -37,8 +37,9 @@ edits. Use sample data only in a disposable instance.
 
 The Compose contract provisions PostgreSQL, an SES sender and configuration set,
 an EventBridge schedule group, and the feedback dispatch function. The web
-container applies checksummed migrations before startup. Leave
-`ECHO_WORKSPACE_SLUG` unset for company self-service at the homepage.
+container and the normal preview command, `pnpm dev`, apply the same checksummed
+migrations before serving the app. Leave `ECHO_WORKSPACE_SLUG` unset for company
+self-service at the homepage.
 
 1. Start a normal Neander preview or publish the approved source with its managed
    services enabled. Use `/api/health` for liveness and `/api/ready` for database
