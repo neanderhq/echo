@@ -1,60 +1,57 @@
-import nodemailer from 'nodemailer';
+import { SendEmailCommand, SESv2Client } from '@aws-sdk/client-sesv2';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { z } from 'zod';
 import { Problem } from './db';
 
 export function mailEnabled() {
-  return Boolean(process.env.ECHO_SMTP_URL || process.env.ECHO_MAIL_FROM);
+  return Boolean(process.env.NEANDER_EMAIL_FROM || process.env.AWS_SES_CONFIGURATION_SET);
 }
 
 export function mailConfig() {
   const unavailable = () => new Problem(503, 'Email is unavailable. Try again later.');
-  if (!mailEnabled()) throw unavailable();
-  let transport: URL, origin: URL;
-  try {
-    transport = new URL(process.env.ECHO_SMTP_URL ?? '');
-    origin = new URL(process.env.ECHO_APP_ORIGIN ?? '');
-  } catch {
-    throw unavailable();
-  }
+  const sender = z.email().safeParse(process.env.NEANDER_EMAIL_FROM);
+  const configurationSet = process.env.AWS_SES_CONFIGURATION_SET;
+  let origin: URL;
+  try { origin = new URL(process.env.ECHO_APP_ORIGIN ?? ''); }
+  catch { throw unavailable(); }
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
-  const secure = transport.protocol === 'smtps:';
-  const from = z.email().safeParse(process.env.ECHO_MAIL_FROM);
-  if (!from.success || !['smtp:', 'smtps:'].includes(transport.protocol) || !transport.hostname ||
-      transport.search || transport.hash || !['', '/'].includes(transport.pathname) ||
+  if (!sender.success || !configurationSet || !process.env.AWS_REGION ||
       origin.href !== origin.origin + '/' || !['http:', 'https:'].includes(origin.protocol) ||
       (origin.protocol !== 'https:' && !loopback)) throw unavailable();
-  return {
-    origin: origin.origin,
-    from: from.data,
-    transport: {
-      host: transport.hostname.replace(/^\[|\]$/g, ''),
-      port: transport.port ? Number(transport.port) : secure ? 465 : 587,
-      secure,
-      requireTLS: !secure && origin.protocol === 'https:',
-      connectionTimeout: 5000,
-      greetingTimeout: 5000,
-      socketTimeout: 8000,
-      dnsTimeout: 5000,
-      auth: transport.username ? {
-        user: decodeURIComponent(transport.username),
-        pass: decodeURIComponent(transport.password),
-      } : undefined,
-    },
-  };
+  return { origin: origin.origin, from: sender.data, configurationSet };
+}
+
+const ses = new SESv2Client({
+  maxAttempts:1,
+  requestHandler:new NodeHttpHandler({connectionTimeout:2000,requestTimeout:5500}),
+});
+
+export async function sendEmail(to: string, subject: string, text: string, feedback?: {key:string;html:string}) {
+  const options = mailConfig();
+  const receipt = await ses.send(new SendEmailCommand({
+    FromEmailAddress: options.from,
+    ConfigurationSetName: options.configurationSet,
+    Destination: { ToAddresses: [to] },
+    Content: { Simple: {
+      Subject: { Data: subject, Charset: 'UTF-8' },
+      Body: {
+        Text: { Data: text, Charset: 'UTF-8' },
+        Html: feedback ? { Data: feedback.html, Charset: 'UTF-8' } : undefined,
+      },
+    } },
+    EmailTags: feedback ? [{ Name: 'echo_feedback_email', Value: feedback.key }] : undefined,
+  }), { abortSignal: AbortSignal.timeout(6000) });
+  if (!receipt.MessageId) throw new Error('SES did not report acceptance.');
+  return receipt.MessageId;
 }
 
 export async function deliverLink(to: string, subject: string, introduction: string, token: string) {
-  const options = mailConfig();
-  const url = new URL('/join', options.origin);
+  const url = new URL('/join', mailConfig().origin);
   url.hash = 'token=' + token;
   try {
-    const sender = nodemailer.createTransport(options.transport);
-    await sender.sendMail({
-      from: options.from, to, subject,
-      text: introduction + '\n\n' + url.href + '\n\nIf you did not request this, you can ignore this email.',
-    });
+    await sendEmail(to, subject, introduction + '\n\n' + url.href + '\n\nIf you did not request this, you can ignore this email.');
   } catch {
-    console.error('Echo could not deliver an onboarding email.');
+    console.error('Echo could not confirm acceptance of an account email.');
     throw new Problem(503, 'The email could not be sent. Try again.');
   }
 }

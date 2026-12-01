@@ -35,6 +35,12 @@ const search = z.object({
   page: z.coerce.number().int().min(1).max(10000).default(1),
   archived: z.enum(['0','1']).default('0'),
 });
+export const effectiveVotes = `
+      SELECT DISTINCT v.account_id FROM votes v JOIN posts related ON related.id=v.post_id
+      WHERE (related.id=p.id OR related.merged_into=p.id)
+        AND NOT EXISTS(SELECT 1 FROM merge_ballots mv WHERE mv.post_id=p.id AND mv.account_id=v.account_id)
+      UNION
+      SELECT mv.account_id FROM merge_ballots mv WHERE mv.post_id=p.id AND mv.voted`;
 const projection = `
   SELECT p.id,p.board_id,b.name AS board,b.slug AS board_slug,p.title,p.body,p.category_id,c.name AS category,
   p.status,p.created_at,p.status_at,a.name AS author,p.author_id,p.version,vote_info.votes,vote_info.voted,
@@ -44,11 +50,7 @@ const joins = `
   LEFT JOIN accounts owner ON owner.id=p.owner_id LEFT JOIN categories c ON c.id=p.category_id
   CROSS JOIN LATERAL (
     WITH effective_votes AS (
-      SELECT DISTINCT v.account_id FROM votes v JOIN posts related ON related.id=v.post_id
-      WHERE (related.id=p.id OR related.merged_into=p.id)
-        AND NOT EXISTS(SELECT 1 FROM merge_ballots mv WHERE mv.post_id=p.id AND mv.account_id=v.account_id)
-      UNION
-      SELECT mv.account_id FROM merge_ballots mv WHERE mv.post_id=p.id AND mv.voted
+      ${effectiveVotes}
     )
     SELECT count(*)::int votes, coalesce(bool_or(account_id=$2),false) voted FROM effective_votes
   ) vote_info

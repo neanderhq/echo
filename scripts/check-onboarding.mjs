@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
 
@@ -12,8 +15,37 @@ const portal='/w/harbor-studio';
 const base='/api/echo/harbor-studio';
 const boardPath=portal+'/board/feature-requests';
 
-export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeMail,expireMail}) {
+export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeMail,expireMail,dispatchFeedback}) {
   const browser=await chromium.launch();
+  const recordDir=process.env.ECHO_FIRST_USE_VIDEO_DIR;
+  const actors=[];
+  const chapters=[];
+  let activeChapter;
+  if(recordDir) await mkdir(recordDir,{recursive:true});
+  const hold=()=>recordDir?setTimeout(1250):undefined;
+  function endChapter(){
+    if(activeChapter){
+      chapters.push({...activeChapter,end:(performance.now()-activeChapter.actor.started)/1000});
+      activeChapter=undefined;
+    }
+  }
+  function chapter(actor,title){
+    if(!recordDir)return;
+    endChapter();
+    activeChapter={actor,title,start:(performance.now()-actor.started)/1000};
+  }
+  async function keyboardActivate(page,target){
+    await expect(target).toBeVisible();
+    for(let i=0;i<55;i++){
+      if(await target.evaluate(el=>document.activeElement===el)){
+        assert(await target.evaluate(el=>el.matches(':focus-visible')));
+        await page.keyboard.press('Enter');
+        return;
+      }
+      await page.keyboard.press('Tab');
+    }
+    throw new Error('First-use control did not receive keyboard focus.');
+  }
   async function api(context,path,data,status=200,originHeader=origin) {
     const url=origin+path;
     const headers={Origin:originHeader,'Content-Type':'application/json'};
@@ -34,7 +66,7 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
         const link=new URL(message.Text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)?.[0]);
         assert.equal(link.origin,origin);
         assert.equal(link.pathname,'/join');
-        return {url:link.href,token:new URLSearchParams(link.hash.slice(1)).get('token')};
+        return {id:row.ID,url:link.href,token:new URLSearchParams(link.hash.slice(1)).get('token')};
       }
       await setTimeout(200);
     }
@@ -59,16 +91,21 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await expect(page.getByRole('heading',{name:'Feature requests'})).toBeVisible();
   }
   const browserErrors=[];
-  async function newActor(viewport={width:1440,height:900}){
-    const ctx=await browser.newContext({viewport});
+  async function newActor(viewport={width:1440,height:900},record=false){
+    const ctx=await browser.newContext({viewport,
+      ...(recordDir&&record?{recordVideo:{dir:recordDir,size:viewport}}:{})});
+    const started=performance.now();
     const page=await ctx.newPage();
     page.setDefaultTimeout(10000);
     page.on('pageerror',error=>browserErrors.push(error.message));
-    return {ctx,page};
+    const actor={ctx,page,started};
+    actors.push(actor);
+    return actor;
   }
   try {
-    const admin=await newActor();
+    const admin=await newActor(undefined,true);
     const guest=await newActor();
+    chapter(admin,'Company admin | Create and share a board');
     await admin.page.goto(origin+'/');
     const startHeading=admin.page.getByRole('heading',{name:'Create a workspace'});
     await expect(startHeading).toBeVisible();
@@ -76,13 +113,16 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await expect(admin.page.getByLabel('Work email')).toHaveAttribute('data-slot','input');
     await expect(admin.page.getByRole('button',{name:'Email me a link'})).toHaveAttribute('data-slot','button');
     await admin.page.screenshot({path:'test-results/onboarding-company-desktop.png'});
+    await hold();
     await admin.page.getByLabel('Work email').fill(companyEmail);
     await admin.page.getByRole('button',{name:'Email me a link'}).click();
     await expect(admin.page.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
     await api(guest.ctx,base,undefined,404);
     const company=await mail(companyEmail,'create an Echo workspace');
+    if(recordDir){await admin.page.goto(mailbox+'/view/'+company.id);await hold();}
     await admin.page.goto(company.url);
     await expect(admin.page.getByRole('heading',{name:'Set up your company'})).toBeVisible();
+    await hold();
     assert.equal(new URL(admin.page.url()).hash,'');
     await admin.page.getByLabel('Company name').fill('Harbor Studio');
     await expect(admin.page.getByLabel('Workspace URL')).toHaveValue('harbor-studio');
@@ -101,7 +141,8 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await createBoard(admin.page);
     await admin.page.getByRole('button',{name:'Share Feature requests'}).click();
     await expect(admin.page.getByRole('dialog').getByLabel('Board link')).toHaveValue(origin+boardPath);
-    await admin.page.screenshot({path:'test-results/onboarding-share-board.png'});
+    await admin.page.screenshot({path:'test-results/onboarding-share-board.png',animations:'disabled'});
+    await hold();
     await admin.page.keyboard.press('Escape');
     await guest.page.goto(origin+boardPath);
     await expect(guest.page.getByRole('heading',{name:'Feature requests'})).toBeVisible();
@@ -110,7 +151,7 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     const oldSignup={name:'Unverified',email:'fake@customer.example',password};
     await api(guest.ctx,base+'/auth/signup',oldSignup,403);
 
-    const staff=await newActor();
+    const staff=await newActor(undefined,true);
     const nav=admin.page.getByRole('navigation',{name:'Staff navigation'});
     await nav.getByRole('link',{name:'People',exact:true}).click();
     await admin.page.getByRole('button',{name:'Invite teammate'}).click();
@@ -121,15 +162,25 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await form.getByRole('button',{name:'Send invitation'}).click();
     await expect(admin.page.getByText('Invitation sent.')).toBeVisible();
     await expect(admin.page.getByRole('heading',{name:staffEmail})).toBeVisible();
+    await hold();
     const invite=await mail(staffEmail,'invited to an Echo workspace');
+    chapter(staff,'Invited manager | Accept the scoped invitation');
     await staff.page.goto(invite.url);
-    await expect(staff.page.getByRole('heading',{name:'Accept your invitation'})).toBeVisible();
+    const inviteHeading=staff.page.getByRole('heading',{name:'Accept your invitation'});
+    await expect(inviteHeading).toBeVisible();
+    await expect(inviteHeading.locator('..')).toHaveAttribute('data-slot','card');
+    await expect(staff.page.getByLabel('Full name')).toHaveAttribute('data-slot','input');
+    await staff.page.screenshot({path:'test-results/first-use-invite.png',animations:'disabled'});
+    await hold();
     await staff.page.getByLabel('Full name').fill('Sam Kim');
     await staff.page.getByLabel('Password',{exact:true}).fill(password);
     await staff.page.getByRole('button',{name:'Join workspace'}).click();
     await expect(staff.page).toHaveURL(origin+portal+'/staff');
     await expect(staff.page.getByRole('heading',{name:'Feedback inbox'})).toBeVisible();
     assert.equal((await api(staff.ctx,base)).viewer.role,'manager');
+    await expect(staff.page.getByRole('heading',{name:'No feedback yet'})).toBeVisible();
+    await hold();
+    endChapter();
     await api(staff.ctx,base+'/invitations',{email:'other@harbor.example',role:'admin'},403);
     await api(guest.ctx,base+'/invitations',{email:'other@harbor.example',role:'admin'},401);
     await api(guest.ctx,'/api/onboarding/inspect',{token:invite.token},410);
@@ -141,19 +192,28 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await api(guest.ctx,'/api/onboarding/inspect',{token:cancelled.token},410);
     check('staff invitation, role boundaries and cancellation');
 
-    const phone=await newActor({width:375,height:812});
+    const phone=await newActor({width:375,height:812},true);
+    chapter(phone,'Customer | Open the shared board and submit');
     await phone.page.goto(origin+boardPath);
-    await phone.page.getByRole('button',{name:'New post'}).click();
+    await expect(phone.page.getByRole('heading',{name:'No feedback yet'})).toBeVisible();
+    await expect(phone.page.getByText('Use New post to share the first request on this board.')).toBeVisible();
+    await expect(phone.page.getByRole('button',{name:'Clear filters'})).toHaveCount(0);
+    await phone.page.screenshot({path:'test-results/first-use-empty-board.png',animations:'disabled'});
+    await hold();
+    await keyboardActivate(phone.page,phone.page.getByRole('button',{name:'New post'}));
     form=phone.page.getByRole('dialog');
-    await form.getByRole('button',{name:'New to Echo? Create an account'}).click();
+    await expect(form).toHaveAttribute('data-slot','dialog-content');
+    await keyboardActivate(phone.page,form.getByRole('button',{name:'New to Echo? Create an account'}));
     await form.getByLabel('Email').fill(customerEmail);
     await form.getByRole('button',{name:'Email me a link'}).click();
     await expect(form.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
     const verify=await mail(customerEmail,'join an Echo feedback portal');
+    if(recordDir){await phone.page.goto(mailbox+'/view/'+verify.id);await hold();}
     await phone.page.goto(verify.url);
     await expect(phone.page.getByRole('heading',{name:'Create your Echo account'})).toBeVisible();
     assert(await phone.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    await phone.page.screenshot({path:'test-results/onboarding-customer-phone.png'});
+    await phone.page.screenshot({path:'test-results/onboarding-customer-phone.png',animations:'disabled'});
+    await hold();
     await phone.page.getByLabel('Full name').fill('Imani Reed');
     await phone.page.getByLabel('Password',{exact:true}).fill(password);
     await phone.page.getByRole('button',{name:'Create account',exact:true}).click();
@@ -162,18 +222,71 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     const title='Send a weekly project digest';
     await phone.page.getByRole('button',{name:'New post'}).click();
     form=phone.page.getByRole('dialog');
+    await expect(form.getByLabel('Title',{exact:true})).toHaveAttribute('data-slot','input');
     await form.getByLabel('Title',{exact:true}).fill(title);
     await form.getByLabel('Details').fill('A regular summary would help our product team plan the week.');
     await form.getByRole('button',{name:'Create post'}).click();
     await expect(phone.page.getByRole('heading',{name:title,exact:true})).toBeVisible();
     await phone.page.reload();
     await expect(phone.page.getByRole('button',{name:'Remove vote for '+title+', 1 votes'})).toBeVisible();
+    assert(await phone.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    check('first-use-keyboard');
+    await hold();
+    endChapter();
     await guest.page.goto(origin+boardPath);
     await guest.page.getByRole('link',{name:title,exact:true}).click();
     await expect(guest.page.getByText('Imani Reed',{exact:true})).toBeVisible();
     await admin.page.goto(origin+portal+'/staff');
     await expect(admin.page.getByRole('link',{name:title,exact:true})).toBeVisible();
     check('shareable board link and verified customer feedback on phone');
+
+    chapter(staff,'Invited manager | Complete the first request');
+    await staff.page.goto(origin+portal+'/staff');
+    await staff.page.getByRole('link',{name:title,exact:true}).click();
+    await expect(staff.page.getByRole('heading',{name:title,exact:true})).toBeVisible();
+    await staff.page.getByRole('button',{name:'Edit triage'}).click();
+    const triage=staff.page.getByRole('dialog');
+    await triage.getByRole('combobox',{name:'Status'}).click();
+    await staff.page.getByRole('option',{name:'Complete',exact:true}).click();
+    await expect(triage.getByRole('checkbox',{name:'Email eligible voters'})).toBeChecked();
+    await staff.page.screenshot({path:'test-results/first-use-staff-status.png',animations:'disabled'});
+    await hold();
+    await triage.getByRole('button',{name:'Save triage'}).click();
+    await expect(staff.page.getByText('1 feedback email queued.')).toBeVisible();
+    await hold();
+    const postUrl=phone.page.url();
+    await dispatchFeedback();
+    const mailResponse=await fetch(mailbox+'/api/v1/messages?limit=100',{signal:AbortSignal.timeout(3000)});
+    const update=(await mailResponse.json()).messages.find(row=>row.Subject==='Feedback status changed'&&
+      row.To.some(recipient=>recipient.Address===customerEmail));
+    assert(update,'First customer received no feedback status email.');
+    chapter(phone,'Customer | Open the status email and reload');
+    await phone.page.goto(mailbox+'/view/'+update.ID);
+    const emailBody=phone.page.frameLocator('iframe').first();
+    await expect(emailBody.getByText('The request moved to Complete.')).toBeVisible();
+    await expect(emailBody.getByRole('link',{name:'View feedback'})).toHaveAttribute('href',postUrl);
+    await phone.page.screenshot({path:'test-results/first-use-received-email.png',animations:'disabled'});
+    await hold();
+    await phone.page.goto(postUrl);
+    await expect(phone.page.getByRole('heading',{name:title,exact:true})).toBeVisible();
+    await hold();
+    await phone.page.reload();
+    await expect(phone.page.getByText('Complete',{exact:true})).toBeVisible();
+    await expect(phone.page.getByText('Imani Reed',{exact:true})).toBeVisible();
+    await phone.page.screenshot({path:'test-results/first-use-reloaded-post.png',animations:'disabled'});
+    await hold();
+    await phone.page.getByRole('button',{name:'Notifications',exact:true}).click();
+    const prefs=phone.page.getByRole('dialog');
+    const toggle=prefs.getByRole('switch',{name:'Feedback emails'});
+    await expect(toggle).toHaveAttribute('data-slot','switch');
+    await expect(toggle).toBeChecked();
+    await hold();
+    endChapter();
+    const foundation=JSON.parse(await readFile(new URL('../.neander/foundation.json',import.meta.url),'utf8'));
+    assert.equal(foundation.foundation_id,'shadcn');
+    assert.equal(foundation.foundation_version,'1.0.0');
+    check('first-use-foundation');
+    check('first-use-handoff');
 
     const second=await newActor();
     await api(second.ctx,'/api/onboarding/company',{email:companyEmail},202);
@@ -236,8 +349,13 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     const retry=await mail(retryEmail,'create an Echo workspace');
     await api(second.ctx,'/api/onboarding/inspect',{token:retry.token});
     assert.deepEqual(browserErrors,[]);
-    check('SMTP failure offers a working retry');
+    check('account email rejection offers a working retry');
   } finally {
+    await Promise.all(actors.map(actor=>actor.ctx.close()));
     await browser.close();
+    if(recordDir&&chapters.length){
+      const index=await Promise.all(chapters.map(async({actor,...part})=>({...part,path:await actor.page.video().path()})));
+      await writeFile(join(recordDir,'chapters.json'),JSON.stringify(index,null,2)+'\n');
+    }
   }
 }

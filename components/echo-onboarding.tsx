@@ -19,7 +19,7 @@ type LinkDetails = {
   hasPassword:boolean;
 };
 
-function SetupFrame({children}:{children:ReactNode}) {
+export function SetupFrame({children}:{children:ReactNode}) {
   return <div className="setup-page">
     <header className="site-header"><div className="header-inner">
       <Link className="brand" href="/" aria-label="Echo home">

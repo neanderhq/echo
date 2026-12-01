@@ -33,54 +33,25 @@ Labs with 200 fictional staff and 40 fictional customers. Sign in with
 members have no login credentials. Running the seed again preserves subsequent
 edits. Use sample data only in a disposable instance.
 
-## Deploy Echo
+## Preview and publish on Neander
 
-Echo runs as one web container with PostgreSQL and an SMTP relay. Set these
-values in the web service's secret environment.
+The Compose contract provisions PostgreSQL, an SES sender and configuration set,
+an EventBridge schedule group, and the feedback dispatch function. The web
+container and the normal preview command, `pnpm dev`, apply the same checksummed
+migrations before serving the app. Leave `ECHO_WORKSPACE_SLUG` unset for company
+self-service at the homepage.
 
-| Variable | Value |
-| --- | --- |
-| `DATABASE_URL` | Runtime connection to the migrated PostgreSQL database |
-| `ECHO_APP_ORIGIN` | Exact public HTTPS origin, with no path |
-| `ECHO_SMTP_URL` | SMTP relay connection URI, for example `smtps://user:password@smtp.example.com:465`. Percent-encode reserved credential characters. |
-| `ECHO_MAIL_FROM` | A sender address verified by your SMTP provider |
-| `ECHO_WORKSPACE_SLUG` | Optional fixed homepage for a managed workspace. Leave it unset for self-service onboarding at `/`. |
-
-1. Build from this commit with `docker build -f .neander/Dockerfile -t echo:local .`.
-2. Run `node scripts/migrate.mjs` as a one-off job from that image with a
-   migration-role `DATABASE_URL`. For example, with the migration connection
-   already set in your shell, use `docker run --rm -e DATABASE_URL echo:local node scripts/migrate.mjs`.
-   The migrations are checksummed and preserve existing workspaces.
-3. Run the normal container on port 8080 behind HTTPS with the runtime environment
-   above. The Neander service configuration is in `.neander/compose.yaml`.
-   Use `/api/health` for liveness and `/api/ready` for database and configuration
-   readiness. Readiness checks SMTP configuration syntax. Verify delivery by
-   completing a signup with a mailbox you control. For a single Docker host,
-   start Echo with these variables already exported. Point your HTTPS reverse
-   proxy to `127.0.0.1:8080`.
-
-   ```
-   docker run -d --restart unless-stopped --name echo -p 127.0.0.1:8080:8080 \
-     -e DATABASE_URL -e ECHO_APP_ORIGIN -e ECHO_SMTP_URL -e ECHO_MAIL_FROM echo:local
-   ```
-4. Open the public homepage, verify a work email and create a workspace in the
-   browser. Echo creates the initial admin. In **Boards**, create a public board
-   and use **Share** to copy its link into your product or help center. In
-   **People**, use **Invite teammate** to grant staff access. Customers follow the
-   board link, verify their email and return to the same board to submit feedback.
-
-For a disposable self-service environment, use an empty database, a localhost
-`ECHO_APP_ORIGIN` and a local SMTP inbox, then open `/start`. Production HTTPS
-requires implicit SMTP TLS with `smtps://` or STARTTLS with `smtp://`. Keep
-the database, SMTP credentials, and mailbox outside the public network.
-
-Email is required for self-service. An operator-managed installation can leave
-email unconfigured and run `pnpm db:bootstrap` once after migrations with
-`ECHO_WORKSPACE_SLUG`, `ECHO_WORKSPACE_NAME`, `ECHO_ADMIN_EMAIL`,
-`ECHO_ADMIN_NAME` and a unique `ECHO_ADMIN_PASSWORD`. Existing usernames,
-passwords and memberships remain valid after upgrading. Expanded membership uses
-verified email and the account's existing password. Password recovery is available
-for verified accounts.
+1. Start a normal Neander preview or publish the approved source with its managed
+   services enabled. Use `/api/health` for liveness and `/api/ready` for database
+   schema and email configuration. These probes do not establish provider access
+   or inbox delivery.
+2. On the homepage, verify a work email and create a workspace in the browser.
+   Echo creates the initial admin. In **Boards**, create a public board and copy
+   its link using **Share**. In **People**, use **Invite teammate** for staff.
+3. A customer follows the board link, verifies their email and returns to the
+   same board to submit feedback. Existing users keep their accounts, passwords,
+   memberships and board grants after an upgrade. Echo sends transactional account
+   mail through the same managed sender.
 
 ## Feedback workflow
 
@@ -97,17 +68,42 @@ for verified accounts.
 - The roadmap shows permitted ideas in four status columns. Release drafts
   stay in the staff workspace until publication. The public changelog includes
   public linked feedback and removes an entry when it is unpublished.
-- Feedback notifications are delivered in Echo. Transactional email handles
-  verification, staff invitations and password recovery.
+- In-app follows and assignments stay available alongside customer email.
+  Public staff announcements email the verified customer author and voters.
+  A public reply emails its parent comment author when eligible. When staff
+  change a request’s status, **Email eligible voters** selects whether to email
+  verified voters. Customers can save their preference under **Notifications**
+  or confirm an opt-out from the message. Restricted board details, internal notes
+  and comment text stay inside Echo.
 
-## Verification and operation
+## Feedback email operation
 
-Run `mise exec -- pnpm verify` for type, lint, policy and build checks. The
-production check creates an isolated database and runs the built application
-container. It covers real database changes, multiple roles, API errors, browser
-journeys, phone and keyboard use, seed replay and container restart. The
-self-service gate runs against a second empty database and delivers real SMTP
-messages into a disposable mailbox.
+Echo writes one database queue entry per recipient and event in the same
+transaction as the feedback change. It rechecks the contribution, account
+verification, role, preference and board access before sending. Published Echo
+uses one recurring managed schedule. Its function calls the web app with an origin-bound key generated
+from that database. The web app owns all recipient and queue logic. Restarting
+the web container preserves queue entries and rechecks the schedule.
+Preview origins require a viewer session. In preview the same queue drains
+after feedback changes or when staff use **Process email queue**.
+
+In **Notifications → Feedback email delivery**, managers and admins can see
+queued, accepted, failed, skipped and unconfirmed counts. A rate-limited request
+gets up to five attempts with backoff. After correcting a definite rejection,
+staff can retry failed items. A lost response or an interrupted send remains
+unconfirmed for review. SES tags each send with its Echo queue ID for correlation
+with provider records. Echo does not retry an unconfirmed send. An acceptance
+receipt only establishes that the provider accepted the request.
+
+## Verification
+
+Run `mise exec -- pnpm verify` for type, lint, policy and build checks. Production
+verification uses the built application container, disposable PostgreSQL, a
+local fixture for the signed AWS API requests and a real isolated SMTP inbox.
+It exercises database upgrades, account emails, recipient routing, access
+revocation, preference changes, scheduled drains, restart and recovery. The
+fixture establishes the application contract. Managed provider access and
+external inbox delivery require a Neander environment acceptance run.
 
 ```sh
 mise exec -- pnpm exec playwright install chromium
@@ -115,7 +111,4 @@ docker build -f .neander/Dockerfile -t echo:local .
 mise exec -- pnpm test:production
 ```
 
-The web process serves requests. Migrations and optional demonstration seed run
-as separate operator jobs. Use a restricted runtime role with read and write
-access to Echo’s application tables and read access to `echo_migrations`. Run
-migrations with a separate role that owns the schema. GitHub settings and required checks follow [technical kickoff](docs/kickoff.md).
+GitHub settings and checks follow [technical kickoff](docs/kickoff.md).

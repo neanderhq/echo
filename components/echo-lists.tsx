@@ -74,6 +74,10 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,sig
   if(staffView)params.set('staff','1');
   const {data,error}=useData<List>(base+'/posts?'+params,revision+retry)??{};
   const selected=boards.find(b=>b.id===filter.board);
+  const narrowed=Boolean(filter.q.trim() || filter.status || filter.category || filter.archived==='1' || page>1);
+  const emptyDescription=staffView
+    ? 'Customer requests will appear here as they arrive.'
+    : selected ? 'Use New post to share the first request on this board.' : 'Use New post to share the first request.';
   const board=boards.find(b=>b.id===draft.board);
   function choose(id:string){if(navigateBoard){navigateBoard(id);return;}const next={...draft,board:id,category:''};setDraft(next);setFilter(next);setPage(1);}
   function apply(event:FormEvent){event.preventDefault();setFilter(draft);setPage(1);}
@@ -102,7 +106,11 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,sig
           </div>}
         </form>
         {data&&<div className="result-meta" aria-live="polite">{data.total} {data.total===1?'result':'results'}{filter.q&&<> for “{filter.q}”</>}</div>}
-        {error?<div className="panel-padded"><NoticeBox error={error}/><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Try again</Button></div>:!data?<Loading/>:!data.posts.length?<Empty title="No matching feedback" description="Try a different search or clear your filters." action={<Button variant="outline" onClick={clear}>Clear filters</Button>}/>:<div className="post-list">
+        {error?<div className="panel-padded"><NoticeBox error={error}/><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Try again</Button></div>:!data?<Loading/>:!data.posts.length?(narrowed
+          ? <Empty title="No matching feedback" description="Try a different search or clear your filters."
+              action={<Button variant="outline" onClick={clear}>Clear filters</Button>}/>
+          : <Empty title="No feedback yet" description={emptyDescription}/>)
+          :<div className="post-list">
           {data.posts.map(p=><article key={p.id} className="post-row">
             <Vote post={p} base={base} viewer={viewer} signIn={signIn} refresh={refresh}/>
             <div className="post-summary"><h3><Link href={href+(staffView?'/staff/post/':'/post/')+p.id}>{p.title}</Link></h3>
