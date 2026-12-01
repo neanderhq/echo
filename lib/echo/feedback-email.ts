@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { PoolClient } from 'pg';
 import { absent, insist, one, Problem, requireUser, transaction, uuid, validate, type Context } from './db';
 import { mailConfig, sendEmail } from './mail';
+import { emailHtml } from './email-content';
 import { manager, statusNames, type Status } from './model';
 import { effectiveVotes } from './feedback-read';
 
@@ -117,27 +118,12 @@ function definitiveRejection(error: unknown) {
   return code && code>=400 && code<500 && code!==408 ? code : null;
 }
 
-const escapeHtml=(value:string)=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
-  .replaceAll('"','&quot;').replaceAll("'",'&#39;');
-
 function emailContent(workspace:string, action:string, title:string, url:string, unsubscribe:string) {
   const heading=title||'An update on your feedback';
   const text=workspace+' · Feedback\n\n'+action+(title?'\n\n'+title:'')+'\n\nView feedback\n'+url+
     '\n\nUnsubscribe from feedback emails\n'+unsubscribe;
-  const html=`<!doctype html><html lang="en"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1"></head>
-    <body style="margin:0;background:#f4f6f5;color:#192620;font-family:Arial,sans-serif">
-      <div style="padding:24px 16px">
-        <div style="max-width:520px;margin:auto;padding:24px;background:#ffffff;border:1px solid #dce5df;border-radius:12px">
-          <p style="margin:0 0 20px;color:#17653c;font-weight:bold">Echo · ${escapeHtml(workspace)}</p>
-          <h1 style="font-size:24px;line-height:1.25;margin:0 0 12px;overflow-wrap:anywhere">${escapeHtml(heading)}</h1>
-          <p style="margin:0 0 22px;line-height:1.5">${escapeHtml(action)}</p>
-          <a href="${escapeHtml(url)}" style="display:inline-block;border-radius:6px;background:#17653c;color:#ffffff;padding:12px 16px;font-weight:bold">View feedback</a>
-          <p style="font-size:14px;line-height:1.5;border-top:1px solid #dce5df;margin:24px 0 0;padding-top:16px">
-            <a href="${escapeHtml(unsubscribe)}" style="color:#17653c">Unsubscribe from feedback emails</a></p>
-        </div>
-      </div>
-    </body></html>`;
+  const html=emailHtml({brand:'Echo · '+workspace,heading,message:action,
+    action:{label:'View feedback',url},footer:{label:'Unsubscribe from feedback emails',url:unsubscribe}});
   return {text,html};
 }
 
@@ -162,9 +148,9 @@ async function deliver(job:Job, origin:string) {
       job.status ? 'The request moved to '+statusNames[job.status]+'.' :
       job.event==='reply' ? 'Someone replied to your comment.' : 'The team posted an update.';
     const title = person.audience==='public' ? person.title : '';
-    const {text,html} = emailContent(workspace.name,action,title,url.href,unsubscribe.href);
+    const content = emailContent(workspace.name,action,title,url.href,unsubscribe.href);
     let receipt: string;
-    try { receipt = await sendEmail(person.email,subject,text,{key:job.id,html}); }
+    try { receipt = await sendEmail(person.email,subject,content,job.id); }
     catch (error) {
       const rejection = definitiveRejection(error);
       if (rejection===429 && job.attempts<5) {

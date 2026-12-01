@@ -2,6 +2,7 @@ import { SendEmailCommand, SESv2Client } from '@aws-sdk/client-sesv2';
 import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { z } from 'zod';
 import { Problem } from './db';
+import { accountEmail } from './email-content';
 
 export function mailEnabled() {
   return Boolean(process.env.NEANDER_EMAIL_FROM || process.env.AWS_SES_CONFIGURATION_SET);
@@ -26,7 +27,7 @@ const ses = new SESv2Client({
   requestHandler:new NodeHttpHandler({connectionTimeout:2000,requestTimeout:5500}),
 });
 
-export async function sendEmail(to: string, subject: string, text: string, feedback?: {key:string;html:string}) {
+export async function sendEmail(to: string, subject: string, {text, html}: {text:string;html:string}, feedbackKey?: string) {
   const options = mailConfig();
   const receipt = await ses.send(new SendEmailCommand({
     FromEmailAddress: options.from,
@@ -36,20 +37,20 @@ export async function sendEmail(to: string, subject: string, text: string, feedb
       Subject: { Data: subject, Charset: 'UTF-8' },
       Body: {
         Text: { Data: text, Charset: 'UTF-8' },
-        Html: feedback ? { Data: feedback.html, Charset: 'UTF-8' } : undefined,
+        Html: { Data: html, Charset: 'UTF-8' },
       },
     } },
-    EmailTags: feedback ? [{ Name: 'echo_feedback_email', Value: feedback.key }] : undefined,
+    EmailTags: feedbackKey ? [{ Name: 'echo_feedback_email', Value: feedbackKey }] : undefined,
   }), { abortSignal: AbortSignal.timeout(6000) });
   if (!receipt.MessageId) throw new Error('SES did not report acceptance.');
   return receipt.MessageId;
 }
 
-export async function deliverLink(to: string, subject: string, introduction: string, token: string) {
+export async function deliverLink(to: string, subject: string, introduction: string, label: string, token: string) {
   const url = new URL('/join', mailConfig().origin);
   url.hash = 'token=' + token;
   try {
-    await sendEmail(to, subject, introduction + '\n\n' + url.href + '\n\nIf you did not request this, you can ignore this email.');
+    await sendEmail(to, subject, accountEmail(subject, introduction, {label,url:url.href}));
   } catch {
     console.error('Echo could not confirm acceptance of an account email.');
     throw new Problem(503, 'The email could not be sent. Try again.');
