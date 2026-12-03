@@ -38,10 +38,13 @@ test('logout expires the cookie and revokes the session across workspace scopes'
     CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, workspace_id TEXT, account_id TEXT, expires_at INTEGER);
     INSERT INTO workspaces VALUES ('a', 'alpha', 'Alpha'), ('b', 'beta', 'Beta');
     INSERT INTO accounts VALUES ('member', 'Member');
-    INSERT INTO memberships VALUES ('a', 'member', 'customer', 1);
+    INSERT INTO memberships VALUES ('a', 'member', 'customer', 1), ('b', 'member', 'customer', 1);
   `);
   const token = randomBytes(32).toString('base64url');
-  database.prepare("INSERT INTO sessions VALUES (?, 'a', 'member', 1)").run(digest(token));
+  const otherToken = randomBytes(32).toString('base64url');
+  const insertSession = database.prepare("INSERT INTO sessions VALUES (?, 'a', 'member', 1)");
+  insertSession.run(digest(token));
+  insertSession.run(digest(otherToken));
   const db = {
     async query(sql, parameters) {
       const bindings = Object.fromEntries(parameters.map((value, index) => [`$${index + 1}`, value]));
@@ -51,9 +54,16 @@ test('logout expires the cookie and revokes the session across workspace scopes'
   const headers = { cookie: `${cookieName}=${token}` };
   const request = new Request('https://example.test', { headers });
   const logout = new Request(request.url, { headers, method: 'POST' });
+  const otherRequest = new Request(request.url, {
+    headers: { cookie: `${cookieName}=${otherToken}` },
+  });
 
   assert.equal((await context(db, 'alpha', request, false)).viewer?.id, 'member');
-  const response = await authenticate(await context(db, 'beta', logout, false), logout, 'logout', {});
+  assert.equal((await context(db, 'alpha', otherRequest, false)).viewer?.id, 'member');
+  const betaContext = await context(db, 'beta', logout, false);
+  assert.equal(betaContext.viewer, null);
+  const response = await authenticate(betaContext, logout, 'logout', {});
   assert.match(response.headers.get('set-cookie'), /^echo_session=; Path=\/; Max-Age=0;/);
   assert.equal((await context(db, 'alpha', request, false)).viewer, null);
+  assert.equal((await context(db, 'alpha', otherRequest, false)).viewer?.id, 'member');
 });
