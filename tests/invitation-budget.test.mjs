@@ -22,9 +22,11 @@ const hooks = registerHooks({
   },
 });
 const { invite, requestLink } = await import('../lib/echo/onboarding.ts');
+const { digest } = await import('../lib/echo/auth.ts');
 hooks.deregister();
 
-function setup(t, accounts = new Map()) {
+function setup(t) {
+  const sessions = new Map();
   const env = {
     DATABASE_URL: 'postgresql://fixture.invalid/echo',
     ECHO_APP_ORIGIN: 'https://echo.example',
@@ -53,7 +55,6 @@ function setup(t, accounts = new Map()) {
     async connect() {
       const attempts = new Map(counters);
       const links = [];
-      let workspace;
       return {
         async query(sql, args) {
           const statement = sql.trim();
@@ -61,10 +62,11 @@ function setup(t, accounts = new Map()) {
             counters = attempts;
             tokens.push(...links);
           } else if (statement.startsWith('SELECT id,slug,name FROM workspaces')) {
-            workspace = args[0];
             return { rows: [{ id: args[0], slug: args[0], name: 'Fixture workspace' }] };
           } else if (statement.startsWith('SELECT a.id,a.name,m.role FROM sessions')) {
-            return { rows: [{ id: accounts.get(workspace) ?? 'fixture-admin', role: 'admin' }] };
+            const account = sessions.get(args.find(arg => sessions.has(arg)));
+            assert.ok(account, 'Expected a fixture admin session');
+            return { rows: [{ id: account, role: 'admin' }] };
           } else if (statement.startsWith('INSERT INTO onboarding_attempts')) {
             const [key, max] = args;
             const count = attempts.get(key) ?? 0;
@@ -86,10 +88,12 @@ function setup(t, accounts = new Map()) {
   };
   t.after(() => { delete globalThis.echoDatabase; });
 
-  const request = new Request(env.ECHO_APP_ORIGIN, { headers: { Cookie: 'echo_session=' + 'a'.repeat(43) } });
   const expected = [];
 
-  async function submit(workspace, email) {
+  async function submit(workspace, email, account = 'fixture-admin') {
+    const token = account.padEnd(43, 'a');
+    sessions.set(digest(token), account);
+    const request = new Request(env.ECHO_APP_ORIGIN, { headers: { Cookie: 'echo_session=' + token } });
     await invite(workspace, request, { email, role: 'contributor' });
     expected.push(email);
   }
@@ -99,9 +103,9 @@ function setup(t, accounts = new Map()) {
     expected.push(email);
   }
 
-  async function fill(workspace) {
+  async function fill(workspace, account) {
     for (let i = 0; i < 20; i++) {
-      await submit(workspace, `${workspace}-${i}@example.com`);
+      await submit(workspace, `${workspace}-${i}@example.com`, account);
     }
   }
 
@@ -123,19 +127,18 @@ function setup(t, accounts = new Map()) {
 test('exhausted invitation budgets prevent token creation and delivery', async t => {
   const { submit, fill, assertBlocked } = setup(t);
 
-  await fill('harbor');
-  await assertBlocked(() => submit('harbor', 'extra@example.com'));
+  await fill('harbor', 'fixture-admin');
+  await assertBlocked(() => submit('harbor', 'extra@example.com', 'second-fixture-admin'));
   await fill('juniper');
   await assertBlocked(() => submit('spruce', 'extra@example.com'));
 });
 
 test('the global invitation ceiling preserves public verification capacity', async t => {
   const workspaces = ['harbor', 'juniper', 'spruce', 'cedar', 'willow'];
-  const accounts = new Map([...workspaces, 'maple'].map(workspace => [workspace, `admin-${workspace}`]));
-  const { submit, verify, fill, assertBlocked } = setup(t, accounts);
+  const { submit, verify, fill, assertBlocked } = setup(t);
 
-  for (const workspace of workspaces) await fill(workspace);
-  await assertBlocked(() => submit('maple', 'extra@example.com'));
+  for (const workspace of workspaces) await fill(workspace, `admin-${workspace}`);
+  await assertBlocked(() => submit('maple', 'extra@example.com', 'admin-maple'));
 
   for (let i = 0; i < 300; i++) {
     await verify(`verification-${i}@example.com`);
