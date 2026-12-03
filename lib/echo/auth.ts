@@ -43,7 +43,7 @@ export async function authenticate(ctx: Context, req: Request, operation: string
   const { db, workspace } = ctx;
   const previous = sessionToken(req);
   if (operation === 'logout') {
-    if (previous) await db.query('DELETE FROM sessions WHERE token_hash=$1 AND workspace_id=$2', [previous, workspace.id]);
+    if (previous) await db.query('DELETE FROM sessions WHERE token_hash=$1', [previous]);
     return reply(req, '', null);
   }
   let viewer: Viewer;
