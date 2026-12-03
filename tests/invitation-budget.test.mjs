@@ -21,10 +21,10 @@ const hooks = registerHooks({
     return nextLoad(url, context);
   },
 });
-const { invite } = await import('../lib/echo/onboarding.ts');
+const { invite, requestLink } = await import('../lib/echo/onboarding.ts');
 hooks.deregister();
 
-test('exhausted invitation budgets prevent token creation and delivery', async t => {
+function setup(t, accounts = new Map()) {
   const env = {
     DATABASE_URL: 'postgresql://fixture.invalid/echo',
     ECHO_APP_ORIGIN: 'https://echo.example',
@@ -42,6 +42,7 @@ test('exhausted invitation budgets prevent token creation and delivery', async t
   }
 
   let counters = new Map();
+  let linkInsertAttempts = 0;
   const tokens = [];
   const sent = [];
   t.mock.method(SESv2Client.prototype, 'send', async command => {
@@ -52,6 +53,7 @@ test('exhausted invitation budgets prevent token creation and delivery', async t
     async connect() {
       const attempts = new Map(counters);
       const links = [];
+      let workspace;
       return {
         async query(sql, args) {
           const statement = sql.trim();
@@ -59,9 +61,10 @@ test('exhausted invitation budgets prevent token creation and delivery', async t
             counters = attempts;
             tokens.push(...links);
           } else if (statement.startsWith('SELECT id,slug,name FROM workspaces')) {
+            workspace = args[0];
             return { rows: [{ id: args[0], slug: args[0], name: 'Fixture workspace' }] };
           } else if (statement.startsWith('SELECT a.id,a.name,m.role FROM sessions')) {
-            return { rows: [{ id: 'fixture-admin', role: 'admin' }] };
+            return { rows: [{ id: accounts.get(workspace) ?? 'fixture-admin', role: 'admin' }] };
           } else if (statement.startsWith('INSERT INTO onboarding_attempts')) {
             const [key, max] = args;
             const count = attempts.get(key) ?? 0;
@@ -69,6 +72,7 @@ test('exhausted invitation budgets prevent token creation and delivery', async t
             attempts.set(key, count + 1);
             return { rows: [{ attempts: count + 1 }] };
           } else if (statement.startsWith('INSERT INTO onboarding_links')) {
+            linkInsertAttempts++;
             links.push(args[2]);
             return { rows: [{ id: 'fixture-link' }] };
           } else {
@@ -83,23 +87,77 @@ test('exhausted invitation budgets prevent token creation and delivery', async t
   t.after(() => { delete globalThis.echoDatabase; });
 
   const request = new Request(env.ECHO_APP_ORIGIN, { headers: { Cookie: 'echo_session=' + 'a'.repeat(43) } });
-  const submit = (workspace, email) => invite(workspace, request, { email, role: 'contributor' });
   const expected = [];
+
+  async function submit(workspace, email) {
+    await invite(workspace, request, { email, role: 'contributor' });
+    expected.push(email);
+  }
+
+  async function verify(email) {
+    await requestLink('company', { email });
+    expected.push(email);
+  }
+
   async function fill(workspace) {
     for (let i = 0; i < 20; i++) {
-      const email = `${workspace}-${i}@example.com`;
-      await submit(workspace, email);
-      expected.push(email);
+      await submit(workspace, `${workspace}-${i}@example.com`);
     }
   }
-  async function assertBlocked(workspace) {
-    await assert.rejects(submit(workspace, 'extra@example.com'), { status: 429 });
+
+  function assertIssued() {
     assert.deepEqual(tokens, expected);
     assert.deepEqual(sent, expected);
   }
 
+  async function assertBlocked(issue) {
+    const attemptsBefore = linkInsertAttempts;
+    await assert.rejects(issue, { status: 429 });
+    assert.equal(linkInsertAttempts, attemptsBefore, 'A blocked request must not attempt a link insert');
+    assertIssued();
+  }
+
+  return { submit, verify, fill, assertBlocked, assertIssued };
+}
+
+test('exhausted invitation budgets prevent token creation and delivery', async t => {
+  const { submit, fill, assertBlocked } = setup(t);
+
   await fill('harbor');
-  await assertBlocked('harbor');
+  await assertBlocked(() => submit('harbor', 'extra@example.com'));
   await fill('juniper');
-  await assertBlocked('spruce');
+  await assertBlocked(() => submit('spruce', 'extra@example.com'));
+});
+
+test('the global invitation ceiling preserves public verification capacity', async t => {
+  const workspaces = ['harbor', 'juniper', 'spruce', 'cedar', 'willow'];
+  const accounts = new Map([...workspaces, 'maple'].map(workspace => [workspace, `admin-${workspace}`]));
+  const { submit, verify, fill, assertBlocked } = setup(t, accounts);
+
+  for (const workspace of workspaces) await fill(workspace);
+  await assertBlocked(() => submit('maple', 'extra@example.com'));
+
+  for (let i = 0; i < 300; i++) {
+    await verify(`verification-${i}@example.com`);
+  }
+  await assertBlocked(() => verify('extra@example.com'));
+});
+
+test('invitations and public verification each have a recipient budget', async t => {
+  const { submit, verify, assertBlocked, assertIssued } = setup(t);
+  const invitedFirst = 'invited-first@example.com';
+  const verifiedFirst = 'verified-first@example.com';
+
+  for (const workspace of ['harbor', 'juniper', 'spruce', 'cedar', 'willow']) {
+    await submit(workspace, invitedFirst);
+  }
+  await assertBlocked(() => submit('maple', invitedFirst));
+  await verify(invitedFirst);
+
+  for (let i = 0; i < 5; i++) {
+    await verify(verifiedFirst);
+  }
+  await assertBlocked(() => verify(verifiedFirst));
+  await submit('harbor', verifiedFirst);
+  assertIssued();
 });
