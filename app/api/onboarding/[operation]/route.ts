@@ -11,7 +11,7 @@ export async function POST(req: Request, {params}: {params: Promise<{operation:s
     const body = await readBody(req,8192);
     switch (operation) {
       case 'company': case 'customer': case 'reset':
-        return Response.json(await requestLink(operation,body),{headers,status:202});
+        return Response.json(await requestLink(operation,body,req),{headers,status:202});
       case 'inspect':
         return Response.json(await inspectLink(body),{headers});
       case 'complete': {

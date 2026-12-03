@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { context, digest, emailAddress, startSession } from './auth';
@@ -42,7 +43,8 @@ async function limit(db: PoolClient, key: string, max: number) {
 }
 
 async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: string|null = null, board: string|null = null, role: StaffRole|null = null) {
-  await limit(db, 'mail:' + email, 5);
+  const purpose = kind === 'company' || kind === 'customer' ? 'signup' : kind;
+  await limit(db, `${purpose}:recipient:${email}`, 5);
   await db.query("DELETE FROM onboarding_links WHERE expires_at < now()-interval '1 day'");
   const token = randomBytes(32).toString('base64url');
   const link = await one<{id:string}>(db, `
@@ -66,10 +68,40 @@ async function eligibleBoard(db: PoolClient, workspaceId: string, board?: string
   if (!found) throw new Problem(403, 'This board is not accepting public registrations. Ask the workspace team for access.');
 }
 
-export async function requestLink(operation: 'company'|'customer'|'reset', value: unknown) {
+function requestSource(req: Request) {
+  // Ingress appends its observed peer address to the forwarded chain.
+  const forwarded = req.headers.get('x-forwarded-for') ?? '';
+  const peer = forwarded.slice(forwarded.lastIndexOf(',') + 1).trim();
+  const family = isIP(peer);
+  if (family === 6) return new URL(`http://[${peer.replace(/%.+$/, '')}]`).hostname;
+  return family === 4 ? peer : 'unknown';
+}
+
+export async function requestLink(operation: 'company'|'customer'|'reset', value: unknown, req: Request) {
   mailConfig();
+  const source = requestSource(req);
+  if (operation === 'reset') {
+    const input = validate(workspaceEmailInput, value);
+    try {
+      await transaction(true, db => limit(db, `reset:source:${source}`, 20));
+      const link = await transaction(true, async db => {
+        const workspace = await one<{id:string}>(db, 'SELECT id FROM workspaces WHERE slug=$1', [input.workspace]);
+        if (!workspace || !await one(db, `
+          SELECT 1 FROM accounts a JOIN memberships m ON m.account_id=a.id
+          WHERE m.workspace_id=$1 AND m.active AND a.email=$2 AND a.email_verified_at IS NOT NULL
+        `, [workspace.id,input.email])) return null;
+        await limit(db, 'reset:delivery', 300);
+        return issue(db, 'reset', input.email, workspace.id);
+      });
+      if (link) await send(link, 'Use this link to set a new password for your Echo account. It is valid for 30 minutes.').catch(() => undefined);
+    } catch (error) {
+      if (!(error instanceof Problem && error.status === 429)) throw error;
+    }
+    return {accepted: true};
+  }
   if (operation === 'company') {
     const {email} = validate(emailInput, value);
+    await transaction(true, db => limit(db, `signup:source:${source}`, 20));
     const link = await transaction(true, async db => {
       await limit(db, 'public-mail', 300);
       return issue(db, 'company', email);
@@ -78,31 +110,15 @@ export async function requestLink(operation: 'company'|'customer'|'reset', value
     return {sent: true};
   }
   const input = validate(workspaceEmailInput, value);
+  await transaction(true, db => limit(db, `signup:source:${source}`, 20));
   const outcome = await transaction(true, async db => {
     await limit(db, 'public-mail', 300);
     const workspace = await one<{id:string;name:string}>(db, 'SELECT id,name FROM workspaces WHERE slug=$1', [input.workspace]);
-    if (operation === 'reset') {
-      if (!workspace || !await one(db, `
-        SELECT 1 FROM accounts a JOIN memberships m ON m.account_id=a.id
-        WHERE m.workspace_id=$1 AND m.active AND a.email=$2 AND a.email_verified_at IS NOT NULL
-      `, [workspace.id,input.email])) {
-        await limit(db, 'mail:' + input.email, 5);
-        return null;
-      }
-      return { workspace, link: await issue(db, 'reset', input.email, workspace.id) };
-    }
     if (!workspace) throw absent();
     await eligibleBoard(db,workspace.id,input.board);
     return { workspace, link: await issue(db, 'customer', input.email, workspace.id,input.board ?? null) };
   });
-  if (operation === 'reset') {
-    if (outcome) {
-      // Use the same response for eligible and unknown addresses.
-      await send(outcome.link, 'Use this link to set a new password for your Echo account. It is valid for 30 minutes.').catch(() => undefined);
-    }
-    return {accepted: true};
-  }
-  await send(outcome!.link, 'Verify your email to contribute feedback to ' + outcome!.workspace.name + '. This link is valid for 30 minutes.');
+  await send(outcome.link, 'Verify your email to contribute feedback to ' + outcome.workspace.name + '. This link is valid for 30 minutes.');
   return {sent: true};
 }
 
