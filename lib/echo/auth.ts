@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { PoolClient } from 'pg';
-import { absent, one, Problem, type Context, validate, word } from './db';
+import { absent, one, Problem, transaction, type Context, validate, word } from './db';
 import { hashPassword, verifyPassword } from './password.mjs';
 import type { Viewer } from './model';
 import { mailEnabled } from './mail';
@@ -10,6 +10,7 @@ export const cookieName = 'echo_session';
 const sessionSeconds = 7 * 24 * 60 * 60;
 export const emailAddress = z.email().max(254).transform(email => email.toLowerCase());
 const login = z.object({ email: emailAddress, password: z.string().min(1).max(128) }).strict();
+const loginBudget = 120;
 const signup = z.object({ email: emailAddress, name: word('Name', 80), password: z.string().min(12, 'Use at least 12 characters.').max(128) }).strict();
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -39,6 +40,63 @@ export function sameOrigin(req: Request) {
 function reply(req: Request, token: string, viewer: Viewer | null, extra = {}) {
   return Response.json({ viewer, ...extra }, { headers: { 'Set-Cookie': cookie(req, token, viewer ? sessionSeconds : 0), 'Cache-Control': 'no-store' } });
 }
+const limitedLogin = () => Response.json({ error: 'Sign-in is temporarily limited. Try again in 15 minutes.' }, { status: 429 });
+const failedLogin = () => Response.json({ error: 'The email or password did not match an active account.' }, { status: 401 });
+
+export async function loginWithPassword(workspace: string, req: Request, data: unknown) {
+  const admission = await transaction(true, async db => {
+    const row = await one<{ id: string }>(db, 'SELECT id FROM workspaces WHERE slug=$1', [workspace]);
+    if (!row) throw absent();
+    const input = validate(login, data);
+    // This shared counter has no workspace foreign key, so rejection can finish without a workspace lock.
+    const admitted = await one(db, `
+      INSERT INTO onboarding_attempts VALUES ($1,1,now()+interval '15 minutes')
+      ON CONFLICT(key) DO UPDATE SET
+        attempts=CASE WHEN onboarding_attempts.expires_at<=now() THEN 1 ELSE onboarding_attempts.attempts+1 END,
+        expires_at=CASE WHEN onboarding_attempts.expires_at<=now() THEN excluded.expires_at ELSE onboarding_attempts.expires_at END
+      WHERE onboarding_attempts.expires_at<=now() OR onboarding_attempts.attempts<$2
+      RETURNING attempts
+    `, [digest('password-login'), loginBudget]);
+    if (!admitted) return null;
+    await db.query('DELETE FROM login_attempts WHERE expires_at<=now()');
+    return { workspaceId: row.id, input };
+  });
+  if (!admission) return limitedLogin();
+
+  const { workspaceId, input } = admission;
+  const key = digest('login:' + input.email);
+  const candidate = await transaction(true, async db => {
+    const attempt = await one<{ attempts: number }>(db, `
+      INSERT INTO login_attempts VALUES ($1,$2,1,now()+interval '15 minutes')
+      ON CONFLICT(workspace_id,key) DO UPDATE SET
+        attempts=CASE WHEN login_attempts.expires_at<=now() THEN 1 ELSE least(login_attempts.attempts+1,1000) END,
+        expires_at=CASE WHEN login_attempts.expires_at<=now() THEN excluded.expires_at ELSE login_attempts.expires_at END
+      RETURNING attempts
+    `, [workspaceId, key]);
+    if (attempt && attempt.attempts > 8) return null;
+    return {
+      account: await one<{ id: string; password_hash: string | null }>(db, `
+        SELECT a.id,a.password_hash FROM accounts a JOIN memberships m ON m.account_id=a.id
+        WHERE a.email=$1 AND m.workspace_id=$2 AND m.active
+      `, [input.email, workspaceId]),
+    };
+  });
+  if (!candidate) return limitedLogin();
+  const { account } = candidate;
+  if (!await verifyPassword(input.password, account?.password_hash) || !account) return failedLogin();
+
+  return transaction(true, async db => {
+    if (!await one(db, 'SELECT id FROM workspaces WHERE id=$1 FOR UPDATE', [workspaceId])) throw absent();
+    const viewer = await one<Viewer>(db, `
+      SELECT a.id,a.name,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
+      WHERE a.id=$1 AND m.workspace_id=$2 AND m.active AND a.password_hash=$3 FOR UPDATE OF a
+    `, [account.id, workspaceId, account.password_hash]);
+    if (!viewer) return failedLogin();
+    await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND key=$2', [workspaceId, key]);
+    return startSession(db, workspaceId, req, viewer);
+  });
+}
+
 export async function authenticate(ctx: Context, req: Request, operation: string, data: unknown) {
   const { db, workspace } = ctx;
   const previous = sessionToken(req);
@@ -46,27 +104,7 @@ export async function authenticate(ctx: Context, req: Request, operation: string
     if (previous) await db.query('DELETE FROM sessions WHERE token_hash=$1 AND workspace_id=$2', [previous, workspace.id]);
     return reply(req, '', null);
   }
-  let viewer: Viewer;
-  if (operation === 'login') {
-    const input = validate(login, data);
-    const key = digest('login:' + input.email);
-    await db.query('DELETE FROM login_attempts WHERE expires_at<=now()');
-    const attempt = await one<{ attempts: number }>(db, `
-      INSERT INTO login_attempts VALUES ($1,$2,1,now()+interval '15 minutes')
-      ON CONFLICT(workspace_id,key) DO UPDATE SET attempts=least(login_attempts.attempts+1,1000)
-      RETURNING attempts
-    `, [workspace.id, key]);
-    if (attempt && attempt.attempts > 8) return Response.json({ error: 'Sign-in is temporarily limited. Try again in 15 minutes.' }, { status: 429 });
-    const account = await one<Viewer & { password_hash: string | null }>(db, `
-      SELECT a.id,a.name,a.password_hash,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
-      WHERE a.email=$1 AND m.workspace_id=$2 AND m.active FOR UPDATE OF a
-    `, [input.email, workspace.id]);
-    if (!await verifyPassword(input.password, account?.password_hash) || !account) {
-      return Response.json({ error: 'The email or password did not match an active account.' }, { status: 401 });
-    }
-    await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND key=$2', [workspace.id,key]);
-    viewer = { id: account.id, name: account.name, role: account.role };
-  } else if (operation === 'signup') {
+  if (operation === 'signup') {
     if (mailEnabled()) throw new Problem(403, 'Verify your email to create an Echo account.');
     const input = validate(signup, data);
     const eligible = await one(db, "SELECT 1 FROM boards WHERE workspace_id=$1 AND audience='public'", [workspace.id]);
@@ -78,11 +116,9 @@ export async function authenticate(ctx: Context, req: Request, operation: string
       'INSERT INTO accounts(email,name,password_hash) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id', [input.email,input.name,password]);
     if (!account) throw new Problem(409, 'We could not register that address. Try signing in or use another address.');
     await db.query("INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,'customer')", [workspace.id,account.id]);
-    viewer = { id: account.id, name: input.name, role: 'customer' };
-  } else {
-    throw absent();
+    return startSession(db, workspace.id, req, { id: account.id, name: input.name, role: 'customer' });
   }
-  return startSession(db, workspace.id, req, viewer);
+  throw absent();
 }
 
 export async function startSession(db: PoolClient, workspaceId: string, req: Request, viewer: Viewer, extra = {}) {
