@@ -31,12 +31,32 @@ const messages: Record<Kind, {subject:string;label:string}> = {
 const usedLink = () => new Problem(410, 'This link has expired or has already been used. Request a new link from Echo.');
 const newPassword = z.string().min(12, 'Use at least 12 characters.').max(128);
 
+async function budgetTransaction<T>(work: (db: PoolClient) => Promise<T>) {
+  return transaction(true, async db => {
+    const result = await work(db);
+    // All quota checks have finished. Skip rows another transaction has locked.
+    await db.query(`
+      WITH expired AS (
+        SELECT key FROM onboarding_attempts WHERE expires_at <= now()
+        LIMIT 100 FOR UPDATE SKIP LOCKED
+      )
+      DELETE FROM onboarding_attempts WHERE key IN (SELECT key FROM expired)
+    `);
+    return result;
+  });
+}
+
 async function limit(db: PoolClient, key: string, max: number) {
-  await db.query('DELETE FROM onboarding_attempts WHERE expires_at <= now()');
   const row = await one(db, `
-    INSERT INTO onboarding_attempts VALUES ($1,1,now()+interval '15 minutes')
-    ON CONFLICT(key) DO UPDATE SET attempts=onboarding_attempts.attempts+1
-    WHERE onboarding_attempts.attempts < $2 RETURNING attempts
+    INSERT INTO onboarding_attempts (key, attempts, expires_at)
+    VALUES ($1,1,now()+interval '15 minutes')
+    ON CONFLICT(key) DO UPDATE SET
+      attempts=CASE WHEN onboarding_attempts.expires_at <= now()
+        THEN 1 ELSE onboarding_attempts.attempts+1 END,
+      expires_at=CASE WHEN onboarding_attempts.expires_at <= now()
+        THEN EXCLUDED.expires_at ELSE onboarding_attempts.expires_at END
+    WHERE onboarding_attempts.expires_at <= now() OR onboarding_attempts.attempts < $2
+    RETURNING attempts
   `, [digest(key), max]);
   if (!row) throw new Problem(429, 'Too many requests. Try again in 15 minutes.');
 }
@@ -71,7 +91,7 @@ export async function requestLink(operation: 'company'|'customer'|'reset', value
   mailConfig();
   if (operation === 'company') {
     const {email} = validate(emailInput, value);
-    const link = await transaction(true, async db => {
+    const link = await budgetTransaction(async db => {
       await limit(db, 'public-mail', 300);
       return issue(db, 'company', email);
     });
@@ -79,7 +99,7 @@ export async function requestLink(operation: 'company'|'customer'|'reset', value
     return {sent: true};
   }
   const input = validate(workspaceEmailInput, value);
-  const outcome = await transaction(true, async db => {
+  const outcome = await budgetTransaction(async db => {
     await limit(db, 'public-mail', 300);
     const workspace = await one<{id:string;name:string}>(db, 'SELECT id,name FROM workspaces WHERE slug=$1', [input.workspace]);
     if (operation === 'reset') {
@@ -123,7 +143,7 @@ export function pendingInvitations(ctx: Context) {
 export async function invite(workspace: string, req: Request, value: unknown) {
   const input = validate(emailInput.extend({role:staffRoles}).strict(), value);
   mailConfig();
-  const outcome = await transaction(true, async db => {
+  const outcome = await budgetTransaction(async db => {
     const ctx = await context(db,workspace,req,true);
     invitationsContext(ctx);
     const existing = await one<{role:string;active:boolean}>(db, `
@@ -194,7 +214,7 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
 
 export async function completeLink(req: Request, value: unknown) {
   const input = validate(confirmInput,value);
-  const initial = await transaction(true,async db => {
+  const initial = await budgetTransaction(async db => {
     const link = await activeLink(db,input.token);
     await limit(db,'confirm:'+input.token,10);
     return link;

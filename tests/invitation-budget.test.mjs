@@ -43,7 +43,11 @@ function setup(t) {
     });
   }
 
-  let counters = new Map();
+  const windowMs = 15 * 60 * 1000;
+  const counters = new Map();
+  const locks = new Map();
+  let clock = 0;
+  let beforeGlobalQuota;
   let linkInsertAttempts = 0;
   const tokens = [];
   const sent = [];
@@ -53,13 +57,27 @@ function setup(t) {
   });
   globalThis.echoDatabase = {
     async connect() {
-      const attempts = new Map(counters);
+      const now = clock;
+      const attempts = new Map();
+      const held = new Map();
       const links = [];
+      let cleaned = false;
+
+      function lock(key) {
+        let unlock;
+        locks.set(key, new Promise(resolve => { unlock = resolve; }));
+        held.set(key, unlock);
+      }
+
       return {
         async query(sql, args) {
           const statement = sql.trim();
+          if (cleaned) assert.match(statement, /^(?:COMMIT|ROLLBACK)$/);
           if (statement === 'COMMIT') {
-            counters = attempts;
+            for (const [key, counter] of attempts) {
+              if (counter) counters.set(key, counter);
+              else counters.delete(key);
+            }
             tokens.push(...links);
           } else if (statement.startsWith('SELECT id,slug,name FROM workspaces')) {
             return { rows: [{ id: args[0], slug: args[0], name: 'Fixture workspace' }] };
@@ -69,20 +87,45 @@ function setup(t) {
             return { rows: [{ id: account, role: 'admin' }] };
           } else if (statement.startsWith('INSERT INTO onboarding_attempts')) {
             const [key, max] = args;
-            const count = attempts.get(key) ?? 0;
-            if (count >= max) return { rows: [] };
-            attempts.set(key, count + 1);
-            return { rows: [{ attempts: count + 1 }] };
+            assert.match(statement, /ON CONFLICT\(key\) DO UPDATE SET/);
+            assert.match(statement, /attempts=CASE WHEN onboarding_attempts\.expires_at <= now\(\)\s+THEN 1/);
+            assert.match(statement, /expires_at=CASE WHEN onboarding_attempts\.expires_at <= now\(\)\s+THEN EXCLUDED\.expires_at/);
+            assert.match(statement, /WHERE onboarding_attempts\.expires_at <= now\(\) OR onboarding_attempts\.attempts < \$2/);
+            if (key === digest('invite-mail')) await beforeGlobalQuota?.();
+            while (locks.has(key) && !held.has(key)) await locks.get(key);
+            if (!held.has(key)) lock(key);
+            const current = attempts.get(key) ?? counters.get(key);
+            const active = current && current.expiresAt > now;
+            const count = active ? current.count + 1 : 1;
+            if (count > max) return { rows: [] };
+            attempts.set(key, { count, expiresAt: active ? current.expiresAt : now + windowMs });
+            return { rows: [{ attempts: count }] };
+          } else if (statement.startsWith('WITH expired AS (')) {
+            assert.match(statement, /WHERE expires_at <= now\(\)\s+LIMIT 100 FOR UPDATE SKIP LOCKED/);
+            assert.match(statement, /DELETE FROM onboarding_attempts WHERE key IN \(SELECT key FROM expired\)/);
+            let removed = 0;
+            for (const [key, counter] of counters) {
+              if (counter.expiresAt > now || locks.has(key)) continue;
+              lock(key);
+              attempts.set(key, null);
+              if (++removed === 100) break;
+            }
+            cleaned = true;
           } else if (statement.startsWith('INSERT INTO onboarding_links')) {
             linkInsertAttempts++;
             links.push(args[2]);
             return { rows: [{ id: 'fixture-link' }] };
           } else {
-            assert.match(statement, /^(?:BEGIN$|ROLLBACK$|DELETE FROM onboarding_(?:attempts|links) |SELECT m\.role,m\.active |SELECT 1 FROM onboarding_links |INSERT INTO activity\()/);
+            assert.match(statement, /^(?:BEGIN$|ROLLBACK$|DELETE FROM onboarding_links |SELECT m\.role,m\.active |SELECT 1 FROM onboarding_links |INSERT INTO activity\()/);
           }
           return { rows: [] };
         },
-        release() {},
+        release() {
+          for (const [key, unlock] of held) {
+            locks.delete(key);
+            unlock();
+          }
+        },
       };
     },
   };
@@ -121,8 +164,51 @@ function setup(t) {
     assertIssued();
   }
 
-  return { submit, verify, fill, assertBlocked, assertIssued };
+  function overlapAtRollover() {
+    clock += windowMs;
+    let arrivals = 0;
+    let resume;
+    const bothAtGlobalQuota = new Promise(resolve => { resume = resolve; });
+    beforeGlobalQuota = async () => {
+      if (++arrivals === 2) {
+        beforeGlobalQuota = undefined;
+        resume();
+      }
+      await bothAtGlobalQuota;
+    };
+  }
+
+  function count(key) {
+    return counters.get(digest(key))?.count;
+  }
+
+  return { submit, verify, fill, assertBlocked, assertIssued, overlapAtRollover, count };
 }
+
+test('concurrent invitations roll over exhausted budgets and each issue once', { timeout: 5000 }, async t => {
+  const { submit, fill, assertIssued, overlapAtRollover, count } = setup(t);
+
+  await fill('harbor', 'fixture-admin');
+  await fill('juniper', 'fixture-admin');
+  for (const workspace of ['spruce', 'cedar', 'willow']) {
+    await fill(workspace, `admin-${workspace}`);
+  }
+  assert.equal(count('invite-mail'), 100);
+
+  // Both transactions hold their own workspace and account counters
+  // before either tries to acquire the expired shared counter.
+  overlapAtRollover();
+  await Promise.all([
+    submit('harbor', 'rollover-harbor@example.com'),
+    submit('spruce', 'rollover-spruce@example.com', 'admin-spruce'),
+  ]);
+
+  assertIssued();
+  assert.equal(count('invite-workspace:harbor'), 1);
+  assert.equal(count('invite-workspace:spruce'), 1);
+  assert.equal(count('invite-account:fixture-admin'), 1);
+  assert.equal(count('invite-mail'), 2);
+});
 
 test('exhausted invitation budgets prevent token creation and delivery', async t => {
   const { submit, fill, assertBlocked } = setup(t);
