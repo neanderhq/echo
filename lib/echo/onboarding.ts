@@ -42,7 +42,8 @@ async function limit(db: PoolClient, key: string, max: number) {
 }
 
 async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: string|null = null, board: string|null = null, role: StaffRole|null = null) {
-  await limit(db, 'mail:' + email, 5);
+  await limit(db, (kind === 'staff' ? 'invite-recipient:' : 'mail:') + email, 5);
+  if (kind === 'staff') await limit(db, 'invite-mail', 100);
   await db.query("DELETE FROM onboarding_links WHERE expires_at < now()-interval '1 day'");
   const token = randomBytes(32).toString('base64url');
   const link = await one<{id:string}>(db, `
@@ -135,6 +136,8 @@ export async function invite(workspace: string, req: Request, value: unknown) {
       SELECT 1 FROM onboarding_links WHERE kind='staff' AND workspace_id=$1 AND email=$2
       AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now()
     `,[ctx.workspace.id,input.email])) throw new Problem(409, 'An invitation is already pending. Cancel it to send a new one.');
+    await limit(db, 'invite-workspace:' + ctx.workspace.id, 20);
+    await limit(db, 'invite-account:' + requireUser(ctx).id, 40);
     const link = await issue(db,'staff',input.email,ctx.workspace.id,null,input.role);
     await audit(ctx,'invitation.create',link.id);
     return {name:ctx.workspace.name,link};
