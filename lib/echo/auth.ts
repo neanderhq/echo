@@ -11,6 +11,8 @@ const sessionSeconds = 7 * 24 * 60 * 60;
 export const emailAddress = z.email().max(254).transform(email => email.toLowerCase());
 const login = z.object({ email: emailAddress, password: z.string().min(1).max(128) }).strict();
 const signup = z.object({ email: emailAddress, name: word('Name', 80), password: z.string().min(12, 'Use at least 12 characters.').max(128) }).strict();
+// This key is outside the mailbox address format accepted by onboarding.
+const demoAccountKey = (workspaceId: string, email: string) => `demo:${workspaceId}:${email}`;
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 export function sessionToken(req: Request) {
@@ -59,8 +61,9 @@ export async function authenticate(ctx: Context, req: Request, operation: string
     if (attempt && attempt.attempts > 8) return Response.json({ error: 'Sign-in is temporarily limited. Try again in 15 minutes.' }, { status: 429 });
     const account = await one<Viewer & { password_hash: string | null }>(db, `
       SELECT a.id,a.name,a.password_hash,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
-      WHERE a.email=$1 AND m.workspace_id=$2 AND m.active FOR UPDATE OF a
-    `, [input.email, workspace.id]);
+      WHERE a.email IN ($1,$3) AND m.workspace_id=$2 AND m.active
+      ORDER BY (a.email=$1) DESC LIMIT 1 FOR UPDATE OF a
+    `, [input.email, workspace.id, demoAccountKey(workspace.id, input.email)]);
     if (!await verifyPassword(input.password, account?.password_hash) || !account) {
       return Response.json({ error: 'The email or password did not match an active account.' }, { status: 401 });
     }
@@ -71,11 +74,15 @@ export async function authenticate(ctx: Context, req: Request, operation: string
     const input = validate(signup, data);
     const eligible = await one(db, "SELECT 1 FROM boards WHERE workspace_id=$1 AND audience='public'", [workspace.id]);
     if (!eligible) throw new Problem(403, 'This workspace is not accepting public registrations.');
-    const existing = await one(db, 'SELECT 1 FROM accounts WHERE email=$1', [input.email]);
+    const existing = await one(db, `
+      SELECT 1 FROM accounts a JOIN memberships m ON m.account_id=a.id
+      WHERE a.email=$1 AND m.workspace_id=$2
+    `, [input.email, workspace.id]);
     if (existing) throw new Problem(409, 'We could not register that address. Try signing in or use another address.');
     const password = await hashPassword(input.password);
     const account = await one<{ id: string }>(db,
-      'INSERT INTO accounts(email,name,password_hash) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id', [input.email,input.name,password]);
+      'INSERT INTO accounts(email,name,password_hash) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id',
+      [demoAccountKey(workspace.id, input.email),input.name,password]);
     if (!account) throw new Problem(409, 'We could not register that address. Try signing in or use another address.');
     await db.query("INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,'customer')", [workspace.id,account.id]);
     viewer = { id: account.id, name: input.name, role: 'customer' };

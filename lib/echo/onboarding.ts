@@ -14,7 +14,7 @@ type Link = {
   id: string; kind: Kind; email: string; workspace_id: string | null; board_slug: string | null;
   staff_role: StaffRole | null; workspace_slug: string | null; workspace_name: string | null;
 };
-type Account = { id: string; name: string; password_hash: string | null };
+type Account = { id: string; name: string; password_hash: string | null; verified: boolean };
 const emailInput = z.object({email: emailAddress}).strict();
 const workspaceEmailInput = emailInput.extend({workspace: slug, board: slug.optional()}).strict();
 const tokenInput = z.string().regex(/^[\w-]{43}$/);
@@ -168,22 +168,32 @@ export async function inspectLink(value: unknown) {
   const {token} = validate(z.object({token:tokenInput}).strict(),value);
   return transaction(false,async db => {
     const link = await activeLink(db,token);
-    const account = await one<{has_password:boolean}>(db,'SELECT password_hash IS NOT NULL AS has_password FROM accounts WHERE email=$1',[link.email]);
+    const account = await one<{has_password:boolean}>(db,`
+      SELECT password_hash IS NOT NULL AND email_verified_at IS NOT NULL AS has_password
+      FROM accounts WHERE email=$1
+    `,[link.email]);
     return {kind:link.kind,email:link.email,workspace:link.workspace_name,workspaceSlug:link.workspace_slug,
       role:link.staff_role,hasPassword:Boolean(account?.has_password)};
   });
 }
 
 async function accountFor(db: PoolClient, email: string, password: string, name?: string) {
-  const old = await one<Account>(db,'SELECT id,name,password_hash FROM accounts WHERE email=$1 FOR UPDATE',[email]);
-  if (old?.password_hash) {
+  const old = await one<Account>(db,`
+    SELECT id,name,password_hash,email_verified_at IS NOT NULL AS verified FROM accounts WHERE email=$1 FOR UPDATE
+  `,[email]);
+  if (old?.verified && old.password_hash) {
     if (!await verifyPassword(password,old.password_hash)) throw new Problem(401,'Use the password for your existing Echo account.');
-    await db.query('UPDATE accounts SET email_verified_at=coalesce(email_verified_at,now()) WHERE id=$1',[old.id]);
     return old;
   }
   const label = validate(word('Name',80),name);
   const hash = await hashPassword(validate(newPassword,password));
-  const account = old ?
+  if (old && !old.verified) {
+    // Keep prior contributions and memberships on the retired identity for workspace review.
+    await db.query('UPDATE accounts SET email=$1,password_hash=NULL WHERE id=$2',[`retired:${old.id}:${email}`,old.id]);
+    await db.query('DELETE FROM sessions WHERE account_id=$1',[old.id]);
+    await db.query('UPDATE memberships SET active=false,version=version+1 WHERE account_id=$1 AND active',[old.id]);
+  }
+  const account = old?.verified ?
     await one<Account>(db,'UPDATE accounts SET name=$1,password_hash=$2,email_verified_at=now() WHERE id=$3 RETURNING id,name',[label,hash,old.id]) :
     await one<Account>(db,'INSERT INTO accounts(email,name,password_hash,email_verified_at) VALUES ($1,$2,$3,now()) RETURNING id,name',[email,label,hash]);
   return account!;
