@@ -64,6 +64,19 @@ test('manager delivery status reads the schedule and a same-origin POST reconcil
   const url=origin+'/api/echo/demo/email-delivery';
   const params={params:Promise.resolve({workspace:workspace.slug,resource:['email-delivery']})};
   const commands=()=>send.mock.calls.map(call=>call.arguments[0].constructor);
+  const reconcileDelivery=(requestOrigin=origin)=>POST(new Request(url,{
+    method:'POST',headers:{cookie,origin:requestOrigin,'content-type':'application/json'},body:'{}',
+  }),params);
+
+  viewer.role='member';
+  const nonManager=await reconcileDelivery();
+  assert(nonManager.status>=400 && nonManager.status<500,'Expected a client error for a non-manager POST');
+  assert.deepEqual(commands(),[]);
+  viewer.role='manager';
+
+  const disallowedOrigin=await reconcileDelivery('https://other.example');
+  assert(disallowedOrigin.status>=400 && disallowedOrigin.status<500,'Expected a client error for a disallowed origin');
+  assert.deepEqual(commands(),[]);
 
   for(const write of [CreateScheduleCommand,UpdateScheduleCommand]) {
     send.mock.resetCalls();
@@ -72,12 +85,17 @@ test('manager delivery status reads the schedule and a same-origin POST reconcil
     assert.equal((await status.json()).scheduled,false);
     assert.deepEqual(commands(),[GetScheduleCommand]);
 
-    const reconcile=await POST(new Request(url,{
-      method:'POST',headers:{cookie,origin,'content-type':'application/json'},body:'{}',
-    }),params);
+    const reconcile=await reconcileDelivery();
     assert.equal(reconcile.status,200);
     assert.equal((await reconcile.json()).scheduled,true);
     assert.deepEqual(commands(),[GetScheduleCommand,GetScheduleCommand,write]);
+
+    send.mock.resetCalls();
+    const healthyStatus=await GET(new Request(url,{headers:{cookie}}),params);
+    assert.equal(healthyStatus.status,200);
+    assert.equal((await healthyStatus.json()).scheduled,true);
+    assert.deepEqual(commands(),[GetScheduleCommand]);
+
     current={...current,State:'DISABLED'};
   }
 });
