@@ -1,0 +1,32 @@
+contract_version: 1
+id: echo
+title: Echo
+description: |
+  Give customers a place to share feedback and follow what happens next.
+
+  - Collect requests, votes and discussion in public or restricted boards.
+  - Triage ideas, merge duplicates and share a roadmap with customers.
+  - Publish release notes and send eligible followers useful updates.
+category: Business & Productivity
+best_for: Product teams collecting feedback from customers and colleagues
+features:
+  - Feedback boards, votes, comments and attachments
+  - Staff triage, assignments and duplicate merging
+  - Public roadmap and release notes
+  - Workspace roles and per-board access
+  - Managed transactional email and feedback notifications
+included:
+  - Echo application and publishing recipe
+  - Database migrations
+  - Fictional customer feedback sample data
+thumbnail: template/thumbnail.png
+screenshots:
+  - template/screenshots/roadmap.png
+  - template/screenshots/changelog.png
+commands:
+  install: [pnpm, install, --frozen-lockfile]
+  check: [pnpm, run, check]
+  test: [pnpm, run, test]
+  verify: [pnpm, run, test:production]
+seed:
+  command: [pnpm, run, db:seed:template]
