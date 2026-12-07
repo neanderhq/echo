@@ -198,9 +198,13 @@ function matchesFile(bytes:Buffer,mime:string) {
   try { return !new TextDecoder('utf-8',{fatal:true}).decode(bytes).includes('\0'); }
   catch { return false; }
 }
-export async function upload(ctx:Context,id:string,value:unknown) {
+export async function authorizeUpload(ctx:Context,id:string) {
   const user=requireUser(ctx), post=await activeCanonical(ctx,id);
   insist(post.author_id===user.id || staff(user.role));
+  return {user,post};
+}
+export async function upload(ctx:Context,id:string,value:unknown) {
+  const {user,post}=await authorizeUpload(ctx,id);
   const input=validate(attachment,value), bytes=Buffer.from(input.data,'base64');
   if(!bytes.length || bytes.length>maxBytes || bytes.toString('base64')!==input.data || !matchesFile(bytes,input.mime)) {
     throw new Problem(400,'Choose a valid PNG, JPEG, PDF or UTF-8 text file up to 2 MiB.');
