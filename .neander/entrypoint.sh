@@ -1,13 +1,15 @@
 #!/bin/sh
 set -eu
-# The runner writes literal KEY=value lines. Never source/eval this file.
 if [ -f /run/secrets/neander_environment ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
     case "$line" in *=*) ;; *) exit 1 ;; esac
     key=${line%%=*}
-    case "$key" in ''|[0-9]*|*[!a-zA-Z0-9_]*) exit 1 ;; esac
-    export "$line"
+    case "$key" in
+      DATABASE_URL|ECHO_APP_ORIGIN|ECHO_WORKSPACE_SLUG|ECHO_EMAIL_DISPATCH_ARN|NEANDER_EMAIL_FROM|NEANDER_EMAIL_API_URL|NEANDER_EMAIL_INBOUND_ADDRESS|AWS_REGION|AWS_DEFAULT_REGION|AWS_SES_CONFIGURATION_SET|AWS_SCHEDULER_GROUP|AWS_SCHEDULER_EXECUTION_ROLE_ARN|AWS_LAMBDA_EXECUTION_ROLE_ARN|AWS_LAMBDA_FUNCTION_PREFIX|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AWS_SHARED_CREDENTIALS_FILE|AWS_CONFIG_FILE|AWS_WEB_IDENTITY_TOKEN_FILE|AWS_ROLE_ARN|AWS_ROLE_SESSION_NAME|AWS_CONTAINER_CREDENTIALS_FULL_URI|AWS_CONTAINER_CREDENTIALS_RELATIVE_URI|AWS_CONTAINER_AUTHORIZATION_TOKEN|AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE|AWS_ENDPOINT_URL|AWS_ENDPOINT_URL_SES_V2|AWS_ENDPOINT_URL_SCHEDULER)
+        export "$line" ;;
+      *) exit 1 ;;
+    esac
   done < /run/secrets/neander_environment
 fi
 exec "$@"
