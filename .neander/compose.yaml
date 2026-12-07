@@ -12,6 +12,7 @@ secrets:
     file: /run/neander/secrets/neander_environment
 x-neander:
   contract_version: 2
+  migration: nextjs-drizzle
   managed_services:
     web: [email, scheduling]
   functions:
@@ -28,6 +29,7 @@ x-neander:
     service: web
     port: 8080
     root_probe: /
+    startup_probe: /api/ready
   environment:
     - service: web
       name: DATABASE_URL

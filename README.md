@@ -37,8 +37,10 @@ edits. Use sample data only in a disposable instance.
 
 The Compose contract provisions PostgreSQL, an SES sender and configuration set,
 an EventBridge schedule group, and the feedback dispatch function. The web
-container and the normal preview command, `pnpm dev`, apply the same checksummed
-migrations before serving the app. Leave `ECHO_WORKSPACE_SLUG` unset for company
+container starts only the server. Publish applies the locked Drizzle migrations
+before rollout through the `nextjs-drizzle` profile; the normal preview command,
+`pnpm dev`, applies the same journal before serving. Existing checksummed SQL
+history is adopted without replacing user data. Leave `ECHO_WORKSPACE_SLUG` unset for company
 self-service at the homepage.
 
 1. Start a normal Neander preview or publish the approved source with its managed
@@ -116,7 +118,7 @@ GitHub settings and checks follow [technical kickoff](docs/kickoff.md).
 ## Reusable template
 
 `.neander/template.yaml` owns Echo's catalog description, gallery and verification
-commands. `pnpm db:seed:template` runs the normal checksummed migrations and adds
+commands. `pnpm db:seed:template` runs the normal Drizzle migrations and adds
 the fictional Lumen Labs feedback workspace. Sample accounts have no password
 and cannot sign in. Users create their own verified workspace from the homepage;
 the public sample portal is available at `/w/lumen`. Repeating initialization
