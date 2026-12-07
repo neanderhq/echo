@@ -12,6 +12,7 @@ secrets:
     file: /run/neander/secrets/neander_environment
 x-neander:
   contract_version: 2
+  migration: nextjs-drizzle
   managed_services:
     web: [email, scheduling]
   functions:
