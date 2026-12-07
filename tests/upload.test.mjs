@@ -88,12 +88,24 @@ test('uploads authorize before reading and recheck access before saving', async 
   assert.equal((await oversized.response).status, 413);
   assert.equal(oversized.pulls(), 1);
 
-  const revoked = upload(payload, () => { postVisible = false; });
-  assert.equal((await revoked.response).status, 404);
+  const revoked = upload(payload, () => { author = 'another-user'; });
+  assert.equal((await revoked.response).status, 403);
+  assert.equal(revoked.pulls(), 1);
+  assert.equal(saved, 0);
+
+  author = 'viewer';
+  const hidden = upload(payload, () => { postVisible = false; });
+  assert.equal((await hidden.response).status, 404);
   assert.equal(saved, 0);
 
   postVisible = true;
-  const allowed = await upload(payload).response;
+  const largePayload = Buffer.from(JSON.stringify({
+    name: 'large.txt',
+    mime: 'text/plain',
+    data: Buffer.alloc(32 * 1024, 'a').toString('base64'),
+  }));
+  assert.ok(largePayload.byteLength > 32 * 1024);
+  const allowed = await upload(largePayload).response;
   assert.equal(allowed.status, 200);
   assert.deepEqual(await allowed.json(), { id: 'attachment' });
   assert.equal(saved, 1);
