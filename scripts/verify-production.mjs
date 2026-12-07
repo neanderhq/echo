@@ -19,6 +19,7 @@ const onboardingDb='echo-setup-postgres-'+suffix, onboardingApp='echo-setup-app-
 const aws='echo-aws-'+suffix;
 const previewDb='echo-preview-db-'+suffix, previewApp='echo-preview-'+suffix;
 const bootstrapDb='echo-bootstrap-db-'+suffix;
+const templateDb='echo-template-db-'+suffix;
 const origin='http://127.0.0.1:'+await freePort();
 const credentialsFor=(database)=>['--env',`DATABASE_URL=postgresql://echo@${database}:5432/echo`];
 const credentials=credentialsFor(db);
@@ -80,6 +81,19 @@ try {
     headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({email:'maya@lumen.example',password:demoPassword})}));
   assert.equal(inactive.status,401);
   check('legacy migration upgrade, seed replay and application restart');
+
+  await startDatabase(templateDb);
+  migrate(templateDb);
+  const templateSeed=()=>docker('run','--rm','--network',network,...credentialsFor(templateDb),
+    '--entrypoint','node',image,'scripts/seed.mjs','--template');
+  assert.match(templateSeed(),/200 fictional staff, 40 fictional customers/);
+  const templateSql=statement=>docker('exec',templateDb,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
+  assert.equal(templateSql('SELECT count(*) FROM accounts WHERE password_hash IS NOT NULL'),'0');
+  assert.equal(templateSql('SELECT count(*) FROM accounts'),'241');
+  templateSql("UPDATE posts SET title='Saved template edit' WHERE title='Printable weekly overview'");
+  assert.match(templateSeed(),/Existing records preserved/);
+  assert.equal(templateSql("SELECT count(*) FROM posts WHERE title='Saved template edit'"),'1');
+  check('template seed has no shared login and preserves edited sample data');
 
   await startDatabase(onboardingDb);
   const selfServeHost='127.0.0.1:'+await freePort();
@@ -180,7 +194,7 @@ try {
       if(!logs.status)await writeFile('test-results/'+container+'.log',logs.stdout+logs.stderr);
     }
   }
-  for(const name of [previewApp,onboardingApp,app,aws,smtp,bootstrapDb,previewDb,onboardingDb,db])spawnSync('docker',['rm','--force',name],{stdio:'ignore'});
+  for(const name of [previewApp,onboardingApp,app,aws,smtp,templateDb,bootstrapDb,previewDb,onboardingDb,db])spawnSync('docker',['rm','--force',name],{stdio:'ignore'});
   spawnSync('docker',['network','rm',network],{stdio:'ignore'});
   await rm(legacyMigrations,{recursive:true,force:true});
 }

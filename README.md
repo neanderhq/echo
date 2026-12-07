@@ -112,3 +112,18 @@ mise exec -- pnpm test:production
 ```
 
 GitHub settings and checks follow [technical kickoff](docs/kickoff.md).
+
+## Reusable template
+
+`.neander/template.yaml` owns Echo's catalog description, gallery and verification
+commands. `pnpm db:seed:template` runs the normal checksummed migrations and adds
+the fictional Lumen Labs feedback workspace. Sample accounts have no password
+and cannot sign in. Users create their own verified workspace from the homepage;
+the public sample portal is available at `/w/lumen`. Repeating initialization
+preserves later sample edits. The separate `pnpm db:seed` command remains a local
+test fixture and requires an explicitly supplied demo password.
+
+The private Clone Lab publisher verifies an exact source revision before scanning
+and registering its images and gallery. Preparing this repository does not publish
+it or change GitHub visibility. Managed preview, published provider delivery and
+production/rollback compatibility require their own release evidence.
