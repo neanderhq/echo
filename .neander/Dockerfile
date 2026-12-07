@@ -14,8 +14,7 @@ ENV NODE_ENV=production PORT=8080 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1
 COPY --from=build --chown=1000:1000 /app/.next/standalone ./
 COPY --from=build --chown=1000:1000 /app/.next/static ./.next/static
 COPY --from=build --chown=1000:1000 /app/public ./public
-COPY --chown=1000:1000 db/migrations ./db/migrations
-COPY --chown=1000:1000 scripts/migrate.mjs scripts/seed.mjs ./scripts/
+COPY --chown=1000:1000 scripts/seed.mjs ./scripts/
 COPY --chown=1000:1000 lib/echo/password.mjs ./lib/echo/password.mjs
 COPY .neander/entrypoint.sh /entrypoint.sh
 USER 1000:1000
