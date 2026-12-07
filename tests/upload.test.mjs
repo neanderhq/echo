@@ -36,6 +36,7 @@ test('uploads authorize before reading and recheck access before saving', async 
   process.env.DATABASE_URL = 'postgresql://localhost/echo_test';
   let author = 'another-user';
   let postVisible = true;
+  let sessionActive = true;
   let connections = 0;
   let saved = 0;
   t.mock.method(Pool.prototype, 'connect', async () => {
@@ -44,7 +45,7 @@ test('uploads authorize before reading and recheck access before saving', async 
       async query(sql) {
         if (sql.startsWith('BEGIN') || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
         if (sql.includes('FROM workspaces')) return { rows: [{ id: 'workspace', slug: 'sample' }] };
-        if (sql.includes('FROM sessions')) return { rows: [{ id: 'viewer', role: 'customer' }] };
+        if (sql.includes('FROM sessions')) return { rows: sessionActive ? [{ id: 'viewer', role: 'customer' }] : [] };
         if (sql.includes('FROM posts')) return { rows: postVisible ? [{ id: postId, author_id: author }] : [] };
         if (sql.includes('SELECT count(*)')) return { rows: [{ total: saved }] };
         if (sql.includes('INSERT INTO attachments')) {
@@ -87,6 +88,13 @@ test('uploads authorize before reading and recheck access before saving', async 
   const oversized = upload(new Uint8Array(2_820_001));
   assert.equal((await oversized.response).status, 413);
   assert.equal(oversized.pulls(), 1);
+
+  const sessionRevoked = upload(payload, () => { sessionActive = false; });
+  const status = (await sessionRevoked.response).status;
+  assert.ok(status >= 400 && status < 500, `Expected session revocation to reject the upload, got ${status}`);
+  assert.equal(sessionRevoked.pulls(), 1);
+  assert.equal(saved, 0);
+  sessionActive = true;
 
   const revoked = upload(payload, () => { author = 'another-user'; });
   assert.equal((await revoked.response).status, 403);
