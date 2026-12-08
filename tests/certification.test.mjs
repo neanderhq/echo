@@ -17,6 +17,7 @@ function fixture({ wrongInbox = false, foreignMessage = false, queued = 1 } = {}
     state.calls.push([url.origin, path, options.method]);
     if (url.origin === 'https://api.mail.tm') {
       if (path === '/me') return response({ address: wrongInbox ? 'someone-else@mail.test' : config.inbox });
+      if (path === '/domains') return response({ 'hydra:member': [{ domain: 'disposable.test', isActive: true, isPrivate: false }] });
       if (path === '/accounts') {
         state.ownerAddress = body.address;
         state.secrets.push(body.password);

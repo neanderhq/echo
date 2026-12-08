@@ -74,7 +74,9 @@ export async function certify({ origin: address, inbox, mailToken }, request = f
   const workspace = 'cert-' + run;
   const base = '/api/echo/' + workspace;
   const password = 'Echo-certification-' + randomUUID();
-  const ownerCredentials = { address: `echo-cert-${run}@${inbox.split('@')[1]}`, password: randomUUID() };
+  const domain = (await mail('/domains'))['hydra:member'].find(row => row.isActive && !row.isPrivate)?.domain;
+  assert.ok(domain, 'Require an available Mail.tm test domain');
+  const ownerCredentials = { address: `echo-cert-${run}@${domain}`, password: randomUUID() };
   let ownerId;
   let ownerToken;
   try {
