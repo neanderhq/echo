@@ -18,7 +18,7 @@
     "test:production": "node scripts/verify-production.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "db:seed": "node scripts/seed.mjs --demo",
-    "db:seed:template": "pnpm db:migrate && node scripts/seed.mjs --template",
+    "db:seed:template": "node scripts/migrate.mjs && node scripts/seed.mjs --template",
     "db:bootstrap": "node scripts/seed.mjs --bootstrap"
   },
   "dependencies": {
@@ -29,7 +29,7 @@
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "drizzle-orm": "0.45.4",
-    "lucide-react": "^1.79.0",
+    "lucide-react": "^1.88.0",
     "next": "16.4.6",
     "pg": "^8.23.1",
     "radix-ui": "1.6.2",
@@ -42,11 +42,11 @@
   "devDependencies": {
     "@playwright/test": "1.65.1",
     "@tailwindcss/postcss": "4.3.2",
-    "@types/node": "24.13.3",
+    "@types/node": "26.6.11",
     "@types/pg": "^8.23.1",
-    "@types/react": "19.2.18",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.2.7",
-    "eslint": "10.15.0",
+    "eslint": "10.16.0",
     "eslint-config-next": "16.4.6",
     "postcss": "8.5.23",
     "tailwindcss": "4.3.2",
