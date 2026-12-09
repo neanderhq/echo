@@ -11,7 +11,7 @@ import { checkPreviewEmail } from './check-preview-email.mjs';
 import { checkEmail } from './check-email.mjs';
 import { checkOnboarding } from './check-onboarding.mjs';
 import { handler } from '../functions/feedback-email/dispatch.mjs';
-import { freePort, waitReady } from './test-server.mjs';
+import { assertStartupReadiness, freePort, waitReady } from './test-server.mjs';
 
 const image=process.env.NEANDER_TEMPLATE_IMAGE || 'echo:local';
 const suffix=randomUUID().slice(0,12), db='echo-postgres-'+suffix, app='echo-app-'+suffix, network='echo-test-'+suffix;
@@ -157,12 +157,15 @@ try {
     image);
   await waitReady(selfServe);
   assert.equal((await fetch(selfServe+'/api/ready')).status,503);
+  await assertStartupReadiness(selfServe, 503);
   docker('rm','--force',onboardingApp);
   migrate(onboardingDb);
   docker('run','--detach','--name',onboardingApp,'--network',network,'--publish',selfServeHost+':8080',
     ...credentialsFor(onboardingDb),'--env','ECHO_APP_ORIGIN='+selfServe,...env,image);
   await waitReady(selfServe);
   assert.deepEqual(await (await fetch(selfServe+'/api/ready')).json(),{status:'ready'});
+  await assertStartupReadiness(selfServe, 200);
+  check('built image startup probe returned HTTP 503 before migration and HTTP 200 afterward');
   check('production readiness requires the separate pre-rollout migration; web startup does not migrate');
   const sql=statement=>docker('exec',onboardingDb,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
   await checkOnboarding(selfServe,'http://'+mailboxHost,check,{

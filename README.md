@@ -129,3 +129,12 @@ The private Clone Lab publisher verifies an exact source revision before scannin
 and registering its images and gallery. Preparing this repository does not publish
 it or change GitHub visibility. Managed preview, published provider delivery and
 production/rollback compatibility require their own release evidence.
+
+Staging certification runs `.neander/certify.mjs` against a fresh, disposable
+published project. It uses the runner's Mail.tm customer inbox and creates then
+deletes a separate temporary Mail.tm administrator inbox. Through normal Echo
+requests it verifies both accounts, saves and reads customer feedback, and waits
+for a status email delivered by the scheduled function. It never manually drains
+the queue. The report contains only non-secret record and message references;
+the runner owns removing the disposable project. Local protocol tests do not
+replace that live certification.
