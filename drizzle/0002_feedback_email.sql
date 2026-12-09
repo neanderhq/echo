@@ -1,3 +1,10 @@
+-- Adopt the existing migration once; retain verified legacy data and history.
+DO $echo$
+DECLARE applied text;
+BEGIN
+  SELECT sha256 INTO applied FROM echo_migrations WHERE name='003-feedback-email.sql';
+  IF applied IS NULL THEN
+-- echo legacy source begin
 ALTER TABLE memberships
   ADD COLUMN feedback_email_enabled boolean NOT NULL DEFAULT true,
   ADD COLUMN feedback_email_revision integer NOT NULL DEFAULT 1;
@@ -39,3 +46,9 @@ CREATE TABLE feedback_email_dispatch (
   secret text NOT NULL DEFAULT (gen_random_uuid()::text || gen_random_uuid()::text)
 );
 INSERT INTO feedback_email_dispatch DEFAULT VALUES;
+-- echo legacy source end
+    INSERT INTO echo_migrations(name,sha256) VALUES ('003-feedback-email.sql','319676280cf6a5bdec517c0b63eacc5c73903ec5702192757cbd3548c1a0379f');
+  ELSIF applied <> '319676280cf6a5bdec517c0b63eacc5c73903ec5702192757cbd3548c1a0379f' THEN
+    RAISE EXCEPTION 'Applied Echo migration changed: 003-feedback-email.sql';
+  END IF;
+END $echo$;

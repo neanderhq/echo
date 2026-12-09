@@ -28,7 +28,7 @@ export function PublicReleases({base,href,id,revision}:{base:string;href:string;
   const list=Array.isArray(data)?data.filter(entry=>[entry.title,entry.body,...entry.labels].join(' ').toLowerCase().includes(q.trim().toLowerCase())):[];
   return id?<div className="release-layout"><Link className="back-link" href={href+'/changelog'}><ArrowLeft size={17}/> Back to changelog</Link>
     {error?<NoticeBox error={error}/>:!data?<Loading/>:!Array.isArray(data)&&<ReleaseCard entry={data} href={href} detail/>}</div>:
-  <><section className="hero release-hero"><div className="hero-content"><p className="eyebrow">CHANGELOG</p><h1>Good things shipped.</h1><p>The latest improvements, fixes and new features.</p></div><div className="hero-decoration" aria-hidden><span/><span/><span/></div></section>
+  <><section className="hero release-hero"><div className="hero-content"><p className="eyebrow">Changelog</p><h1>Good things shipped.</h1><p>The latest improvements, fixes and new features.</p></div></section>
   <div className="release-layout"><Label className="release-search">Search updates<Input type="search" value={q} onChange={e=>setQ(e.target.value)} placeholder="Find a release"/></Label>
     {error?<NoticeBox error={error}/>:!data?<Loading/>:list.length?list.map(entry=><ReleaseCard key={entry.id} entry={entry} href={href}/>):<Empty title={q?'No matching updates':'No updates yet'} description={q?'Try another search.':'Published updates will appear here.'}/>}</div></>;
 }
@@ -81,7 +81,7 @@ export function StaffReleases({base,href,revision,refresh}:{base:string;href:str
   const action=useAction();
   return <section className="content-panel"><header className="section-head"><div><h1>Releases</h1><p>Write and publish updates for your customers.</p></div><Button onClick={()=>setEditor('new')}><Plus size={17}/> New release</Button></header>
   {error?<NoticeBox error={error}/>:!data?<Loading/>:!data.length?<Empty title="No release notes yet"/>:<div className="settings-list">{data.map(entry=><article key={entry.id} className="setting-row">
-    <span className="setting-icon"><FileText size={19}/></span><div className="grow"><h3>{entry.title}</h3><p>{entry.published_at?day(entry.published_at):'Draft'} · <span className="capitalize">{entry.kind}</span></p></div>
+    <span className="setting-icon"><FileText size={19}/></span><div className="grow"><h2>{entry.title}</h2><p>{entry.published_at?day(entry.published_at):'Draft'} · <span className="capitalize">{entry.kind}</span></p></div>
     <div className="inline">{entry.published_at&&<Button asChild variant="outline"><Link href={href+'/changelog/'+entry.id}>View</Link></Button>}
     <Button variant="outline" aria-label={'Edit '+entry.title} onClick={()=>setEditor(entry)}><Pencil size={15}/> Edit</Button>
     <Button variant="outline" aria-label={(entry.published_at?'Unpublish ':'Publish ')+entry.title} onClick={()=>setPublication(entry)}>{entry.published_at?'Unpublish':'Publish'}</Button></div>

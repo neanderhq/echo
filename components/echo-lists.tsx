@@ -5,7 +5,7 @@ import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
 import { Choice, ChoiceGroup, ChoiceItem } from './echo-choice';
 import Link from 'next/link';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUpRight, ChevronUp, Download, Filter, Globe, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck } from 'lucide-react';
 import { statuses,statusNames, type Board, type Post, type Status, type Viewer } from '../lib/echo/model';
 import { day,Empty,Loading,Modal,NoticeBox,PageNav,send,StatusPill,useAction,useData } from './echo-ui';
@@ -85,12 +85,12 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,sig
   const csv=new URLSearchParams(params);csv.delete('staff');csv.delete('page');
   return <>
     {!staffView&&<section className="hero"><div className="hero-content">
-      <p className="eyebrow">THE FEEDBACK HUB</p><h1>Help shape what’s next.</h1><p>Share an idea, vote for what matters, and see what we’re building.</p>
-      </div><div className="hero-decoration" aria-hidden><span/><span/><span/></div></section>}
+      <p className="eyebrow">Feedback hub</p><h1>Help shape what’s next.</h1><p>Share an idea, vote for what matters, and see what we’re building.</p>
+      </div></section>}
     <div className={staffView?'workspace-list':'board-layout'}>
       <BoardList boards={boards} selected={filter.board} choose={choose}/>
       <section className="content-panel">
-        <header className="section-head"><div><h2>{staffView?'Feedback inbox':selected?.name??'All feedback'}</h2><p>{staffView?'Review and organize what customers are asking for.':selected?.description??'Explore ideas from the community.'}</p></div>
+        <header className="section-head"><div>{staffView?<h1>Feedback inbox</h1>:<h2>{selected?.name??'All feedback'}</h2>}<p>{staffView?'Review and organize what customers are asking for.':selected?.description??'Explore ideas from the community.'}</p></div>
           <div className="inline">{staffView&&['admin','manager'].includes(viewer?.role??'')&&<Button asChild variant="outline"><a href={base+'/export?'+csv}><Download size={16}/> CSV</a></Button>}
             <Button disabled={!boards.length} onClick={()=>viewer?setCreating(true):signIn()}><Plus size={18}/> New post</Button></div></header>
         <form className="filter-bar" aria-label="Feedback filters" onSubmit={apply}>
@@ -113,7 +113,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,sig
           :<div className="post-list">
           {data.posts.map(p=><article key={p.id} className="post-row">
             <Vote post={p} base={base} viewer={viewer} signIn={signIn} refresh={refresh}/>
-            <div className="post-summary"><h3><Link href={href+(staffView?'/staff/post/':'/post/')+p.id}>{p.title}</Link></h3>
+            <div className="post-summary"><PostHeading staff={staffView}><Link href={href+(staffView?'/staff/post/':'/post/')+p.id}>{p.title}</Link></PostHeading>
               <p>{p.body}</p><div className="post-meta"><span>{p.board}</span>{p.category&&<span>{p.category}</span>}<span><MessageCircle size={13}/> {p.comments}</span>{staffView&&p.owner&&<span>{p.owner}</span>}</div></div>
             <div className="post-status"><StatusPill status={p.status}/>{staffView&&p.archived&&<small>Archived</small>}</div>
           </article>)}
@@ -129,15 +129,19 @@ const columns:Status[]=['review','planned','progress','complete'];
 export function Roadmap({base,href,boards,viewer,revision,refresh,signIn}:{base:string;href:string;boards:Board[];viewer:Viewer|null;revision:number;refresh:()=>void;signIn:()=>void}){
   const [board,setBoard]=useState('');
   const {data,error}=useData<List>(base+'/roadmap'+(board?'?board='+board:''),revision)??{};
-  return <><section className="hero roadmap-hero"><div className="hero-content"><p className="eyebrow">PRODUCT ROADMAP</p><h1>From idea to shipped.</h1><p>Follow the ideas moving through the product team.</p></div><div className="hero-decoration" aria-hidden><span/><span/><span/></div></section>
+  return <><section className="hero"><div className="hero-content"><p className="eyebrow">Product roadmap</p><h1>From idea to shipped.</h1><p>Follow the ideas moving through the product team.</p></div></section>
   <div className="section-head roadmap-head"><div><h2>What we’re working on</h2><p>Updates appear as each idea moves forward.</p></div><Choice label="Board" value={board} onValueChange={next=>setBoard(next)}><ChoiceItem value="">All accessible boards</ChoiceItem>{boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}</ChoiceItem>)}</Choice></div>
   <NoticeBox error={error}/>
   {!data&&!error?<Loading/>:<div className="roadmap-grid">{columns.map(s=>{
     const posts=data?.posts.filter(p=>p.status===s)??[];
-    return <section key={s} className="roadmap-column"><header><StatusPill status={s}/><span>{posts.length}</span></header>
+    return <section key={s} className="roadmap-column"><header><StatusPill status={s} variant="outline"/><span>{posts.length}</span></header>
     {posts.length?posts.map(p=><article className="roadmap-card" key={p.id}><Vote post={p} base={base} viewer={viewer} refresh={refresh} signIn={signIn}/>
       <div><Link href={href+'/post/'+p.id}>{p.title}</Link><p>{p.board}</p></div></article>):<p className="column-empty">No feedback here yet.</p>}
     </section>;
   })}</div>}</>;
 }
 export function DateText({value}:{value:string}){return <time dateTime={value}>{day(value)}</time>;}
+
+function PostHeading({staff,children}:{staff:boolean;children:ReactNode}){
+  return staff?<h2>{children}</h2>:<h3>{children}</h3>;
+}
