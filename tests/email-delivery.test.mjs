@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { extname } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { CreateScheduleCommand, GetScheduleCommand, SchedulerClient, UpdateScheduleCommand } from '@aws-sdk/client-scheduler';
 import { Pool } from 'pg';
 
@@ -40,12 +41,14 @@ test('manager delivery status reads the schedule and a same-origin POST reconcil
   // Resolve the app's bundler imports and transform the database module's parameter property.
   const libURL=new URL('../lib/echo/',import.meta.url).href;
   const routeURL=new URL('../app/api/echo/[workspace]/[[...resource]]/route.ts',import.meta.url).href;
+  const routePath=fileURLToPath(routeURL);
   const hooks=registerHooks({
     resolve(specifier,context,next) {
-      if(context.parentURL===routeURL && specifier==='next/server') {
+      const fromRoute=context.parentURL?.startsWith('file:') && fileURLToPath(context.parentURL)===routePath;
+      if(fromRoute && specifier==='next/server') {
         return next('data:text/javascript,export function after() { throw new Error("Unexpected background task"); }',context);
       }
-      if((context.parentURL===routeURL || context.parentURL?.startsWith(libURL)) && specifier.startsWith('.') && !extname(specifier)) {
+      if((fromRoute || context.parentURL?.startsWith(libURL)) && specifier.startsWith('.') && !extname(specifier)) {
         return next(specifier+'.ts',context);
       }
       return next(specifier,context);
@@ -64,11 +67,15 @@ test('manager delivery status reads the schedule and a same-origin POST reconcil
   const url=origin+'/api/echo/demo/email-delivery';
   const params={params:Promise.resolve({workspace:workspace.slug,resource:['email-delivery']})};
   const commands=()=>send.mock.calls.map(call=>call.arguments[0].constructor);
+  const readDelivery=()=>GET(new Request(url,{headers:{cookie}}),params);
   const reconcileDelivery=(requestOrigin=origin)=>POST(new Request(url,{
     method:'POST',headers:{cookie,origin:requestOrigin,'content-type':'application/json'},body:'{}',
   }),params);
 
   viewer.role='member';
+  const nonManagerRead=await readDelivery();
+  assert(nonManagerRead.status>=400 && nonManagerRead.status<500,'Expected a client error for a non-manager GET');
+  assert.deepEqual(commands(),[]);
   const nonManager=await reconcileDelivery();
   assert(nonManager.status>=400 && nonManager.status<500,'Expected a client error for a non-manager POST');
   assert.deepEqual(commands(),[]);
@@ -80,7 +87,7 @@ test('manager delivery status reads the schedule and a same-origin POST reconcil
 
   for(const write of [CreateScheduleCommand,UpdateScheduleCommand]) {
     send.mock.resetCalls();
-    const status=await GET(new Request(url,{headers:{cookie}}),params);
+    const status=await readDelivery();
     assert.equal(status.status,200);
     assert.equal((await status.json()).scheduled,false);
     assert.deepEqual(commands(),[GetScheduleCommand]);
@@ -91,7 +98,7 @@ test('manager delivery status reads the schedule and a same-origin POST reconcil
     assert.deepEqual(commands(),[GetScheduleCommand,GetScheduleCommand,write]);
 
     send.mock.resetCalls();
-    const healthyStatus=await GET(new Request(url,{headers:{cookie}}),params);
+    const healthyStatus=await readDelivery();
     assert.equal(healthyStatus.status,200);
     assert.equal((await healthyStatus.json()).scheduled,true);
     assert.deepEqual(commands(),[GetScheduleCommand]);
