@@ -48,6 +48,7 @@ function setup(t) {
   const locks = new Map();
   let clock = 0;
   let beforeGlobalQuota;
+  let captureRolloverCommit;
   let linkInsertAttempts = 0;
   const tokens = [];
   const sent = [];
@@ -79,6 +80,10 @@ function setup(t) {
               else counters.delete(key);
             }
             tokens.push(...links);
+            if (captureRolloverCommit) {
+              captureRolloverCommit();
+              captureRolloverCommit = undefined;
+            }
           } else if (statement.startsWith('SELECT id,slug,name FROM workspaces')) {
             return { rows: [{ id: args[0], slug: args[0], name: 'Fixture workspace' }] };
           } else if (statement.startsWith('SELECT a.id,a.name,m.role FROM sessions')) {
@@ -176,6 +181,11 @@ function setup(t) {
       }
       await bothAtGlobalQuota;
     };
+    let firstCommitCounters;
+    captureRolloverCommit = () => {
+      firstCommitCounters = new Map(counters);
+    };
+    return key => firstCommitCounters?.get(digest(key))?.count;
   }
 
   function count(key) {
@@ -194,16 +204,23 @@ test('concurrent invitations roll over exhausted budgets and each issue once', {
     await fill(workspace, `admin-${workspace}`);
   }
   assert.equal(count('invite-mail'), 100);
+  assert.equal(count('invite-workspace:cedar'), 20);
 
   // Both transactions hold their own workspace and account counters
   // before either tries to acquire the expired shared counter.
-  overlapAtRollover();
+  const countAfterFirstCommit = overlapAtRollover();
   await Promise.all([
     submit('harbor', 'rollover-harbor@example.com'),
     submit('spruce', 'rollover-spruce@example.com', 'admin-spruce'),
   ]);
 
   assertIssued();
+  assert.equal(countAfterFirstCommit('invite-workspace:cedar'), undefined,
+    'Cleanup deletes an expired workspace counter with no lock');
+  const rolloverCounts = ['harbor', 'spruce'].map(workspace =>
+    countAfterFirstCommit('invite-workspace:' + workspace));
+  assert.deepEqual(rolloverCounts.sort((a, b) => a - b), [1, 20],
+    'Cleanup preserves the expired workspace counter locked by the other transaction');
   assert.equal(count('invite-workspace:harbor'), 1);
   assert.equal(count('invite-workspace:spruce'), 1);
   assert.equal(count('invite-account:fixture-admin'), 1);
