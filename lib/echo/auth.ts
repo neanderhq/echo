@@ -48,17 +48,21 @@ export async function loginWithPassword(workspace: string, req: Request, data: u
     const row = await one<{ id: string }>(db, 'SELECT id FROM workspaces WHERE slug=$1', [workspace]);
     if (!row) throw absent();
     const input = validate(login, data);
-    // This shared counter has no workspace foreign key, so rejection can finish without a workspace lock.
+    const key = digest('password-login:' + row.id);
+    // Read exhausted counters without locking them. Concurrent admissions fail fast if an update is in progress.
     const admitted = await one(db, `
-      INSERT INTO onboarding_attempts VALUES ($1,1,now()+interval '15 minutes')
+      INSERT INTO onboarding_attempts
+      SELECT $1,1,now()+interval '15 minutes'
+      WHERE NOT EXISTS (
+        SELECT 1 FROM onboarding_attempts WHERE key=$1 AND expires_at>now() AND attempts>=$2
+      ) AND pg_try_advisory_xact_lock(hashtextextended($1,0))
       ON CONFLICT(key) DO UPDATE SET
         attempts=CASE WHEN onboarding_attempts.expires_at<=now() THEN 1 ELSE onboarding_attempts.attempts+1 END,
         expires_at=CASE WHEN onboarding_attempts.expires_at<=now() THEN excluded.expires_at ELSE onboarding_attempts.expires_at END
       WHERE onboarding_attempts.expires_at<=now() OR onboarding_attempts.attempts<$2
       RETURNING attempts
-    `, [digest('password-login'), loginBudget]);
+    `, [key, loginBudget]);
     if (!admitted) return null;
-    await db.query('DELETE FROM login_attempts WHERE expires_at<=now()');
     return { workspaceId: row.id, input };
   });
   if (!admission) return limitedLogin();
@@ -66,6 +70,7 @@ export async function loginWithPassword(workspace: string, req: Request, data: u
   const { workspaceId, input } = admission;
   const key = digest('login:' + input.email);
   const candidate = await transaction(true, async db => {
+    await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND expires_at<=now()', [workspaceId]);
     const attempt = await one<{ attempts: number }>(db, `
       INSERT INTO login_attempts VALUES ($1,$2,1,now()+interval '15 minutes')
       ON CONFLICT(workspace_id,key) DO UPDATE SET
@@ -89,7 +94,7 @@ export async function loginWithPassword(workspace: string, req: Request, data: u
     if (!await one(db, 'SELECT id FROM workspaces WHERE id=$1 FOR UPDATE', [workspaceId])) throw absent();
     const viewer = await one<Viewer>(db, `
       SELECT a.id,a.name,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
-      WHERE a.id=$1 AND m.workspace_id=$2 AND m.active AND a.password_hash=$3 FOR UPDATE OF a
+      WHERE a.id=$1 AND m.workspace_id=$2 AND m.active AND a.password_hash=$3 FOR UPDATE OF a,m
     `, [account.id, workspaceId, account.password_hash]);
     if (!viewer) return failedLogin();
     await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND key=$2', [workspaceId, key]);

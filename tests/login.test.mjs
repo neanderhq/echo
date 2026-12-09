@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { extname } from 'node:path';
@@ -36,96 +37,239 @@ const { POST } = await import(route.href);
 const { verifyPassword } = await import('../lib/echo/password.mjs');
 hooks.deregister();
 
-test('exhausted login budget leaves workspace writes available', { timeout: 10000 }, async t => {
-  const workspace = { id: 'workspace', slug: 'example', name: 'Example' };
-  const viewer = { id: 'member', name: 'Member', role: 'customer' };
-  const budgets = new Map();
-  const accounts = new Set();
-  const release = Promise.withResolvers();
-  const waiting = Promise.withResolvers();
-  let pending = 0;
-  let mutationCommitted = false;
+const workspace = { id: 'workspace', slug: 'example', name: 'Example' };
+const otherWorkspace = { id: 'other-workspace', slug: 'other', name: 'Other' };
+const viewer = { id: 'member', name: 'Member', role: 'customer' };
+const budgetKey = workspace => createHash('sha256').update('password-login:' + workspace.id).digest('hex');
+const rows = (...rows) => ({ rows });
+
+function installDatabase(t, query, onConnectQueued = () => {}) {
+  const queue = [];
+  let connections = 0;
   const previousDatabaseUrl = process.env.DATABASE_URL;
+  const previousDatabase = globalThis.echoDatabase;
   process.env.DATABASE_URL = 'unused';
-  globalThis.echoDatabase = {
+  const database = globalThis.echoDatabase = {
     async connect() {
-      let locked = false;
-      let preferenceUpdated = false;
+      if (connections === 2) {
+        const slot = Promise.withResolvers();
+        queue.push(slot);
+        onConnectQueued(queue.length);
+        await slot.promise;
+      } else {
+        connections++;
+      }
+      const state = {};
       return {
-        release() {},
-        async query(sql, values) {
-          if (sql === 'BEGIN' || sql === 'ROLLBACK') return { rows: [] };
-          if (sql === 'COMMIT') {
-            mutationCommitted ||= preferenceUpdated;
-            return { rows: [] };
-          }
-          if (sql === 'SELECT id FROM workspaces WHERE slug=$1') return { rows: [workspace] };
-          if (sql.includes('INSERT INTO onboarding_attempts')) {
-            assert.equal(locked, false);
-            const [key, budget] = values;
-            const used = budgets.get(key) ?? 0;
-            if (used < budget) {
-              budgets.set(key, used + 1);
-              return { rows: [{ attempts: used + 1 }] };
-            }
-            if (++pending === 2) waiting.resolve();
-            await release.promise;
-            return { rows: [] };
-          }
-          if (sql.includes('INSERT INTO login_attempts')) {
-            accounts.add(values[1]);
-            return { rows: [{ attempts: 1 }] };
-          }
-          if (sql.startsWith('DELETE FROM login_attempts') || sql.includes('FROM accounts a JOIN memberships')) {
-            return { rows: [] };
-          }
-          if (sql === 'SELECT id,slug,name FROM workspaces WHERE slug=$1 FOR UPDATE') {
-            locked = true;
-            return { rows: [workspace] };
-          }
-          if (sql.includes('FROM sessions s JOIN memberships')) return { rows: [viewer] };
-          if (sql.includes('UPDATE memberships m SET feedback_email_enabled')) {
-            assert.equal(locked, true);
-            assert.deepEqual(values, [workspace.id, viewer.id, true]);
-            preferenceUpdated = true;
-            return { rows: [{ enabled: true, verified: true }] };
-          }
-          assert.fail('Unexpected database query: ' + sql);
+        release() {
+          if (queue.length) queue.shift().resolve();
+          else connections--;
         },
+        query: (sql, values) => query(state, sql, values),
       };
     },
   };
+  verifyPassword.mock.resetCalls();
   t.after(() => {
-    release.resolve();
-    delete globalThis.echoDatabase;
+    verifyPassword.mock.mockImplementation(async () => false);
+    if (previousDatabase === undefined) delete globalThis.echoDatabase;
+    else globalThis.echoDatabase = previousDatabase;
     if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = previousDatabaseUrl;
   });
+  return database;
+}
 
-  const post = (resource, body, cookie = '') => {
-    const origin = process.env.ECHO_APP_ORIGIN || 'https://example.test';
-    return POST(new Request(origin, { method: 'POST',
-      headers: { origin: new URL(origin).origin, 'Content-Type': 'application/json', cookie },
-      body: JSON.stringify(body),
-    }), { params: Promise.resolve({ workspace: workspace.slug, resource }) });
-  };
-  const attempt = index => post(['auth', 'login'], { email: `member-${index}@example.test`, password: 'placeholder' });
+function post(workspace, resource, body, cookie = '') {
+  const origin = process.env.ECHO_APP_ORIGIN || 'https://example.test';
+  return POST(new Request(origin, { method: 'POST',
+    headers: { origin: new URL(origin).origin, 'Content-Type': 'application/json', cookie },
+    body: JSON.stringify(body),
+  }), { params: Promise.resolve({ workspace: workspace.slug, resource }) });
+}
+
+const attempt = (index, target = workspace) =>
+  post(target, ['auth', 'login'], { email: `member-${index}@example.test`, password: 'placeholder' });
+
+test('exhausted workspace budget leaves another workspace and authorized writes available', { timeout: 10000 }, async t => {
+  const budgets = new Map();
+  const accounts = new Set();
+  const admissionStarted = Promise.withResolvers();
+  const proceedWithAdmission = Promise.withResolvers();
+  const rowUnlocked = Promise.withResolvers();
+  const mutationQueued = Promise.withResolvers();
+  const secondLoginQueued = Promise.withResolvers();
+  let lockedKey;
+  let secondLoginFinished = false;
+  let mutationCommitted = false;
+  const database = installDatabase(t, async (state, sql, values) => {
+    if (sql === 'BEGIN' || sql === 'ROLLBACK') return rows();
+    if (sql === 'COMMIT') {
+      if (state.preferenceUpdated) mutationCommitted = !secondLoginFinished && lockedKey === budgetKey(workspace);
+      return rows();
+    }
+    if (sql === 'SELECT id FROM workspaces WHERE slug=$1') {
+      state.workspace = [workspace, otherWorkspace].find(workspace => workspace.slug === values[0]);
+      return rows(state.workspace);
+    }
+    if (sql.includes('INSERT INTO onboarding_attempts')) {
+      assert.equal(state.workspaceLocked, undefined);
+      const [key, budget] = values;
+      assert.equal(key, budgetKey(state.workspace));
+      const used = budgets.get(key) ?? 0;
+      if (key === lockedKey) {
+        admissionStarted.resolve();
+        await proceedWithAdmission.promise;
+        // PostgreSQL's conflict update waits for the row even if its WHERE clause will reject it.
+        if (used >= budget && sql.includes('WHERE NOT EXISTS')) return rows();
+        if (sql.includes('pg_try_advisory_xact_lock')) return rows();
+        await rowUnlocked.promise;
+      }
+      if (used >= budget) return rows();
+      budgets.set(key, used + 1);
+      return rows({ attempts: used + 1 });
+    }
+    if (sql.includes('INSERT INTO login_attempts')) {
+      accounts.add(values[1]);
+      return rows({ attempts: 1 });
+    }
+    if (sql.startsWith('DELETE FROM login_attempts') || sql.includes('FROM accounts a JOIN memberships')) return rows();
+    if (sql === 'SELECT id,slug,name FROM workspaces WHERE slug=$1 FOR UPDATE') {
+      state.workspaceLocked = true;
+      return rows(workspace);
+    }
+    if (sql.includes('FROM sessions s JOIN memberships')) return rows(viewer);
+    if (sql.includes('UPDATE memberships m SET feedback_email_enabled')) {
+      assert.equal(state.workspaceLocked, true);
+      assert.deepEqual(values, [workspace.id, viewer.id, true]);
+      state.preferenceUpdated = true;
+      return rows({ enabled: true, verified: true });
+    }
+    assert.fail('Unexpected database query: ' + sql);
+  }, count => {
+    if (count === 1) mutationQueued.resolve();
+    if (count === 2) secondLoginQueued.resolve();
+  });
+
   for (let index = 0; index < 120; index++) assert.equal((await attempt(index)).status, 401);
   assert.equal(accounts.size, 120);
   assert.equal(verifyPassword.mock.callCount(), 120);
 
-  const rejected = Promise.all([attempt(120), attempt(121)]);
+  const counterWriter = await database.connect();
+  lockedKey = budgetKey(workspace);
+  const unlockCounter = () => {
+    if (!lockedKey) return;
+    lockedKey = undefined;
+    rowUnlocked.resolve();
+    proceedWithAdmission.resolve();
+    counterWriter.release();
+  };
+  t.after(unlockCounter);
+  const first = attempt(120);
+  const requests = [first];
   try {
-    await Promise.race([waiting.promise, rejected.then(() => assert.fail('Expected pending admission checks'))]);
+    await Promise.race([admissionStarted.promise, first.then(() => assert.fail('Expected a pending admission check'))]);
     assert.equal(verifyPassword.mock.callCount(), 120);
-    const result = await post(['email-preference'], { enabled: true }, 'echo_session=' + 'x'.repeat(43));
-    assert.equal(result.status, 200);
+    const mutation = post(workspace, ['email-preference'], { enabled: true }, 'echo_session=' + 'x'.repeat(43));
+    requests.push(mutation);
+    await mutationQueued.promise;
+    const second = attempt(121).finally(() => { secondLoginFinished = true; });
+    requests.push(second);
+    await secondLoginQueued.promise;
+    proceedWithAdmission.resolve();
+
+    assert.equal((await mutation).status, 200);
     assert.equal(mutationCommitted, true);
+    assert.deepEqual((await Promise.all([first, second])).map(response => response.status), [429, 429]);
+    assert.equal(verifyPassword.mock.callCount(), 120);
+    assert.equal(accounts.size, 120);
+    assert.equal((await attempt(122, otherWorkspace)).status, 401);
+    assert.equal(verifyPassword.mock.callCount(), 121);
+
+    // An in-progress admission can also hold the row before the committed count reaches the limit.
+    lockedKey = budgetKey(otherWorkspace);
+    assert.equal((await attempt(123, otherWorkspace)).status, 429);
+    assert.equal(verifyPassword.mock.callCount(), 121);
   } finally {
-    release.resolve();
-    const responses = await rejected;
-    assert.deepEqual(responses.map(response => response.status), [429, 429]);
+    unlockCounter();
+    await Promise.allSettled(requests);
   }
-  assert.equal(verifyPassword.mock.callCount(), 120);
-  assert.equal(accounts.size, 120);
+});
+
+test('password login checks the current credential and membership before starting a session', { timeout: 10000 }, async t => {
+  for (const change of ['none', 'password', 'membership']) {
+    await t.test(change, async t => {
+      const originalHash = 'original-test-hash';
+      let passwordHash = originalHash;
+      let active = true;
+      let workspaceLocked = false;
+      let sessionChecks = 0;
+      let sessionsInserted = 0;
+      let sessionsCommitted = 0;
+      installDatabase(t, (state, sql, values) => {
+        if (sql === 'BEGIN') return rows();
+        if (sql === 'COMMIT' || sql === 'ROLLBACK') {
+          if (state.workspaceLocked) workspaceLocked = false;
+          if (sql === 'COMMIT' && state.sessionInserted) sessionsCommitted++;
+          return rows();
+        }
+        if (sql === 'SELECT id FROM workspaces WHERE slug=$1') return rows(workspace);
+        if (sql.includes('INSERT INTO onboarding_attempts') || sql.includes('INSERT INTO login_attempts')) {
+          return rows({ attempts: 1 });
+        }
+        if (sql.startsWith('DELETE FROM login_attempts')) return rows();
+        if (sql.includes('SELECT a.id,a.password_hash FROM accounts')) {
+          return rows({ id: viewer.id, password_hash: passwordHash });
+        }
+        if (sql === 'SELECT id FROM workspaces WHERE id=$1 FOR UPDATE') {
+          assert.deepEqual(values, [workspace.id]);
+          state.workspaceLocked = workspaceLocked = true;
+          return rows(workspace);
+        }
+        if (sql.includes('SELECT a.id,a.name,m.role FROM accounts')) {
+          sessionChecks++;
+          assert.equal(workspaceLocked, true);
+          assert.deepEqual(values, [viewer.id, workspace.id, originalHash]);
+          assert.match(sql, /\bAND m\.active\b/);
+          assert.match(sql, /\bAND a\.password_hash=\$3\b/);
+          return active && passwordHash === values[2] ? rows(viewer) : rows();
+        }
+        if (sql.startsWith('DELETE FROM sessions')) return rows();
+        if (sql.startsWith('INSERT INTO sessions')) {
+          assert.equal(workspaceLocked, true);
+          assert.deepEqual(values.slice(1), [workspace.id, viewer.id]);
+          sessionsInserted++;
+          state.sessionInserted = true;
+          return rows();
+        }
+        assert.fail('Unexpected database query: ' + sql);
+      });
+
+      verifyPassword.mock.mockImplementation(async (password, hash) => {
+        assert.equal(password, 'placeholder');
+        assert.equal(hash, originalHash);
+        assert.equal(workspaceLocked, false);
+        if (change === 'password') passwordHash = 'replacement-test-hash';
+        if (change === 'membership') active = false;
+        return true;
+      });
+
+      const response = await attempt(0);
+      assert.equal(verifyPassword.mock.callCount(), 1);
+      assert.equal(sessionChecks, 1);
+      if (change === 'none') {
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { viewer });
+        assert.match(response.headers.get('Set-Cookie'), /^echo_session=[\w-]{43};/);
+        assert.equal(sessionsInserted, 1);
+        assert.equal(sessionsCommitted, 1);
+      } else {
+        assert.equal(response.status, 401);
+        assert.deepEqual(await response.json(), { error: 'The email or password did not match an active account.' });
+        assert.equal(response.headers.get('Set-Cookie'), null);
+        assert.equal(sessionsInserted, 0);
+        assert.equal(sessionsCommitted, 0);
+      }
+    });
+  }
 });
