@@ -105,7 +105,7 @@ export function BoardsSettings({base,href,boards,revision,refresh}:{base:string;
   return <section className="content-panel">
     <header className="section-head"><div><h1>Boards</h1><p>Manage where feedback goes and who can see it.</p></div><Button onClick={()=>setMode({kind:'new'})}><Plus size={18}/> New board</Button></header>
     {boards.length?<div className="settings-list">{boards.map(b=><article className="setting-row" key={b.id}>
-      <div className="setting-icon"><Shield size={20}/></div><div className="grow"><h3>{b.name}</h3><p>{b.description||'No description'} · {b.total} posts</p><Badge variant="secondary">{audienceNames[b.audience]}</Badge></div>
+      <div className="setting-icon"><Shield size={20}/></div><div className="grow"><h2>{b.name}</h2><p>{b.description||'No description'} · {b.total} posts</p><Badge variant="secondary">{audienceNames[b.audience]}</Badge></div>
       <div className="inline"><Button variant="outline" onClick={()=>setMode({kind:'edit',id:b.id})} aria-label={'Edit '+b.name}>Edit</Button>
        {b.audience==='public'&&<Button variant="outline" aria-label={'Share '+b.name} onClick={()=>setMode({kind:'share',id:b.id})}>Share</Button>}
        <Button variant="outline" onClick={()=>setMode({kind:'categories',id:b.id})} aria-label={'Categories for '+b.name}>Categories</Button>
@@ -148,7 +148,7 @@ export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:
     </form>
     {error?<NoticeBox error={error}/>:!data?<Loading/>:<>
      <p className="result-meta" aria-live="polite">{data.total} {data.total===1?'member':'members'}</p>
-     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><span className="avatar" aria-hidden>{initials(m.name)}</span><div className="grow"><h3>{m.name}</h3><p>{m.email}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:'Inactive'}</Badge>
+     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><span className="avatar" aria-hidden>{initials(m.name)}</span><div className="grow"><h2>{m.name}</h2><p>{m.email}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:'Inactive'}</Badge>
       <Button variant="outline" aria-label={'Edit '+m.name} onClick={()=>setSelected(m)}>Edit</Button></article>)}</div>:<Empty title="No matching members"/>}
      <PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage}/>
     </>}
@@ -163,7 +163,7 @@ export function ActivityPage({base,revision}:{base:string;revision:number}){
   const {data,error}=useData<{activity:Activity[];total:number;page:number;pageSize:number}>(base+'/activity?page='+page,revision)??{};
   return <section className="content-panel"><header className="section-head"><div><h1>Activity</h1><p>Changes made by the product team.</p></div></header>
   {error?<NoticeBox error={error}/>:!data?<Loading/>:data.activity.length?<><div className="settings-list">{data.activity.map(entry=><article className="setting-row" key={entry.id}><span className="avatar" aria-hidden>{initials(entry.actor)}</span>
-   <div className="grow"><h3>{entry.action}</h3><p>{entry.actor}</p></div><time dateTime={entry.at}>{day(entry.at)}</time></article>)}</div>
+   <div className="grow"><h2>{entry.action}</h2><p>{entry.actor}</p></div><time dateTime={entry.at}>{day(entry.at)}</time></article>)}</div>
    <PageNav page={page} size={data.pageSize} total={data.total} change={setPage}/></>:<Empty title="No staff activity yet"/>}
   </section>;
 }
