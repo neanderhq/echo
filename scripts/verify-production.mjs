@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmod, copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { checkFeedback, demoPassword } from './check-feedback.mjs';
 import { checkBrowser } from './check-browser.mjs';
@@ -11,7 +11,7 @@ import { checkPreviewEmail } from './check-preview-email.mjs';
 import { checkEmail } from './check-email.mjs';
 import { checkOnboarding } from './check-onboarding.mjs';
 import { handler } from '../functions/feedback-email/dispatch.mjs';
-import { freePort, waitReady } from './test-server.mjs';
+import { assertStartupReadiness, freePort, waitReady } from './test-server.mjs';
 
 const image=process.env.NEANDER_TEMPLATE_IMAGE || 'echo:local';
 const suffix=randomUUID().slice(0,12), db='echo-postgres-'+suffix, app='echo-app-'+suffix, network='echo-test-'+suffix;
@@ -26,7 +26,10 @@ const credentials=credentialsFor(db);
 const checks={};
 const docker=(...args)=>execFileSync('docker',args,{stdio:'pipe',encoding:'utf8'});
 const seed=()=>docker('run','--rm','--network',network,...credentials,'--env','ECHO_DEMO_PASSWORD='+demoPassword,'--entrypoint','node',image,'scripts/seed.mjs','--demo');
-const migrate=(database=db)=>docker('run','--rm','--network',network,...credentialsFor(database),'--entrypoint','node',image,'scripts/migrate.mjs');
+// Match Publish: migrations run separately from the web image, with locked source.
+const migrate=(database=db)=>docker('run','--rm','--network',network,...credentialsFor(database),
+  '--volume',resolve('.')+':/workspace:ro','--workdir','/workspace',
+  'node:24.22.3-bookworm-slim','node','scripts/migrate.mjs');
 async function startDatabase(database, localPort) {
   docker('run','--detach','--name',database,'--network',network,'--env','POSTGRES_DB=echo','--env','POSTGRES_USER=echo',
     '--env','POSTGRES_HOST_AUTH_METHOD=trust',...(localPort?['--publish','127.0.0.1:'+localPort+':5432']:[]),'postgres:16-alpine');
@@ -44,14 +47,36 @@ try {
   docker('network','create',network);
   await startDatabase(db);
   await chmod(legacyMigrations,0o755);
-  await copyFile('db/migrations/001-product.sql',join(legacyMigrations,'001-product.sql'));
-  await copyFile('db/migrations/002-onboarding.sql',join(legacyMigrations,'002-onboarding.sql'));
+  const journal=JSON.parse(await readFile('drizzle/meta/_journal.json','utf8'));
+  for(const entry of journal.entries.slice(0,2)) {
+    const migration=await readFile('drizzle/'+entry.tag+'.sql','utf8');
+    const original=migration.split('-- echo legacy source begin\n')[1].split('-- echo legacy source end\n')[0];
+    const [,name,hash]=migration.match(/VALUES \('([^']+)','([a-f0-9]{64})'\)/);
+    assert.equal(createHash('sha256').update(original).digest('hex'),hash);
+    await writeFile(join(legacyMigrations,name),original);
+  }
   assert.match(docker('run','--rm','--network',network,...credentials,
-    '--volume',legacyMigrations+':/app/db/migrations:ro','--entrypoint','node',image,'scripts/migrate.mjs'),/Applied 001-product\.sql/);
+    '--volume',legacyMigrations+':/app/db/migrations:ro',
+    '--volume',resolve('tests/fixtures/legacy-migrate.mjs')+':/app/scripts/migrate.mjs:ro',
+    '--entrypoint','node',image,'scripts/migrate.mjs'),/Applied 001-product\.sql/);
   assert.match(seed(),/200 fictional staff, 40 fictional customers/);
-  assert.match(migrate(),/Applied 003-feedback-email\.sql/);
+  assert.match(migrate(),/Database migrations complete/);
   assert.match(docker('exec',db,'psql','-U','echo','-d','echo','-Atc','SELECT count(*) FROM feedback_emails'),/^0\s*$/);
-  assert.equal(migrate(),'');
+  assert.match(migrate(),/Database migrations complete/);
+  assert.equal(docker('exec',db,'psql','-U','echo','-d','echo','-Atc',
+    'SELECT count(*) FROM drizzle.__drizzle_migrations').trim(),'3');
+  // A current legacy database has all three old records but no Drizzle history.
+  const dataDigests=()=>{
+    const tables=docker('exec',db,'psql','-U','echo','-d','echo','-Atc',
+      "SELECT quote_ident(tablename) FROM pg_tables WHERE schemaname='public' ORDER BY tablename").trim().split('\n');
+    return tables.map(table=>[table,docker('exec',db,'psql','-U','echo','-d','echo','-Atc',
+      `SELECT md5(COALESCE(string_agg(to_jsonb(t)::text,E'\\n' ORDER BY to_jsonb(t)::text),'')) FROM public.${table} t`).trim()]);
+  };
+  const priorData=dataDigests();
+  docker('exec',db,'psql','-U','echo','-d','echo','-c','TRUNCATE drizzle.__drizzle_migrations');
+  migrate();
+  assert.deepEqual(dataDigests(),priorData);
+  check('Drizzle adoption preserves every populated legacy table');
   const host=new URL(origin);
   docker('run','--detach','--name',app,'--network',network,'--publish',host.host+':8080',
     ...credentials,'--env','ECHO_APP_ORIGIN='+origin,image);
@@ -84,8 +109,11 @@ try {
 
   await startDatabase(templateDb);
   migrate(templateDb);
+  const templateSeedCommand=JSON.parse(await readFile('package.json','utf8')).scripts['db:seed:template'];
+  // The isolated seed runner has Node and Corepack, without a global pnpm shim.
   const templateSeed=()=>docker('run','--rm','--network',network,...credentialsFor(templateDb),
-    '--entrypoint','node',image,'scripts/seed.mjs','--template');
+    '--volume',resolve('.')+':/workspace:ro','--workdir','/workspace',
+    'node:24.22.3-bookworm-slim','sh','-c',templateSeedCommand);
   assert.match(templateSeed(),/200 fictional staff, 40 fictional customers/);
   const templateSql=statement=>docker('exec',templateDb,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
   assert.equal(templateSql('SELECT count(*) FROM accounts WHERE password_hash IS NOT NULL'),'0');
@@ -129,15 +157,19 @@ try {
   const env=Object.entries(managed).flatMap(([key,value])=>['--env',key+'='+value]);
   docker('run','--detach','--name',onboardingApp,'--network',network,'--publish',selfServeHost+':8080',
     ...credentialsFor(onboardingDb),'--env','ECHO_APP_ORIGIN='+selfServe,...env,
-    '--entrypoint','node',image,'server.js');
+    image);
   await waitReady(selfServe);
   assert.equal((await fetch(selfServe+'/api/ready')).status,503);
+  await assertStartupReadiness(selfServe, 503);
   docker('rm','--force',onboardingApp);
+  migrate(onboardingDb);
   docker('run','--detach','--name',onboardingApp,'--network',network,'--publish',selfServeHost+':8080',
     ...credentialsFor(onboardingDb),'--env','ECHO_APP_ORIGIN='+selfServe,...env,image);
   await waitReady(selfServe);
   assert.deepEqual(await (await fetch(selfServe+'/api/ready')).json(),{status:'ready'});
-  check('production readiness detects an uninitialized database and normal startup migrates');
+  await assertStartupReadiness(selfServe, 200);
+  check('built image startup probe returned HTTP 503 before migration and HTTP 200 afterward');
+  check('production readiness requires the separate pre-rollout migration; web startup does not migrate');
   const sql=statement=>docker('exec',onboardingDb,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
   await checkOnboarding(selfServe,'http://'+mailboxHost,check,{
     pauseMail:()=>docker('stop',smtp),
@@ -155,6 +187,7 @@ try {
     restart:async()=>{docker('restart',onboardingApp);await waitReady(selfServe);},
   });
   await startDatabase(previewDb);
+  migrate(previewDb);
   const previewHost='127.0.0.1:'+await freePort();
   const previewOrigin='http://'+previewHost;
   const previewEnv=Object.entries(managed).filter(([key])=>key!=='K_SERVICE').flatMap(([key,value])=>['--env',key+'='+value]);
@@ -175,8 +208,8 @@ try {
     await waitReady(devOrigin,()=>dev.exitCode!==null);
     assert.deepEqual(await (await fetch(devOrigin+'/api/ready')).json(),{status:'ready'});
     const tables=docker('exec',bootstrapDb,'psql','-U','echo','-d','echo','-Atc',
-      'SELECT count(*) FROM echo_migrations').trim();
-    assert.equal(Number(tables),(await readdir('db/migrations')).filter(name=>name.endsWith('.sql')).length);
+      'SELECT count(*) FROM drizzle.__drizzle_migrations').trim();
+    assert.equal(Number(tables),journal.entries.length);
   } catch(error) {
     console.error(devLogs);
     throw error;

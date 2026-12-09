@@ -8,8 +8,15 @@ duplicates, share a roadmap and publish release notes.
 
 Echo uses Neander’s shadcn foundation 1.0.0. The shared components live in
 `components/ui` and are wired through `app/globals.css` and `components.json`.
-The theme uses Neander’s green support preset and self-hosted Inter. Echo
-composes those controls for its board, roadmap, onboarding, and staff layouts.
+Echo’s main job is collecting and triaging customer feedback. No catalog
+framework covers it (Linear is for engineering issues and Attio for customer
+records), so Echo uses the stock shadcn/ui fallback: the
+official neutral theme (new-york-v4, upstream `4aaea19d`), the system font at
+16px and Lucide icons. `app/globals.css` is foundation-owned and unchanged; the
+stock tokens override it at the top of the app-owned `app/style.css`. The theme
+is monochrome: statuses are text in a stock Badge, and only `destructive` keeps
+its color. Echo composes those controls for its board, roadmap, onboarding, and
+staff layouts.
 See the [pinned Neander release](https://github.com/neanderhq/neander_backend/tree/50f71d04329ec8fc9fd54b641e606c233f1c603d/agent-runtime/neander_agent_runtime/foundations/shadcn/1.0.0)
 and the [third-party notices](public/neander-foundation-LICENSE.txt).
 
@@ -37,8 +44,10 @@ edits. Use sample data only in a disposable instance.
 
 The Compose contract provisions PostgreSQL, an SES sender and configuration set,
 an EventBridge schedule group, and the feedback dispatch function. The web
-container and the normal preview command, `pnpm dev`, apply the same checksummed
-migrations before serving the app. Leave `ECHO_WORKSPACE_SLUG` unset for company
+container starts only the server. Publish applies the locked Drizzle migrations
+before rollout through the `nextjs-drizzle` profile; the normal preview command,
+`pnpm dev`, applies the same journal before serving. Existing checksummed SQL
+history is adopted without replacing user data. Leave `ECHO_WORKSPACE_SLUG` unset for company
 self-service at the homepage.
 
 1. Start a normal Neander preview or publish the approved source with its managed
@@ -116,7 +125,7 @@ GitHub settings and checks follow [technical kickoff](docs/kickoff.md).
 ## Reusable template
 
 `.neander/template.yaml` owns Echo's catalog description, gallery and verification
-commands. `pnpm db:seed:template` runs the normal checksummed migrations and adds
+commands. `pnpm db:seed:template` runs the normal Drizzle migrations and adds
 the fictional Lumen Labs feedback workspace. Sample accounts have no password
 and cannot sign in. Users create their own verified workspace from the homepage;
 the public sample portal is available at `/w/lumen`. Repeating initialization
@@ -127,3 +136,12 @@ The private Clone Lab publisher verifies an exact source revision before scannin
 and registering its images and gallery. Preparing this repository does not publish
 it or change GitHub visibility. Managed preview, published provider delivery and
 production/rollback compatibility require their own release evidence.
+
+Staging certification runs `.neander/certify.mjs` against a fresh, disposable
+published project. It uses the runner's Mail.tm customer inbox and creates then
+deletes a separate temporary Mail.tm administrator inbox. Through normal Echo
+requests it verifies both accounts, saves and reads customer feedback, and waits
+for a status email delivered by the scheduled function. It never manually drains
+the queue. The report contains only non-secret record and message references;
+the runner owns removing the disposable project. Local protocol tests do not
+replace that live certification.
