@@ -1,0 +1,35 @@
+import { one, transaction } from "./db";
+import { mailConfig, mailEnabled } from "./mail";
+
+export async function dependenciesReady() {
+  try {
+    if (mailEnabled()) mailConfig();
+    const configured = await transaction(false, db =>
+      one(db, "SELECT 1 FROM echo_migrations WHERE name='003-feedback-email.sql' AND to_regclass('feedback_emails') IS NOT NULL"));
+    return Boolean(configured);
+  } catch {
+    return false;
+  }
+}
+
+// Next bundles instrumentation and route handlers separately.
+const runtime = globalThis as typeof globalThis & { echoStartup?: { started: boolean; ready: boolean } };
+const startup = runtime.echoStartup ??= { started: false, ready: false };
+
+export function startReadiness() {
+  if (startup.started || !process.env.DATABASE_URL) return;
+  startup.started = true;
+  void checkStartup();
+}
+
+async function checkStartup() {
+  if (await dependenciesReady()) {
+    startup.ready = true;
+    return;
+  }
+  setTimeout(() => void checkStartup(), 1_000).unref();
+}
+
+export function startupReady() {
+  return startup.ready;
+}

@@ -1,3 +1,10 @@
+-- Adopt the existing migration once; retain verified legacy data and history.
+DO $echo$
+DECLARE applied text;
+BEGIN
+  SELECT sha256 INTO applied FROM echo_migrations WHERE name='002-onboarding.sql';
+  IF applied IS NULL THEN
+-- echo legacy source begin
 ALTER TABLE accounts ADD COLUMN email_verified_at timestamptz;
 
 CREATE TABLE onboarding_links (
@@ -25,3 +32,9 @@ CREATE TABLE onboarding_attempts (
   expires_at timestamptz NOT NULL
 );
 CREATE INDEX onboarding_attempts_expiry ON onboarding_attempts(expires_at);
+-- echo legacy source end
+    INSERT INTO echo_migrations(name,sha256) VALUES ('002-onboarding.sql','6a690d3ae46c5bff2c573096bcf3768f7b61417188fd1223d8e0129a10f7a6cd');
+  ELSIF applied <> '6a690d3ae46c5bff2c573096bcf3768f7b61417188fd1223d8e0129a10f7a6cd' THEN
+    RAISE EXCEPTION 'Applied Echo migration changed: 002-onboarding.sql';
+  END IF;
+END $echo$;
