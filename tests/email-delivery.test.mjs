@@ -17,7 +17,7 @@ test('manager delivery status reads the schedule and a same-origin POST reconcil
   const secret=randomUUID();
   const workspace={id:randomUUID(),slug:'demo',name:'Demo'};
   const viewer={id:randomUUID(),name:'Manager',role:'manager'};
-  t.mock.method(Pool.prototype,'connect',async()=>({
+  const connect=t.mock.method(Pool.prototype,'connect',async()=>({
     async query(sql) {
       if(sql.includes('FROM workspaces')) return {rows:[workspace]};
       if(sql.includes('FROM sessions')) return {rows:[viewer]};
@@ -81,8 +81,10 @@ test('manager delivery status reads the schedule and a same-origin POST reconcil
   assert.deepEqual(commands(),[]);
   viewer.role='manager';
 
+  connect.mock.resetCalls();
   const disallowedOrigin=await reconcileDelivery('https://other.example');
   assert(disallowedOrigin.status>=400 && disallowedOrigin.status<500,'Expected a client error for a disallowed origin');
+  assert.equal(connect.mock.callCount(),0,'Expected a disallowed origin to be rejected before opening a database transaction');
   assert.deepEqual(commands(),[]);
 
   for(const write of [CreateScheduleCommand,UpdateScheduleCommand]) {
