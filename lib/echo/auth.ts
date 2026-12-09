@@ -12,7 +12,7 @@ export const emailAddress = z.email().max(254).transform(email => email.toLowerC
 const login = z.object({ email: emailAddress, password: z.string().min(1).max(128) }).strict();
 const signup = z.object({ email: emailAddress, name: word('Name', 80), password: z.string().min(12, 'Use at least 12 characters.').max(128) }).strict();
 // This key is outside the mailbox address format accepted by onboarding.
-const demoAccountKey = (workspaceId: string, email: string) => `demo:${workspaceId}:${email}`;
+export const demoAccountKey = (workspaceId: string, email: string) => `demo:${workspaceId}:${email}`;
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 export function sessionToken(req: Request) {

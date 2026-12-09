@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { context, digest, emailAddress, startSession } from './auth';
+import { context, demoAccountKey, digest, emailAddress, startSession } from './auth';
 import { absent, audit, insist, one, Problem, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
 import { deliverLink, mailConfig } from './mail';
 import { hashPassword, verifyPassword } from './password.mjs';
@@ -199,6 +199,13 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
   return account!;
 }
 
+async function retireDemoMembership(db: PoolClient, workspaceId: string, email: string) {
+  const demo = await one<{id:string}>(db, 'SELECT id FROM accounts WHERE email=$1', [demoAccountKey(workspaceId,email)]);
+  if (!demo) return;
+  await db.query('UPDATE memberships SET active=false,version=version+1 WHERE workspace_id=$1 AND account_id=$2 AND active', [workspaceId,demo.id]);
+  await db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2', [workspaceId,demo.id]);
+}
+
 export async function completeLink(req: Request, value: unknown) {
   const input = validate(confirmInput,value);
   const initial = await transaction(true,async db => {
@@ -239,6 +246,13 @@ export async function completeLink(req: Request, value: unknown) {
       return startSession(db,workspace.id,req,{id,name,role:'admin'},{path:'/w/'+workspaceSlug+'/staff/boards'});
     }
     if (link.kind === 'customer') await eligibleBoard(db,link.workspace_id!,link.board_slug);
+    // Check access before replacing a legacy identity. Retired memberships remain subject to workspace review.
+    const prior = await one<{active:boolean}>(db, `
+      SELECT m.active FROM memberships m JOIN accounts a ON a.id=m.account_id
+      WHERE m.workspace_id=$1 AND (a.email=$2 OR (NOT m.active AND a.email='retired:' || a.id::text || ':' || $2))
+      ORDER BY (a.email=$2) DESC LIMIT 1
+    `,[link.workspace_id,link.email]);
+    if (prior && !prior.active) throw usedLink();
     const {id,name} = await accountFor(db,link.email,input.password,input.name);
     const member = await one<{role:Role;active:boolean}>(db,
       'SELECT role,active FROM memberships WHERE workspace_id=$1 AND account_id=$2',[link.workspace_id,id]);
@@ -247,10 +261,12 @@ export async function completeLink(req: Request, value: unknown) {
       const role = link.staff_role!;
       if (member) await db.query('UPDATE memberships SET role=$3,version=version+1 WHERE workspace_id=$1 AND account_id=$2',[link.workspace_id,id,role]);
       else await db.query('INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,$3)',[link.workspace_id,id,role]);
+      await retireDemoMembership(db,link.workspace_id!,link.email);
       await used();
       return startSession(db,link.workspace_id!,req,{id,name,role},{path:portal+'/staff'});
     }
     if (!member) await db.query("INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,'customer')",[link.workspace_id,id]);
+    await retireDemoMembership(db,link.workspace_id!,link.email);
     await used();
     return startSession(db,link.workspace_id!,req,{id,name,role:member?.role??'customer'},{path:portal+(link.board_slug?'/board/'+link.board_slug:'')});
   });
