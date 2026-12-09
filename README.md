@@ -8,8 +8,15 @@ duplicates, share a roadmap and publish release notes.
 
 Echo uses Neander’s shadcn foundation 1.0.0. The shared components live in
 `components/ui` and are wired through `app/globals.css` and `components.json`.
-The theme uses Neander’s green support preset and self-hosted Inter. Echo
-composes those controls for its board, roadmap, onboarding, and staff layouts.
+Echo’s main job is collecting and triaging customer feedback. No catalog
+framework covers it (Linear is for engineering issues and Attio for customer
+records), so Echo uses the stock shadcn/ui fallback: the
+official neutral theme (new-york-v4, upstream `4aaea19d`), the system font at
+16px and Lucide icons. `app/globals.css` is foundation-owned and unchanged; the
+stock tokens override it at the top of the app-owned `app/style.css`. The theme
+is monochrome: statuses are text in a stock Badge, and only `destructive` keeps
+its color. Echo composes those controls for its board, roadmap, onboarding, and
+staff layouts.
 See the [pinned Neander release](https://github.com/neanderhq/neander_backend/tree/50f71d04329ec8fc9fd54b641e606c233f1c603d/agent-runtime/neander_agent_runtime/foundations/shadcn/1.0.0)
 and the [third-party notices](public/neander-foundation-LICENSE.txt).
 
