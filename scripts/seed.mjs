@@ -21,10 +21,11 @@ const firstNames = ['Ada','Akira','Amina','Anika','Avery','Camila','Dev','Elena'
 const surnames = ['Bennett','Chen','Dawson','Gupta','Haddad','Ito','Khan','Lopez','Okafor','Patel','Reed','Silva'];
 const mode = process.argv[2];
 if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL before initialization.');
-if (!['--demo', '--bootstrap'].includes(mode)) throw new Error('Choose --demo or --bootstrap.');
+if (!['--demo', '--template', '--bootstrap'].includes(mode)) throw new Error('Choose --demo, --template or --bootstrap.');
 const password = mode === '--demo' ? process.env.ECHO_DEMO_PASSWORD : process.env.ECHO_ADMIN_PASSWORD;
-if (!password || password.length < 12 || password.length > 128) throw new Error('Supply a 12–128 character password via the documented environment variable.');
-const hash = await hashPassword(password);
+if (mode !== '--template' && (!password || password.length < 12 || password.length > 128)) throw new Error('Supply a 12–128 character password via the documented environment variable.');
+// Reusable templates contain representative data, never a shared sample login.
+const hash = mode === '--template' ? null : await hashPassword(password);
 const db = new Client({ connectionString: process.env.DATABASE_URL });
 await db.connect();
 async function insertId(sql, args) {
