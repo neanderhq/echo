@@ -1,4 +1,5 @@
 contract_version: 1
+minimum_neander_release: "2026.12.1796630436"
 id: echo
 title: Echo
 description: |

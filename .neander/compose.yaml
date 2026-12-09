@@ -29,7 +29,7 @@ x-neander:
     service: web
     port: 8080
     root_probe: /
-    startup_probe: /api/ready
+    startup_probe: /ready
   environment:
     - service: web
       name: DATABASE_URL
