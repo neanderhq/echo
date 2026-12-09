@@ -48,7 +48,7 @@ function Authentication({base,close,refresh,workspace,board,verified,allowSignup
   </Modal>;
 }
 function Brand({href,name}:{href:string;name?:string}){
-  return <Link className="brand" href={href} aria-label="Echo feedback home"><span className="brand-mark"><Radio size={21} strokeWidth={2.4}/></span><span><strong>Echo</strong>{name&&<small>{name}</small>}</span></Link>;
+  return <Link className="brand" href={href}><span className="brand-mark" aria-hidden><Radio size={20}/></span><span><strong>Echo</strong>{name&&<small>{name}</small>}<span className="sr-only"> feedback home</span></span></Link>;
 }
 function Inbox({base,href,close,revision,refresh,viewer}:{base:string;href:string;close:()=>void;revision:number;refresh:()=>void;viewer:Viewer}){
   const state=useData<Notice[]>(base+'/notices',revision);
@@ -137,7 +137,7 @@ export function EchoShell({slug,view}:{slug:string;view:string[]}){
       </>:<Button variant="outline" onClick={signIn}><LogIn size={16}/> Sign in</Button>}</div>
     </div></header>
     <div className={staffView?'staff-layout':'public-layout'}>
-      {staffView&&staff(viewer?.role)&&<aside className="staff-side"><div className="staff-label"><Shield size={16}/> Staff workspace</div>
+      {staffView&&staff(viewer?.role)&&<aside className="staff-side" aria-label="Staff workspace"><div className="staff-label"><Shield size={16}/> Staff workspace</div>
       <nav aria-label="Staff navigation">{staffTabs.filter(tab=>tab.enabled).map(tab=><Link key={tab.name} href={href+'/staff'+tab.suffix} aria-current={tab.match?'page':undefined}><tab.icon size={17}/>{tab.name}</Link>)}</nav>
       <Link className="staff-portal" href={href}>Open portal <ArrowUpRight size={15}/></Link></aside>}
       <main id="main-content" tabIndex={-1} className={staffView?'staff-main':'public-main'}><NoticeBox error={action.error}/>{content}</main>

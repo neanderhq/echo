@@ -1,3 +1,12 @@
+CREATE TABLE IF NOT EXISTS echo_migrations (name text PRIMARY KEY, sha256 text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now());
+--> statement-breakpoint
+-- Adopt the existing migration once; retain verified legacy data and history.
+DO $echo$
+DECLARE applied text;
+BEGIN
+  SELECT sha256 INTO applied FROM echo_migrations WHERE name='001-product.sql';
+  IF applied IS NULL THEN
+-- echo legacy source begin
 CREATE TABLE workspaces (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   slug text NOT NULL UNIQUE,
@@ -168,3 +177,9 @@ CREATE TABLE merge_ballots (
   voted boolean NOT NULL,
   PRIMARY KEY (post_id, account_id)
 );
+-- echo legacy source end
+    INSERT INTO echo_migrations(name,sha256) VALUES ('001-product.sql','aa64539f88d2c5bee57d8cbd9f14618dc2834bf63377008ddfff5ea3f301f7a7');
+  ELSIF applied <> 'aa64539f88d2c5bee57d8cbd9f14618dc2834bf63377008ddfff5ea3f301f7a7' THEN
+    RAISE EXCEPTION 'Applied Echo migration changed: 001-product.sql';
+  END IF;
+END $echo$;

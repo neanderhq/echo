@@ -49,7 +49,7 @@ export function useAction(){
 }
 export function NoticeBox({error,message}:{error?:string;message?:string}){
   if(!error&&!message)return null;
-  return <Alert role={error?'alert':'status'} variant={error?'destructive':'default'} className={error?'notice':'notice notice-success'}>
+  return <Alert role={error?'alert':'status'} variant={error?'destructive':'default'} className={error?'notice *:data-[slot=alert-description]:text-destructive':'notice'}>
     {error?<CircleAlert/>:<CircleCheck/>}
     <AlertDescription>{error||message}</AlertDescription>
   </Alert>;
@@ -60,7 +60,7 @@ export function Loading(){
   </div>;
 }
 export function Empty({title,description,action}:{title:string;description?:string;action?:ReactNode}){
-  return <div className="empty"><span className="empty-mark" aria-hidden>◇</span><h3>{title}</h3>{description&&<p>{description}</p>}{action}</div>;
+  return <div className="empty"><span className="empty-mark" aria-hidden>◇</span><h2>{title}</h2>{description&&<p>{description}</p>}{action}</div>;
 }
 export function Modal({title,description,children,close}:{title:string;description?:string;children:ReactNode;close:()=>void}){
   const origin=useRef<HTMLElement|null>(null);
@@ -78,9 +78,9 @@ export function Modal({title,description,children,close}:{title:string;descripti
     </DialogContent>
   </Dialog>;
 }
-export function StatusPill({status}:{status:Status}){
-  return <Badge variant="secondary" className={'status-pill status-'+status}>
-    <span aria-hidden className="status-dot"/>{statusNames[status]}
+export function StatusPill({status,variant='secondary'}:{status:Status;variant?:'secondary'|'outline'}){
+  return <Badge variant={variant} className={'status-pill status-'+status}>
+    {statusNames[status]}
   </Badge>;
 }
 export function PageNav({page,total,size,change}:{page:number;total:number;size:number;change:(page:number)=>void}){

@@ -18,6 +18,7 @@
     "test:production": "node scripts/verify-production.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "db:seed": "node scripts/seed.mjs --demo",
+    "db:seed:template": "pnpm db:migrate && node scripts/seed.mjs --template",
     "db:bootstrap": "node scripts/seed.mjs --bootstrap"
   },
   "dependencies": {
@@ -27,6 +28,7 @@
     "@smithy/node-http-handler": "^4.14.2",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
+    "drizzle-orm": "0.45.4",
     "lucide-react": "^1.79.0",
     "next": "16.4.6",
     "pg": "^8.23.1",
