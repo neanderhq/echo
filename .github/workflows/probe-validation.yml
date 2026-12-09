@@ -38,6 +38,8 @@ jobs:
         with:
           run_install: false
       - uses: neanderhq/neander_backend/shared@b3200e98227482a8b13ffa40cae604e0b94a1294
+      - name: Prepare the browser required by Echo's smoke test
+        run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
       - name: Run install, checks, tests, container build, migration, seed and smoke
         env:
           NEANDER_TEMPLATE_TEST_DATABASE_URL: postgresql://template:template@127.0.0.1:5432/template_check
