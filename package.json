@@ -18,7 +18,7 @@
     "test:production": "node scripts/verify-production.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "db:seed": "node scripts/seed.mjs --demo",
-    "db:seed:template": "pnpm db:migrate && node scripts/seed.mjs --template",
+    "db:seed:template": "node scripts/migrate.mjs && node scripts/seed.mjs --template",
     "db:bootstrap": "node scripts/seed.mjs --bootstrap"
   },
   "dependencies": {
@@ -44,7 +44,7 @@
     "@tailwindcss/postcss": "4.3.2",
     "@types/node": "24.13.3",
     "@types/pg": "^8.23.1",
-    "@types/react": "19.2.18",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.2.7",
     "eslint": "10.15.0",
     "eslint-config-next": "16.4.6",
