@@ -11,6 +11,7 @@ export async function checkOnboardingRetirement(origin, sql) {
   const legacy = randomUUID();
   const owner = randomUUID();
   const ownerSession = token();
+  const legacySession = token();
   const staffInvite = token();
   const portalLink = token();
   const email = legacy + '@example.test';
@@ -24,7 +25,8 @@ export async function checkOnboardingRetirement(origin, sql) {
     INSERT INTO memberships (workspace_id,account_id,role) VALUES
       ('${workspace}','${owner}','admin'),('${workspace}','${legacy}','admin');
     INSERT INTO sessions (token_hash,workspace_id,account_id,expires_at)
-      VALUES ('${digest(ownerSession)}','${workspace}','${owner}',now()+interval '1 hour');
+      VALUES ('${digest(ownerSession)}','${workspace}','${owner}',now()+interval '1 hour'),
+             ('${digest(legacySession)}','${workspace}','${legacy}',now()+interval '1 hour');
     INSERT INTO onboarding_links (token_hash,kind,email,workspace_id,staff_role,board_slug,expires_at) VALUES
       ('${digest(staffInvite)}','staff','${email}','${workspace}','manager',NULL,now()+interval '1 hour'),
       ('${digest(portalLink)}','customer','${email}','${workspace}',NULL,'feedback',now()+interval '1 hour');`);
@@ -42,6 +44,19 @@ export async function checkOnboardingRetirement(origin, sql) {
   }
   const complete = (link, status) => post('/api/onboarding/complete', { token: link, name: 'Verified member', password }, status);
   const member = id => `/api/echo/${slug}/members/${id}`;
+
+  const unrelated = randomUUID();
+  const unrelatedLink = token();
+  sql(`INSERT INTO workspaces (id,slug,name) VALUES ('${unrelated}','portal-${unrelated.slice(0,8)}','Separate portal');
+    INSERT INTO boards (workspace_id,slug,name,audience) VALUES ('${unrelated}','feedback','Feedback','public');
+    INSERT INTO onboarding_links (token_hash,kind,email,workspace_id,board_slug,expires_at)
+      VALUES ('${digest(unrelatedLink)}','customer','${email}','${unrelated}','feedback',now()+interval '1 hour');`);
+  await complete(unrelatedLink,409);
+  const stillSignedIn = await fetch(`${origin}/api/echo/${slug}`, { headers: { Cookie: `echo_session=${legacySession}` } });
+  assert.equal(stillSignedIn.status,200);
+  assert.equal((await stillSignedIn.json()).viewer?.id,legacy);
+  assert.equal(sql(`SELECT active::text FROM memberships WHERE workspace_id='${workspace}' AND account_id='${legacy}'`),'true');
+
   await complete(staffInvite,410);
   const accepted = await complete(portalLink,200);
   assert.equal(accepted.viewer.role,'customer');
@@ -54,4 +69,18 @@ export async function checkOnboardingRetirement(origin, sql) {
   sql(`UPDATE memberships SET active=true WHERE workspace_id='${workspace}' AND account_id='${legacy}'`);
   await post(member(owner),{ role: 'contributor', active: true, version: 1 },409,ownerSession);
   assert.equal(sql(`SELECT role FROM memberships WHERE workspace_id='${workspace}' AND account_id='${owner}'`),'admin');
+
+  const former = randomUUID();
+  const verified = randomUUID();
+  const approvedEmail = verified+'@example.test';
+  const outstanding = token();
+  sql(`INSERT INTO accounts (id,email,name,password_hash,email_verified_at) VALUES
+    ('${former}','retired:${former}:${approvedEmail}','Formerly suspended staff',NULL,NULL),
+    ('${verified}','${approvedEmail}','Verified member','${passwordHash}',now());
+    INSERT INTO memberships (workspace_id,account_id,role,active) VALUES ('${workspace}','${former}','manager',false);
+    INSERT INTO onboarding_links (token_hash,kind,email,workspace_id,staff_role,expires_at) VALUES
+      ('${digest(outstanding)}','staff','${approvedEmail}','${workspace}','admin',now()+interval '1 hour');`);
+  await post(member(former),{ role: 'contributor', active: true, version: 1 },200,ownerSession);
+  await complete(outstanding,410);
+  assert.equal(sql(`SELECT count(*) FROM memberships WHERE workspace_id='${workspace}' AND account_id='${verified}'`),'0');
 }

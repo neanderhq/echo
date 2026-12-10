@@ -6,9 +6,10 @@ export async function dependenciesReady() {
     if (mailEnabled()) mailConfig();
     const configured = await transaction(false, db =>
       one(db, `
-        SELECT 1 FROM echo_migrations
-        WHERE name='003-feedback-email.sql' AND to_regclass('feedback_emails') IS NOT NULL
-          AND EXISTS (
+        SELECT 1 WHERE EXISTS (
+            SELECT 1 FROM pg_attribute
+            WHERE attrelid=to_regclass('feedback_emails') AND attname='customer_reply' AND NOT attisdropped
+          ) AND EXISTS (
             SELECT 1 FROM pg_attribute
             WHERE attrelid=to_regclass('memberships') AND attname='onboarding_replaced_at' AND NOT attisdropped
           )

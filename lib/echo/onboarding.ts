@@ -226,7 +226,7 @@ async function revokeBlockedInvitations(db: PoolClient, accountId: string, email
   `,[accountId,email,workspaceId??null]);
 }
 
-async function accountFor(db: PoolClient, email: string, password: string, name?: string) {
+async function accountFor(db: PoolClient, email: string, password: string, name?: string, workspaceId?: string | null) {
   const old = await one<Account>(db,`
     SELECT id,name,password_hash,email_verified_at IS NOT NULL AS verified FROM accounts WHERE email=$1 FOR UPDATE
   `,[email]);
@@ -237,6 +237,10 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
   const label = validate(word('Name',80),name);
   const hash = await hashPassword(validate(newPassword,password));
   if (old && !old.verified) {
+    const unrelatedStaff = await one(db, `SELECT 1 FROM memberships
+      WHERE account_id=$1 AND active AND role<>'customer'
+        AND ($2::uuid IS NULL OR workspace_id<>$2) LIMIT 1`,[old.id,workspaceId??null]);
+    if (unrelatedStaff) throw new Problem(409,'Ask the administrator of the workspace where you have staff access to review your account first.');
     await requireAnotherAdministrator(db,old.id);
     await revokeBlockedInvitations(db,old.id,email);
     // Keep prior contributions and memberships on the retired identity for workspace review.
@@ -315,14 +319,14 @@ export async function completeLink(req: Request, value: unknown) {
       WHERE m.workspace_id=$1 AND (
         a.email=$2 OR (
           m.onboarding_replaced_at IS NULL AND (
-            a.email=$3 OR (NOT m.active AND a.email='retired:' || a.id::text || ':' || $2)
+            a.email=$3 OR a.email='retired:' || a.id::text || ':' || $2
           )
         )
       )
       ORDER BY (a.email=$2) DESC,m.active ASC LIMIT 1
     `,[link.workspace_id,link.email,demoAccountKey(link.workspace_id!,link.email)]);
     if (prior && (!prior.active || (link.kind === 'staff' && prior.role !== 'customer'))) throw usedLink();
-    const {id,name} = await accountFor(db,link.email,input.password,input.name);
+    const {id,name} = await accountFor(db,link.email,input.password,input.name,link.workspace_id);
     const member = await one<{role:Role;active:boolean}>(db,
       'SELECT role,active FROM memberships WHERE workspace_id=$1 AND account_id=$2',[link.workspace_id,id]);
     if (member && (!member.active || (link.kind === 'staff' && member.role !== 'customer'))) throw usedLink();
