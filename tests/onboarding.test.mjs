@@ -191,6 +191,7 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
     rows(/^SELECT id,name,password_hash/, ([key]) => accounts.has(key) ? [accounts.get(key)] : []);
     if (email === legacyEmail) {
       rows(/^SELECT 1 FROM memberships prior/);
+      rows(/^UPDATE onboarding_links link SET revoked_at/, args => { assert.deepEqual(args, [legacy.id, email, null]); });
       rows(/^UPDATE accounts SET email=\$1,password_hash=NULL/, ([key, id]) => {
         assert.equal(id, legacy.id);
         accounts.delete(legacyEmail);
@@ -280,6 +281,7 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
     return [accounts.get(key)];
   });
   rows(/^SELECT 1 FROM memberships prior/);
+  rows(/^UPDATE onboarding_links link SET revoked_at/, args => { assert.deepEqual(args, ['demo', demoEmail, source.id]); });
   rows(/^UPDATE memberships SET active=false/, args => {
     assert.deepEqual(args, [source.id, 'demo']);
     demoActive = false;

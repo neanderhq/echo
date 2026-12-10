@@ -208,11 +208,22 @@ async function requireAnotherAdministrator(db: PoolClient, accountId: string, wo
       AND NOT EXISTS (
         SELECT 1 FROM memberships other JOIN accounts a ON a.id=other.account_id
         WHERE other.workspace_id=prior.workspace_id AND other.account_id<>$1
-          AND other.role='admin' AND other.active AND a.password_hash IS NOT NULL
+          AND other.role='admin' AND other.active AND other.onboarding_replaced_at IS NULL
+          AND a.password_hash IS NOT NULL
       )
     LIMIT 1
   `, [accountId,workspaceId??null]);
   if (soleAdmin) throw new Problem(409,'Assign another workspace administrator before verifying this address.');
+}
+
+async function revokeBlockedInvitations(db: PoolClient, accountId: string, email: string, workspaceId?: string) {
+  await db.query(`
+    UPDATE onboarding_links link SET revoked_at=now()
+    FROM memberships prior
+    WHERE prior.account_id=$1 AND prior.active AND prior.role<>'customer'
+      AND link.workspace_id=prior.workspace_id AND ($3::uuid IS NULL OR prior.workspace_id=$3)
+      AND link.email=$2 AND link.kind='staff' AND link.used_at IS NULL AND link.revoked_at IS NULL
+  `,[accountId,email,workspaceId??null]);
 }
 
 async function accountFor(db: PoolClient, email: string, password: string, name?: string) {
@@ -227,6 +238,7 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
   const hash = await hashPassword(validate(newPassword,password));
   if (old && !old.verified) {
     await requireAnotherAdministrator(db,old.id);
+    await revokeBlockedInvitations(db,old.id,email);
     // Keep prior contributions and memberships on the retired identity for workspace review.
     await db.query('UPDATE accounts SET email=$1,password_hash=NULL WHERE id=$2',[`retired:${old.id}:${email}`,old.id]);
     await db.query('DELETE FROM sessions WHERE account_id=$1',[old.id]);
@@ -242,6 +254,7 @@ async function retireDemoMembership(db: PoolClient, workspaceId: string, email: 
   const demo = await one<{id:string}>(db, 'SELECT id FROM accounts WHERE email=$1', [demoAccountKey(workspaceId,email)]);
   if (!demo) return;
   await requireAnotherAdministrator(db,demo.id,workspaceId);
+  await revokeBlockedInvitations(db,demo.id,email,workspaceId);
   await db.query('UPDATE memberships SET active=false,onboarding_replaced_at=now(),version=version+1 WHERE workspace_id=$1 AND account_id=$2 AND active', [workspaceId,demo.id]);
   await db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2', [workspaceId,demo.id]);
 }

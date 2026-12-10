@@ -88,16 +88,19 @@ const memberInput=z.object({role:z.enum(roles),active:z.boolean(),version}).stri
 export async function changeMember(ctx:Context,id:string,value:unknown) {
   insist(requireUser(ctx).role==='admin');
   const input=validate(memberInput,value), memberId=validate(uuid,id);
-  const found=await one<{active:boolean;role:Member['role'];version:number}>(ctx.db,
-    'SELECT active,role,version FROM memberships WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
+  const found=await one<{active:boolean;role:Member['role'];version:number;replaced:boolean}>(ctx.db,
+    'SELECT active,role,version,onboarding_replaced_at IS NOT NULL AS replaced FROM memberships WHERE workspace_id=$1 AND account_id=$2',
+    [ctx.workspace.id,memberId]);
   if(!found) throw absent();
   current(found.version,input.version);
+  if(found.replaced) throw new Problem(409,'This membership was replaced. Assign access to the verified account.');
   if(found.active && found.role==='admin' && (!input.active || input.role!=='admin')) {
-    const alternative=await one(ctx.db,"SELECT 1 FROM memberships WHERE workspace_id=$1 AND account_id<>$2 AND role='admin' AND active LIMIT 1",
-      [ctx.workspace.id,memberId]);
+    const alternative=await one(ctx.db,`SELECT 1 FROM memberships m JOIN accounts a ON a.id=m.account_id
+      WHERE m.workspace_id=$1 AND m.account_id<>$2 AND m.role='admin' AND m.active
+        AND m.onboarding_replaced_at IS NULL AND a.password_hash IS NOT NULL LIMIT 1`,[ctx.workspace.id,memberId]);
     if(!alternative) throw new Problem(409,'Keep at least one active workspace administrator.');
   }
-  await ctx.db.query('UPDATE memberships SET role=$3,active=$4,onboarding_replaced_at=NULL,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
+  await ctx.db.query('UPDATE memberships SET role=$3,active=$4,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
     [ctx.workspace.id,memberId,input.role,input.active]);
   if(!input.active) await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
   await audit(ctx,input.active?'Updated member access':'Deactivated member',memberId);

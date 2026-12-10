@@ -10,6 +10,7 @@ import { checkBrowser } from './check-browser.mjs';
 import { checkPreviewEmail } from './check-preview-email.mjs';
 import { checkEmail } from './check-email.mjs';
 import { checkOnboarding } from './check-onboarding.mjs';
+import { checkOnboardingRetirement } from './check-onboarding-retirement.mjs';
 import { handler } from '../functions/feedback-email/dispatch.mjs';
 import { assertStartupReadiness, freePort, waitReady } from './test-server.mjs';
 
@@ -64,7 +65,7 @@ try {
   assert.match(docker('exec',db,'psql','-U','echo','-d','echo','-Atc','SELECT count(*) FROM feedback_emails'),/^0\s*$/);
   assert.match(migrate(),/Database migrations complete/);
   assert.equal(docker('exec',db,'psql','-U','echo','-d','echo','-Atc',
-    'SELECT count(*) FROM drizzle.__drizzle_migrations').trim(),'3');
+    'SELECT count(*) FROM drizzle.__drizzle_migrations').trim(),String(journal.entries.length));
   // A current legacy database has all three old records but no Drizzle history.
   const dataDigests=()=>{
     const tables=docker('exec',db,'psql','-U','echo','-d','echo','-Atc',
@@ -182,6 +183,8 @@ try {
       assert.deepEqual(await handler(JSON.parse(schedule.Target.Input)),{status:200});
     },
   });
+  await checkOnboardingRetirement(selfServe,sql);
+  check('onboarding replacement revokes stale invitations and preserves a sign-in-capable administrator');
   await checkEmail(selfServe,'http://'+mailboxHost,check,{
     sql,awsFixture,dispatchArn,
     restart:async()=>{docker('restart',onboardingApp);await waitReady(selfServe);},
