@@ -190,6 +190,8 @@ export async function archive(ctx:Context,id:string,value:unknown) {
 }
 
 const maxBytes=2*1024*1024;
+const maxUploaderBytes=16*1024*1024;
+const maxWorkspaceBytes=128*1024*1024;
 const attachment=z.object({name:word('Filename',120).refine(v=>!/[/\\\r\n]/.test(v),'Choose a filename without slashes.'),mime:z.enum(['image/png','image/jpeg','application/pdf','text/plain']),data:z.string().max(Math.ceil(maxBytes/3)*4).regex(/^[A-Za-z0-9+/]+={0,2}$/)}).strict();
 function matchesFile(bytes:Buffer,mime:string) {
   if(mime==='image/png') return bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
@@ -211,6 +213,18 @@ export async function upload(ctx:Context,id:string,value:unknown) {
   }
   const count=await one<{total:number}>(ctx.db,'SELECT count(*)::int total FROM attachments WHERE post_id=$1',[post.id]);
   if((count?.total??0)>=8) throw new Problem(409,'This post already has eight attachments.');
+  // Write contexts hold the workspace row lock through commit. Stored attachments count until deleted.
+  const usage=await one<{workspace_bytes:string;uploader_bytes:string}>(ctx.db,`
+    SELECT COALESCE(SUM(octet_length(f.bytes)),0) AS workspace_bytes,
+      COALESCE(SUM(octet_length(f.bytes)) FILTER (WHERE f.author_id=$2),0) AS uploader_bytes
+    FROM attachments f JOIN posts p ON p.id=f.post_id WHERE p.workspace_id=$1
+  `,[ctx.workspace.id,user.id]);
+  if(Number(usage?.workspace_bytes??0)+bytes.length>maxWorkspaceBytes) {
+    throw new Problem(409,'This workspace has reached its attachment storage limit.');
+  }
+  if(Number(usage?.uploader_bytes??0)+bytes.length>maxUploaderBytes) {
+    throw new Problem(409,'You have reached your attachment storage limit in this workspace.');
+  }
   return one<{id:string}>(ctx.db,'INSERT INTO attachments(post_id,author_id,name,mime,bytes) VALUES($1,$2,$3,$4,$5) RETURNING id',
     [post.id,user.id,input.name,input.mime,bytes]);
 }
