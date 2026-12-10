@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { CreateScheduleCommand, GetScheduleCommand, SchedulerClient, UpdateScheduleCommand } from '@aws-sdk/client-scheduler';
+import { CreateScheduleCommand, GetScheduleCommand, SchedulerClient, UpdateScheduleCommand, type GetScheduleCommandOutput } from '@aws-sdk/client-scheduler';
 import { NodeHttpHandler } from '@smithy/node-http-handler';
 
 import { one, transaction } from './db';
@@ -44,6 +44,32 @@ export async function authorizedDispatch(value:string|null) {
   return key!==null && timingSafeEqual(Buffer.from(value),Buffer.from('Bearer '+key));
 }
 
+async function lookupSchedule() {
+  const spec=await scheduleSpec();
+  if(!spec) return null;
+  const current=await scheduler.send(new GetScheduleCommand({Name:spec.Name,GroupName:spec.GroupName})).catch(error=>{
+    if(error.name==='ResourceNotFoundException') return null;
+    throw error;
+  });
+  return {spec,current};
+}
+
+function matchesSchedule(current:GetScheduleCommandOutput,spec:NonNullable<Awaited<ReturnType<typeof scheduleSpec>>>) {
+  return current.State===spec.State && current.Target?.Arn===spec.Target.Arn &&
+    current.Target?.RoleArn===spec.Target.RoleArn && current.Target?.Input===spec.Target.Input &&
+    current.ScheduleExpression===spec.ScheduleExpression;
+}
+
+export async function emailScheduleStatus():Promise<boolean> {
+  if(!publishedEmailRuntime()) return false;
+  try {
+    const schedule=await lookupSchedule();
+    return !!schedule?.current && matchesSchedule(schedule.current,schedule.spec);
+  } catch {
+    return false;
+  }
+}
+
 let provisioning:Promise<boolean>|undefined;
 let confirmedUntil=0;
 export async function ensureEmailSchedule(force=false):Promise<boolean> {
@@ -52,17 +78,12 @@ export async function ensureEmailSchedule(force=false):Promise<boolean> {
   if(provisioning) return provisioning;
   provisioning=(async()=>{
     try {
-      const spec=await scheduleSpec();
-      if(!spec) return false;
-      const current=await scheduler.send(new GetScheduleCommand({Name:spec.Name,GroupName:spec.GroupName})).catch(error=>{
-        if(error.name==='ResourceNotFoundException') return null;
-        throw error;
-      });
+      const schedule=await lookupSchedule();
+      if(!schedule) return false;
+      const {spec,current}=schedule;
       if(!current) {
         await scheduler.send(new CreateScheduleCommand(spec));
-      } else if(current.State!==spec.State || current.Target?.Arn!==spec.Target.Arn ||
-        current.Target?.RoleArn!==spec.Target.RoleArn || current.Target?.Input!==spec.Target.Input ||
-        current.ScheduleExpression!==spec.ScheduleExpression) {
+      } else if(!matchesSchedule(current,spec)) {
         await scheduler.send(new UpdateScheduleCommand(spec));
       }
       confirmedUntil=Date.now()+60_000;
