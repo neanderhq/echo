@@ -333,8 +333,28 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.equal((await api(admin,'/email-delivery')).scheduled,true);
 
     const interrupted=(await addPost(author,board,'Check an interrupted acknowledgement after restart')).id;
-    await mode('lose-response');
     await status(admin,interrupted,'complete');
+    assert.deepEqual(states(interrupted),{queued:1});
+    const delivery=await api(admin,'/email-delivery',{});
+    assert.equal(delivery.counts.find(row=>row.state==='failed')?.count??0,0);
+    const disabled=await mode('disable-schedule');
+    assert.equal(disabled.schedule.State,'DISABLED');
+    await admin.page.goto(origin+portal+'/staff/post/'+interrupted);
+    await admin.page.getByRole('button',{name:'Notifications',exact:true}).click();
+    await admin.page.getByRole('button',{name:'View email delivery'}).click();
+    const restoreSchedule=admin.page.getByRole('button',{name:'Restore delivery schedule',exact:true});
+    await expect(restoreSchedule).toBeEnabled();
+    const refreshed=admin.page.waitForResponse(response=>new URL(response.url()).pathname===apiRoot+'/email-delivery' &&
+      response.request().method()==='GET');
+    await admin.page.getByRole('button',{name:'Refresh status',exact:true}).click();
+    assert.equal((await (await refreshed).json()).scheduled,false);
+    assert.equal((await mode('normal')).scheduleWrites,disabled.scheduleWrites);
+    await restoreSchedule.click();
+    await expect(admin.page.getByText('The delivery schedule is active.')).toBeVisible();
+    assert.equal((await mode('normal')).scheduleWrites,disabled.scheduleWrites+1);
+    assert.deepEqual(states(interrupted),{queued:1});
+
+    await mode('lose-response');
     const beforeLoss=(await feedback()).length;
     await runSchedule();
     assert.deepEqual(states(interrupted),{uncertain:1});

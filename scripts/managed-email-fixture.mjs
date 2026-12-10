@@ -6,6 +6,7 @@ import { appendFile } from 'node:fs/promises';
 
 const schedules = new Map();
 let mode = 'normal';
+let scheduleWrites = 0;
 
 async function receiveInMailbox({FromEmailAddress:from, Destination:{ToAddresses:[to]}, Content:{Simple:content}}, id) {
   const socket=createConnection({host:process.env.TEST_SMTP_HOST,port:1025});
@@ -65,8 +66,10 @@ const server=createServer(async(req,res)=>{
     for await(const chunk of req) incoming+=chunk;
     const body=incoming?JSON.parse(incoming):{};
     if(url.pathname==='/fixture') {
-      if(req.method==='POST') mode=body.mode;
-      return respond(200,{mode,schedule:schedules.get('feedback-email')??null});
+      const schedule=schedules.get('feedback-email');
+      if(req.method==='POST' && body.mode==='disable-schedule' && schedule) schedule.State='DISABLED';
+      else if(req.method==='POST') mode=body.mode;
+      return respond(200,{mode,schedule:schedule??null,scheduleWrites});
     }
     if(!req.headers.authorization?.startsWith('AWS4-HMAC-SHA256 ') ||
        !req.headers.authorization.includes('Credential=echo-fixture/')) return respond(403,{},'AccessDeniedException');
@@ -94,6 +97,7 @@ const server=createServer(async(req,res)=>{
       if(req.method==='POST'&&current) return respond(409,{},'ConflictException');
       const ScheduleArn='arn:aws:scheduler:us-east-1:000000000000:schedule/echo-fixture/'+schedule;
       schedules.set(schedule,{...body,Name:schedule,ScheduleArn});
+      scheduleWrites++;
       return respond(200,{ScheduleArn});
     }
     return respond(404,{});
