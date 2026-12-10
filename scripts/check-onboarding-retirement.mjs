@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { chromium, expect } from '@playwright/test';
 import { hashPassword } from '../lib/echo/password.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -16,6 +17,7 @@ export async function checkOnboardingRetirement(origin, sql) {
   const portalLink = token();
   const email = legacy + '@example.test';
   const password = token();
+  const replacementPassword = token();
   const passwordHash = await hashPassword(password);
   sql(`INSERT INTO workspaces (id,slug,name) VALUES ('${workspace}','${slug}','Retirement test');
     INSERT INTO boards (workspace_id,slug,name,audience) VALUES ('${workspace}','feedback','Feedback','public');
@@ -42,7 +44,8 @@ export async function checkOnboardingRetirement(origin, sql) {
     assert.equal(response.status, status, path);
     return response.json();
   }
-  const complete = (link, status) => post('/api/onboarding/complete', { token: link, name: 'Verified member', password }, status);
+  const complete = (link, status, secret = replacementPassword) =>
+    post('/api/onboarding/complete', { token: link, name: 'Verified member', password: secret }, status);
   const member = id => `/api/echo/${slug}/members/${id}`;
 
   const unrelated = randomUUID();
@@ -58,15 +61,19 @@ export async function checkOnboardingRetirement(origin, sql) {
   assert.equal(sql(`SELECT active::text FROM memberships WHERE workspace_id='${workspace}' AND account_id='${legacy}'`),'true');
 
   await complete(staffInvite,410);
-  const accepted = await complete(portalLink,200);
-  assert.equal(accepted.viewer.role,'customer');
-  assert.notEqual(accepted.viewer.id,legacy);
+  await complete(portalLink,409);
+  assert.equal((await (await fetch(origin+'/api/echo/'+slug,{
+    headers:{Cookie:`echo_session=${legacySession}`},
+  })).json()).viewer?.id,legacy);
+  const accepted = await complete(portalLink,200,password);
+  assert.equal(accepted.viewer.role,'admin');
+  assert.equal(accepted.viewer.id,legacy);
   await complete(staffInvite,410);
-  assert.equal(sql(`SELECT (revoked_at IS NOT NULL)::text FROM onboarding_links WHERE token_hash='${digest(staffInvite)}'`),'true');
-  await post(member(legacy),{ role: 'admin', active: true, version: 2 },409,ownerSession);
 
   // A retired row marked active by an older build is still unable to sign in.
-  sql(`UPDATE memberships SET active=true WHERE workspace_id='${workspace}' AND account_id='${legacy}'`);
+  sql(`UPDATE memberships SET onboarding_replaced_at=now() WHERE workspace_id='${workspace}' AND account_id='${legacy}';
+    UPDATE accounts SET password_hash=NULL WHERE id='${legacy}'`);
+  await post(member(legacy),{ role: 'admin', active: true, version: 1 },409,ownerSession);
   await post(member(owner),{ role: 'contributor', active: true, version: 1 },409,ownerSession);
   assert.equal(sql(`SELECT role FROM memberships WHERE workspace_id='${workspace}' AND account_id='${owner}'`),'admin');
 
@@ -92,6 +99,10 @@ export async function checkOnboardingRetirement(origin, sql) {
   const customerView = await preservedGrant.json();
   assert.equal(customerView.viewer?.id,customer);
   assert.ok(customerView.boards.some(board=>board.id===privateBoard));
+  const verifiedInPlace=await complete(customerLink,200,password);
+  assert.equal(verifiedInPlace.viewer.id,customer);
+  const verifiedView=await fetch(origin+api,{headers:{Cookie:`echo_session=${customerSession}`}});
+  assert.ok((await verifiedView.json()).boards.some(board=>board.id===privateBoard));
 
   const demo = randomUUID();
   const demoEmail = demo + '@example.test';
@@ -112,6 +123,7 @@ export async function checkOnboardingRetirement(origin, sql) {
   assert.equal(demoView.viewer?.id,demo);
   assert.ok(demoView.boards.some(board=>board.id===privateBoard));
   assert.equal(sql(`SELECT count(*) FROM accounts WHERE email='${demoEmail}'`),'0');
+  assert.equal((await complete(demoLink,200,password)).viewer.id,demo);
 
   const former = randomUUID();
   const verified = randomUUID();
@@ -125,10 +137,37 @@ export async function checkOnboardingRetirement(origin, sql) {
       ('${digest(outstanding)}','staff','${approvedEmail}','${workspace}','admin',now()+interval '1 hour');`);
   const login = status => post(api+'/auth/login',{email:approvedEmail,password},status);
   await login(401);
-  await complete(outstanding,410);
-  const restored = await post(member(former),{ role: 'contributor', active: true, version: 1 },200,ownerSession);
-  assert.equal(restored.id,verified);
-  await complete(outstanding,410);
-  assert.equal((await login(200)).viewer.role,'contributor');
+  await complete(outstanding,410,password);
+  const requestedRestore={role:'contributor',active:true,version:1};
+  await post(member(former),requestedRestore,409,ownerSession);
+  await post(member(former),{...requestedRestore,replacementAccount:customer},409,ownerSession);
+  await login(401);
+  const people=await fetch(origin+api+'/members?kind=staff',{headers:{Cookie:`echo_session=${ownerSession}`}});
+  assert.deepEqual((await people.json()).members.find(person=>person.id===former)?.replacement,{id:verified,email:approvedEmail});
+  const browser=await chromium.launch();
+  try {
+    const admin=await browser.newContext({viewport:{width:390,height:844}});
+    await admin.addCookies([{name:'echo_session',value:ownerSession,url:origin}]);
+    const page=await admin.newPage();
+    await page.goto(origin+'/w/'+slug+'/staff/people');
+    await page.getByRole('button',{name:'Edit Formerly suspended staff',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Edit member'});
+    await dialog.getByRole('checkbox',{name:'Active membership',exact:true}).check();
+    const submit=dialog.getByRole('button',{name:'Save member',exact:true});
+    await expect(submit).toBeDisabled();
+    await dialog.getByRole('checkbox',{name:'Restore access to '+approvedEmail,exact:true}).check();
+    await expect(submit).toBeEnabled();
+    const restored=page.waitForResponse(r=>r.url().endsWith(member(former))&&r.request().method()==='POST');
+    await submit.click();
+    const response=await restored;
+    assert.equal(response.status(),200,await response.text());
+    assert.equal(response.request().postDataJSON().replacementAccount,verified);
+    assert.equal((await response.json()).id,verified);
+    await expect(dialog).toHaveCount(0);
+  } finally {
+    await browser.close();
+  }
+  await complete(outstanding,410,password);
+  assert.equal((await login(200)).viewer.role,'manager');
   assert.equal(sql(`SELECT active::text FROM memberships WHERE workspace_id='${workspace}' AND account_id='${former}'`),'false');
 }

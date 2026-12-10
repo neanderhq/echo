@@ -81,10 +81,18 @@ export async function members(ctx:Context,params:URLSearchParams) {
     AND ($3='all' OR ($3='staff' AND m.role<>'customer') OR ($3='customer' AND m.role='customer'))`;
   const args=[ctx.workspace.id,q,kind];
   const total=await one<{total:number}>(ctx.db,'SELECT count(*)::int total '+from,args);
-  const rows=(await ctx.db.query<Member>('SELECT a.id,a.name,a.email,m.role,m.active,m.version '+from+' ORDER BY a.name,a.id LIMIT 20 OFFSET $4',[...args,(page-1)*20])).rows;
+  const rows=(await ctx.db.query<Member>(`
+    SELECT a.id,a.name,a.email,m.role,m.active,m.version,
+      CASE WHEN m.onboarding_replaced_at IS NULL AND a.email LIKE ('retired:' || a.id::text || ':%') THEN (
+        SELECT jsonb_build_object('id',verified.id,'email',verified.email)
+        FROM accounts verified WHERE verified.email=substring(a.email from length('retired:' || a.id::text || ':')+1)
+          AND verified.email_verified_at IS NOT NULL AND verified.password_hash IS NOT NULL
+      ) END AS replacement
+    ${from} ORDER BY a.name,a.id LIMIT 20 OFFSET $4
+  `,[...args,(page-1)*20])).rows;
   return {members:rows,total:total?.total??0,page,pageSize:20};
 }
-const memberInput=z.object({role:z.enum(roles),active:z.boolean(),version}).strict();
+const memberInput=z.object({role:z.enum(roles),active:z.boolean(),version,replacementAccount:uuid.optional()}).strict();
 export async function changeMember(ctx:Context,id:string,value:unknown) {
   insist(requireUser(ctx).role==='admin');
   const input=validate(memberInput,value), memberId=validate(uuid,id);
@@ -104,13 +112,13 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
   }
   const retiredPrefix='retired:'+memberId.toLowerCase()+':';
   if(input.active && found.email.startsWith(retiredPrefix)) {
-    // Restore only after the workspace administrator has explicitly chosen the verified identity's role.
+    if(!input.replacementAccount)throw new Problem(409,'Select the verified account that should receive this access.');
     const email=found.email.slice(retiredPrefix.length);
     const restored=await one<{account_id:string}>(ctx.db,`
       INSERT INTO memberships(workspace_id,account_id,role)
-      SELECT $1,id,$3 FROM accounts WHERE email=$2 AND email_verified_at IS NOT NULL AND password_hash IS NOT NULL
+      SELECT $1,id,$3 FROM accounts WHERE email=$2 AND id=$4 AND email_verified_at IS NOT NULL AND password_hash IS NOT NULL
       ON CONFLICT(workspace_id,account_id) DO NOTHING RETURNING account_id
-    `,[ctx.workspace.id,email,input.role]);
+    `,[ctx.workspace.id,email,input.role,input.replacementAccount]);
     if(!restored) throw new Problem(409,'Manage the verified account in People before restoring this membership.');
     await ctx.db.query(`
       UPDATE memberships SET active=false,onboarding_replaced_at=now(),version=version+1 WHERE workspace_id=$1 AND account_id=$2
@@ -123,6 +131,7 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
     await audit(ctx,'Restored verified member access',restored.account_id);
     return {id:restored.account_id};
   }
+  if(input.replacementAccount)throw new Problem(400,'Choose a replacement only when restoring a retired membership.');
   await ctx.db.query('UPDATE memberships SET role=$3,active=$4,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
     [ctx.workspace.id,memberId,input.role,input.active]);
   if(!input.active) await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);

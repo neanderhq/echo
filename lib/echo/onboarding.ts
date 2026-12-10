@@ -234,18 +234,19 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
   const old = await one<Account>(db,`
     SELECT id,name,password_hash,email_verified_at IS NOT NULL AS verified FROM accounts WHERE email=$1 FOR UPDATE
   `,[email]);
-  if (old?.verified && old.password_hash) {
-    if (!await verifyPassword(password,old.password_hash)) throw new Problem(401,'Use the password for your existing Echo account.');
-    return old;
+  if (old?.password_hash) {
+    if (await verifyPassword(password,old.password_hash)) {
+      if (!old.verified) await db.query('UPDATE accounts SET email_verified_at=now() WHERE id=$1',[old.id]);
+      return old;
+    }
+    if (old.verified) throw new Problem(401,'Use the password for your existing Echo account.');
   }
   const label = validate(word('Name',80),name);
   const hash = await hashPassword(validate(newPassword,password));
   if (old && !old.verified) {
     const protectedAccess = await one(db, `SELECT 1 FROM memberships m
-      WHERE m.account_id=$1 AND m.active AND (
-        (m.role<>'customer' AND ($2::uuid IS NULL OR m.workspace_id<>$2))
-        OR ${hasBoardGrant}
-      ) LIMIT 1`,[old.id,workspaceId??null]);
+      WHERE m.account_id=$1 AND m.active AND (m.role<>'customer' OR ${hasBoardGrant})
+      LIMIT 1`,[old.id]);
     if (protectedAccess) throw new Problem(409,'Ask an administrator in your existing workspace to review your access before verifying this address.');
     await requireAnotherAdministrator(db,old.id);
     await revokeBlockedInvitations(db,old.id,email);
@@ -253,6 +254,14 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
     await db.query('UPDATE accounts SET email=$1,password_hash=NULL WHERE id=$2',[`retired:${old.id}:${email}`,old.id]);
     await db.query('DELETE FROM sessions WHERE account_id=$1',[old.id]);
     await db.query('UPDATE memberships SET active=false,onboarding_replaced_at=now(),version=version+1 WHERE account_id=$1 AND active',[old.id]);
+  }
+  if (!old && workspaceId) {
+    const demo = await one<Account>(db,'SELECT id,name,password_hash FROM accounts WHERE email=$1 FOR UPDATE',
+      [demoAccountKey(workspaceId,email)]);
+    if (demo?.password_hash && await verifyPassword(password,demo.password_hash)) {
+      await db.query('UPDATE accounts SET email=$1,email_verified_at=now() WHERE id=$2',[email,demo.id]);
+      return demo;
+    }
   }
   const account = old?.verified ?
     await one<Account>(db,'UPDATE accounts SET name=$1,password_hash=$2,email_verified_at=now() WHERE id=$3 RETURNING id,name',[label,hash,old.id]) :
@@ -263,7 +272,8 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
 async function retireDemoMembership(db: PoolClient, workspaceId: string, email: string) {
   const demo = await one<{id:string}>(db, 'SELECT id FROM accounts WHERE email=$1', [demoAccountKey(workspaceId,email)]);
   if (!demo) return;
-  if (await one(db, `SELECT 1 FROM memberships m WHERE m.account_id=$1 AND m.workspace_id=$2 AND m.active AND ${hasBoardGrant}`,
+  if (await one(db, `SELECT 1 FROM memberships m WHERE m.account_id=$1 AND m.workspace_id=$2 AND m.active
+    AND (m.role<>'customer' OR ${hasBoardGrant})`,
     [demo.id,workspaceId])) {
     throw new Problem(409,'Ask an administrator in your existing workspace to review your access before verifying this address.');
   }

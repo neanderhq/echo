@@ -120,14 +120,16 @@ export function BoardsSettings({base,href,boards,revision,refresh}:{base:string;
 function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>void;close:()=>void}){
   const [role,setRole]=useState<Role>(m.role);
   const [active,set]=useState(m.active);
+  const [restoreVerified,setRestoreVerified]=useState(false);
   const action=useAction();
   return <Modal title="Edit member" description={m.name+' · '+m.email} close={close}>
-    <form className="form-stack" onSubmit={async e=>{e.preventDefault();const changed=await action.run(()=>send(base+'/members/'+m.id,{role,active,version:m.version}));if(changed){refresh();close();}}}>
+    <form className="form-stack" onSubmit={async e=>{e.preventDefault();const changed=await action.run(()=>send(base+'/members/'+m.id,{role,active,version:m.version,replacementAccount:active&&restoreVerified?m.replacement?.id:undefined}));if(changed){refresh();close();}}}>
       <Choice label="Role" value={role} onValueChange={next=>setRole(next as Role)}>{roles.map(r=><ChoiceItem value={r} key={r}>{r[0].toUpperCase()+r.slice(1)}</ChoiceItem>)}</Choice>
       <Label className="check-label"><Checkbox checked={active} onCheckedChange={checked=>set(checked===true)}/> Active membership</Label>
+      {active&&m.replacement&&<Label className="check-label"><Checkbox checked={restoreVerified} onCheckedChange={checked=>setRestoreVerified(checked===true)}/><span className="break-all">Restore access to {m.replacement.email}</span></Label>}
       {!active&&<p className="field-help">Existing sessions lose access when this change is saved.</p>}
       <NoticeBox error={action.error}/>
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending}>Save member</Button></div>
+      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||Boolean(active&&m.replacement&&!restoreVerified)}>Save member</Button></div>
     </form>
   </Modal>;
 }
