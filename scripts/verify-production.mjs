@@ -47,13 +47,13 @@ async function verifyLoginIsolation(port) {
     body:JSON.stringify(data), signal:AbortSignal.timeout(2500),
   });
   const login = (workspace,email,source) => request(workspace,'auth/login',{email,password:demoPassword},{'X-Echo-Fixture-IP':source});
-  const expiredSource = '192.0.2.10';
+  const exhaustedSource = '192.0.2.10';
   await database.connect();
   try {
     const {rows:[workspace]} = await database.query("SELECT id FROM workspaces WHERE slug='lumen'");
-    const key = createHash('sha256').update('password-login:'+workspace.id+':'+expiredSource).digest('hex');
+    const key = createHash('sha256').update('password-login:'+workspace.id+':'+exhaustedSource).digest('hex');
     await database.query("INSERT INTO onboarding_attempts VALUES ($1,120,now()+interval '15 minutes')",[key]);
-    assert.equal((await login('lumen','admin@lumen.example',expiredSource)).status,429);
+    assert.equal((await login('lumen','admin@lumen.example',exhaustedSource)).status,429);
     assert.equal((await login('lumen','admin@lumen.example','192.0.2.11')).status,200);
     const outsider = await login('northstar','outsider@northstar.example','192.0.2.11');
     assert.equal(outsider.status,200);
@@ -62,10 +62,12 @@ async function verifyLoginIsolation(port) {
     await database.query('SELECT id FROM workspaces WHERE id=$1 FOR NO KEY UPDATE',[workspace.id]);
     const [accounting, otherWrite] = await Promise.all([
       login('lumen','unregistered@example.invalid','192.0.2.12'),
-      request('northstar','email-preference',{enabled:true},{Cookie:cookie}),
+      request('northstar','boards',{
+        name:'Concurrent fixture board',slug:'fixture-login-isolation',description:'Disposable proof of an authorized write.',audience:'staff',
+      },{Cookie:cookie}),
     ]);
     assert.equal(accounting.status,401);
-    assert.equal(otherWrite.status,200);
+    assert.equal(otherWrite.status,200,await otherWrite.text());
   } finally {
     await database.query('ROLLBACK').catch(()=>{});
     await database.end();
