@@ -43,7 +43,8 @@ hooks.deregister();
 const workspace = { id: 'workspace', slug: 'example', name: 'Example' };
 const otherWorkspace = { id: 'other-workspace', slug: 'other', name: 'Other' };
 const viewer = { id: 'member', name: 'Member', role: 'customer' };
-const budgetKey = workspace => createHash('sha256').update('password-login:' + workspace.id).digest('hex');
+const testSource = '192.0.2.10';
+const budgetKey = workspace => createHash('sha256').update('password-login:' + workspace.id + ':' + testSource).digest('hex');
 const rows = (...rows) => ({ rows });
 
 function installDatabase(t, query, onConnectQueued = () => {}) {
@@ -83,10 +84,10 @@ function installDatabase(t, query, onConnectQueued = () => {}) {
   return database;
 }
 
-function post(workspace, resource, body, cookie = '') {
+function post(workspace, resource, body, cookie = '', source = testSource) {
   const origin = process.env.ECHO_APP_ORIGIN || 'https://example.test';
   return POST(new Request(origin, { method: 'POST',
-    headers: { origin: new URL(origin).origin, 'Content-Type': 'application/json', cookie },
+    headers: { origin: new URL(origin).origin, 'Content-Type': 'application/json', 'X-Fixture-Client-IP': source, cookie },
     body: JSON.stringify(body),
   }), { params: Promise.resolve({ workspace: workspace.slug, resource }) });
 }
@@ -94,7 +95,11 @@ function post(workspace, resource, body, cookie = '') {
 const attempt = (index, target = workspace) =>
   post(target, ['auth', 'login'], { email: `member-${index}@example.test`, password: 'placeholder' });
 
-test('exhausted workspace budget leaves another workspace and authorized writes available', { timeout: 10000 }, async t => {
+test('exhausted source budget leaves other sources, workspaces and authorized writes available', { timeout: 10000 }, async t => {
+  const key = 'ECHO_TRUSTED_CLIENT_IP_HEADER';
+  const prior = process.env[key];
+  process.env[key] = 'X-Fixture-Client-IP';
+  t.after(() => { if (prior === undefined) delete process.env[key]; else process.env[key] = prior; });
   const budgets = new Map();
   const accounts = new Set();
   const admissionStarted = Promise.withResolvers();
@@ -118,7 +123,6 @@ test('exhausted workspace budget leaves another workspace and authorized writes 
     if (sql.includes('INSERT INTO onboarding_attempts')) {
       assert.equal(state.workspaceLocked, undefined);
       const [key, budget] = values;
-      assert.equal(key, budgetKey(state.workspace));
       const used = budgets.get(key) ?? 0;
       if (key === lockedKey) {
         admissionStarted.resolve();
@@ -137,7 +141,7 @@ test('exhausted workspace budget leaves another workspace and authorized writes 
       return rows({ attempts: 1 });
     }
     if (sql.startsWith('DELETE FROM login_attempts') || sql.includes('FROM accounts a JOIN memberships')) return rows();
-    if (sql === 'SELECT id,slug,name FROM workspaces WHERE slug=$1 FOR UPDATE') {
+    if (sql === 'SELECT id,slug,name FROM workspaces WHERE slug=$1 FOR NO KEY UPDATE') {
       state.workspaceLocked = true;
       return rows(workspace);
     }
@@ -193,6 +197,10 @@ test('exhausted workspace budget leaves another workspace and authorized writes 
     lockedKey = budgetKey(otherWorkspace);
     assert.equal((await attempt(123, otherWorkspace)).status, 429);
     assert.equal(verifyPassword.mock.callCount(), 121);
+    const independent = post(workspace, ['auth', 'login'],
+      { email: 'other-source@example.test', password: 'placeholder' }, '', '192.0.2.11');
+    assert.equal((await independent).status, 401);
+    assert.equal(verifyPassword.mock.callCount(), 122);
   } finally {
     unlockCounter();
     await Promise.allSettled(requests);
@@ -224,7 +232,7 @@ test('password login checks the current credential and membership before startin
         if (sql.includes('SELECT a.id,a.password_hash FROM accounts')) {
           return rows({ id: viewer.id, password_hash: passwordHash });
         }
-        if (sql === 'SELECT id FROM workspaces WHERE id=$1 FOR UPDATE') {
+        if (sql === 'SELECT id FROM workspaces WHERE id=$1 FOR NO KEY UPDATE') {
           assert.deepEqual(values, [workspace.id]);
           state.workspaceLocked = workspaceLocked = true;
           return rows(workspace);

@@ -8,7 +8,11 @@ function pool() {
   return globalDb.echoDatabase ??= new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 3000 });
 }
 export class Problem extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
 }
 export type Context = { db: PoolClient; workspace: { id: string; slug: string; name: string }; viewer: Viewer | null };
 export async function transaction<T>(write: boolean, work: (db: PoolClient) => Promise<T>) {

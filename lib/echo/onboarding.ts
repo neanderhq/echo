@@ -220,7 +220,7 @@ export async function completeLink(req: Request, value: unknown) {
     return link;
   });
   return transaction(true,async db => {
-    if (initial.workspace_id) await one(db,'SELECT id FROM workspaces WHERE id=$1 FOR UPDATE',[initial.workspace_id]);
+    if (initial.workspace_id) await one(db,'SELECT id FROM workspaces WHERE id=$1 FOR NO KEY UPDATE',[initial.workspace_id]);
     // Serialize claims of a mailbox across workspaces, and recheck the link under lock.
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[initial.email]);
     const link = await activeLink(db,input.token,true);

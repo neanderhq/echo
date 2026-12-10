@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
 import { z } from 'zod';
 import type { PoolClient } from 'pg';
 import { absent, one, Problem, transaction, type Context, validate, word } from './db';
@@ -11,6 +12,8 @@ const sessionSeconds = 7 * 24 * 60 * 60;
 export const emailAddress = z.email().max(254).transform(email => email.toLowerCase());
 const login = z.object({ email: emailAddress, password: z.string().min(1).max(128) }).strict();
 const loginBudget = 120;
+const maxConcurrentPasswordChecks = 2;
+let activePasswordChecks = 0;
 const signup = z.object({ email: emailAddress, name: word('Name', 80), password: z.string().min(12, 'Use at least 12 characters.').max(128) }).strict();
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -19,7 +22,7 @@ export function sessionToken(req: Request) {
   return token && /^[\w-]{43}$/.test(token) ? digest(token) : null;
 }
 export async function context(db: PoolClient, workspace: string, req: Request, write: boolean): Promise<Context> {
-  const row = await one<Context['workspace']>(db, 'SELECT id,slug,name FROM workspaces WHERE slug=$1' + (write ? ' FOR UPDATE' : ''), [workspace]);
+  const row = await one<Context['workspace']>(db, 'SELECT id,slug,name FROM workspaces WHERE slug=$1' + (write ? ' FOR NO KEY UPDATE' : ''), [workspace]);
   if (!row) throw absent();
   const token = sessionToken(req);
   const viewer = token ? await one<Viewer>(db, `
@@ -43,14 +46,33 @@ function reply(req: Request, token: string, viewer: Viewer | null, extra = {}) {
 const limitedLogin = () => Response.json({ error: 'Sign-in is temporarily limited. Try again in 15 minutes.' }, { status: 429 });
 const failedLogin = () => Response.json({ error: 'The email or password did not match an active account.' }, { status: 401 });
 
+function trustedLoginSource(req: Request) {
+  // Set only when a trusted ingress strips and overwrites this header.
+  const header = process.env.ECHO_TRUSTED_CLIENT_IP_HEADER;
+  if (!header || !/^[a-z0-9-]+$/i.test(header)) return null;
+  const value = req.headers.get(header) ?? '';
+  const family = isIP(value);
+  if (family === 4) return value;
+  if (family === 6 && !value.includes('%')) return new URL('http://[' + value + ']').hostname;
+  return null;
+}
+
 export async function loginWithPassword(workspace: string, req: Request, data: unknown) {
+  const input = validate(login, data);
+  const source = trustedLoginSource(req);
   const admission = await transaction(true, async db => {
     const row = await one<{ id: string }>(db, 'SELECT id FROM workspaces WHERE slug=$1', [workspace]);
     if (!row) throw absent();
-    const input = validate(login, data);
-    const key = digest('password-login:' + row.id);
+    if (!source) return row.id;
+    const key = digest('password-login:' + row.id + ':' + source);
     // Read exhausted counters without locking them. Concurrent admissions fail fast if an update is in progress.
     const admitted = await one(db, `
+      WITH expired AS (
+        SELECT key FROM onboarding_attempts WHERE expires_at<=now() AND key<>$1
+        ORDER BY expires_at LIMIT 10 FOR UPDATE SKIP LOCKED
+      ), cleaned AS (
+        DELETE FROM onboarding_attempts WHERE key IN (SELECT key FROM expired)
+      )
       INSERT INTO onboarding_attempts
       SELECT $1,1,now()+interval '15 minutes'
       WHERE NOT EXISTS (
@@ -62,12 +84,11 @@ export async function loginWithPassword(workspace: string, req: Request, data: u
       WHERE onboarding_attempts.expires_at<=now() OR onboarding_attempts.attempts<$2
       RETURNING attempts
     `, [key, loginBudget]);
-    if (!admitted) return null;
-    return { workspaceId: row.id, input };
+    return admitted ? row.id : null;
   });
   if (!admission) return limitedLogin();
 
-  const { workspaceId, input } = admission;
+  const workspaceId = admission;
   const key = digest('login:' + input.email);
   const candidate = await transaction(true, async db => {
     await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND expires_at<=now()', [workspaceId]);
@@ -88,10 +109,18 @@ export async function loginWithPassword(workspace: string, req: Request, data: u
   });
   if (!candidate) return limitedLogin();
   const { account } = candidate;
-  if (!await verifyPassword(input.password, account?.password_hash) || !account) return failedLogin();
+  if (activePasswordChecks >= maxConcurrentPasswordChecks) {
+    return Response.json({ error: 'Sign-in is busy. Try again shortly.' }, { status: 429, headers: { 'Retry-After': '1' } });
+  }
+  activePasswordChecks++;
+  try {
+    if (!await verifyPassword(input.password, account?.password_hash) || !account) return failedLogin();
+  } finally {
+    activePasswordChecks--;
+  }
 
   return transaction(true, async db => {
-    if (!await one(db, 'SELECT id FROM workspaces WHERE id=$1 FOR UPDATE', [workspaceId])) throw absent();
+    if (!await one(db, 'SELECT id FROM workspaces WHERE id=$1 FOR NO KEY UPDATE', [workspaceId])) throw absent();
     const viewer = await one<Viewer>(db, `
       SELECT a.id,a.name,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
       WHERE a.id=$1 AND m.workspace_id=$2 AND m.active AND a.password_hash=$3 FOR UPDATE OF a,m
