@@ -60,12 +60,17 @@ export async function authenticate(ctx: Context, req: Request, operation: string
       RETURNING attempts
     `, [workspace.id, key]);
     if (attempt && attempt.attempts > 8) return Response.json({ error: 'Sign-in is temporarily limited. Try again in 15 minutes.' }, { status: 429 });
-    const account = await one<Viewer & { password_hash: string | null }>(db, `
-      SELECT a.id,a.name,a.password_hash,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
+    const legacyKey=legacyAccountKey(input.email);
+    const {rows:[primary,alternative]} = await db.query<Viewer & { email:string;password_hash:string|null }>(`
+      SELECT a.id,a.name,a.email,a.password_hash,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
       WHERE a.email IN ($1,$3,$4) AND m.workspace_id=$2 AND m.active
-      ORDER BY (a.email=$1) DESC,(a.email=$4) DESC LIMIT 1 FOR UPDATE OF a
-    `, [input.email, workspace.id, demoAccountKey(workspace.id, input.email),legacyAccountKey(input.email)]);
-    if (!await verifyPassword(input.password, account?.password_hash) || !account) {
+      ORDER BY (a.email=$4) DESC,(a.email=$1) DESC LIMIT 2 FOR UPDATE OF a
+    `, [input.email, workspace.id, demoAccountKey(workspace.id, input.email),legacyKey]);
+    let account=await verifyPassword(input.password,primary?.password_hash)?primary:undefined;
+    // A password that matches both identities only authorizes the legacy membership.
+    if(!account&&primary?.email===legacyKey&&alternative?.email===input.email &&
+      await verifyPassword(input.password,alternative.password_hash)) account=alternative;
+    if (!account) {
       return Response.json({ error: 'The email or password did not match an active account.' }, { status: 401 });
     }
     await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND key=$2', [workspace.id,key]);

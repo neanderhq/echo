@@ -120,16 +120,19 @@ export function BoardsSettings({base,href,boards,revision,refresh}:{base:string;
 function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>void;close:()=>void}){
   const [role,setRole]=useState<Role>(m.role);
   const [active,set]=useState(m.active);
-  const [restoreVerified,setRestoreVerified]=useState(false);
+  const [confirmVerified,setConfirmVerified]=useState(false);
   const action=useAction();
+  const assignStaff=m.legacyCustomer&&role!=='customer';
+  const requiresVerified=active&&(assignStaff||(!m.legacyCustomer&&Boolean(m.replacement)));
   return <Modal title="Edit member" description={m.name+' · '+m.email} close={close}>
-    <form className="form-stack" onSubmit={async e=>{e.preventDefault();const changed=await action.run(()=>send(base+'/members/'+m.id,{role,active,version:m.version,replacementAccount:active&&restoreVerified?m.replacement?.id:undefined}));if(changed){refresh();close();}}}>
-      <Choice label="Role" value={role} onValueChange={next=>setRole(next as Role)}>{roles.map(r=><ChoiceItem value={r} key={r}>{r[0].toUpperCase()+r.slice(1)}</ChoiceItem>)}</Choice>
-      <Label className="check-label"><Checkbox checked={active} onCheckedChange={checked=>set(checked===true)}/> Active membership</Label>
-      {active&&m.replacement&&<Label className="check-label"><Checkbox checked={restoreVerified} onCheckedChange={checked=>setRestoreVerified(checked===true)}/><span className="break-all">Restore access to {m.replacement.email}</span></Label>}
+    <form className="form-stack" onSubmit={async e=>{e.preventDefault();const changed=await action.run(()=>send(base+'/members/'+m.id,{role,active,version:m.version,replacementAccount:requiresVerified&&confirmVerified?m.replacement?.id:undefined}));if(changed){refresh();close();}}}>
+      <Choice label="Role" value={role} onValueChange={next=>{setRole(next as Role);setConfirmVerified(false);}}>{roles.map(r=><ChoiceItem value={r} key={r}>{r[0].toUpperCase()+r.slice(1)}</ChoiceItem>)}</Choice>
+      <Label className="check-label"><Checkbox checked={active} onCheckedChange={checked=>{set(checked===true);setConfirmVerified(false);}}/> Active membership</Label>
+      {requiresVerified&&m.replacement&&<Label className="check-label"><Checkbox checked={confirmVerified} onCheckedChange={checked=>setConfirmVerified(checked===true)}/><span className="break-all">{assignStaff?'Assign staff access to ':'Restore access to '}{m.replacement.email}</span></Label>}
+      {requiresVerified&&!m.replacement&&<p className="field-help">A verified account is required to assign staff access.</p>}
       {!active&&<p className="field-help">Existing sessions lose access when this change is saved.</p>}
       <NoticeBox error={action.error}/>
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||Boolean(active&&m.replacement&&!restoreVerified)}>Save member</Button></div>
+      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||Boolean(requiresVerified&&(!m.replacement||!confirmVerified))}>Save member</Button></div>
     </form>
   </Modal>;
 }
@@ -150,7 +153,7 @@ export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:
     </form>
     {error?<NoticeBox error={error}/>:!data?<Loading/>:<>
      <p className="result-meta" aria-live="polite">{data.total} {data.total===1?'member':'members'}</p>
-     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><span className="avatar" aria-hidden>{initials(m.name)}</span><div className="grow"><h2>{m.name}</h2><p>{m.email}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:'Inactive'}</Badge>
+     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><span className="avatar" aria-hidden>{initials(m.name)}</span><div className="grow"><h2>{m.name}</h2><p>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:'Inactive'}</Badge>
       <Button variant="outline" aria-label={'Edit '+m.name} onClick={()=>setSelected(m)}>Edit</Button></article>)}</div>:<Empty title="No matching members"/>}
      <PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage}/>
     </>}

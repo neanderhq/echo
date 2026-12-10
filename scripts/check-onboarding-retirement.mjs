@@ -110,6 +110,11 @@ export async function checkOnboardingRetirement(origin, sql) {
   sql(`UPDATE memberships SET active=true WHERE workspace_id='${workspace}' AND account_id='${customer}'`);
   const verifiedView=await fetch(origin+api,{headers:{Cookie:`echo_session=${customerSession}`}});
   assert.ok((await verifiedView.json()).boards.some(board=>board.id===privateBoard));
+  const staffAccess={role:'contributor',active:true,version:1};
+  const rejectedInvitation=await post(api+'/invitations',{email:customerEmail,role:'contributor'},409,ownerSession);
+  assert.match(rejectedInvitation.error,/People/);
+  await post(member(customer),staffAccess,409,ownerSession);
+  await post(member(customer),{...staffAccess,replacementAccount:customer},409,ownerSession);
 
   const demo = randomUUID();
   const demoEmail = demo + '@example.test';
@@ -239,6 +244,20 @@ export async function checkOnboardingRetirement(origin, sql) {
     assert.equal(response.request().postDataJSON().replacementAccount,verified);
     assert.equal((await response.json()).id,verified);
     await expect(dialog).toHaveCount(0);
+
+    await page.getByRole('combobox',{name:'Group',exact:true}).click();
+    await page.getByRole('option',{name:'Customers',exact:true}).click();
+    await page.getByRole('button',{name:'Edit Granted legacy customer',exact:true}).click();
+    await dialog.getByRole('combobox',{name:'Role',exact:true}).click();
+    await page.getByRole('option',{name:'Contributor',exact:true}).click();
+    await expect(submit).toBeDisabled();
+    await dialog.getByRole('checkbox',{name:'Assign staff access to '+customerEmail,exact:true}).check();
+    const assigned=page.waitForResponse(r=>r.url().endsWith(member(customer))&&r.request().method()==='POST');
+    await submit.click();
+    const assignment=await assigned;
+    assert.equal(assignment.status(),200,await assignment.text());
+    assert.equal((await assignment.json()).id,separatedCustomer.viewer.id);
+    await expect(dialog).toHaveCount(0);
   } finally {
     await browser.close();
   }
@@ -246,4 +265,10 @@ export async function checkOnboardingRetirement(origin, sql) {
   await complete(outstanding,410,password);
   assert.equal((await login(200)).viewer.role,'manager');
   assert.equal(sql(`SELECT active::text FROM memberships WHERE workspace_id='${workspace}' AND account_id='${former}'`),'false');
+  const verifiedStaff=await post(api+'/auth/login',{email:customerEmail,password:replacementPassword},200);
+  assert.equal(verifiedStaff.viewer.id,separatedCustomer.viewer.id);
+  assert.equal(verifiedStaff.viewer.role,'contributor');
+  const legacyCustomer=await post(api+'/auth/login',{email:customerEmail,password},200);
+  assert.equal(legacyCustomer.viewer.id,customer);
+  assert.equal(legacyCustomer.viewer.role,'customer');
 }
