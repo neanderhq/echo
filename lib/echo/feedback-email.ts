@@ -50,8 +50,7 @@ const customerReplyBudget = `
         AND (discussion.id=$2 OR discussion.merged_into=$2)) = 0
     FROM feedback_emails jobs
     JOIN posts discussion ON discussion.id=jobs.post_id
-    JOIN memberships sender ON sender.workspace_id=jobs.workspace_id AND sender.account_id=jobs.actor_id
-    WHERE jobs.workspace_id=$1 AND jobs.event='reply' AND sender.role='customer'
+    WHERE jobs.workspace_id=$1 AND jobs.customer_reply
       AND jobs.created_at>statement_timestamp()-interval '1 hour'
   )`;
 
@@ -61,12 +60,12 @@ export async function enqueueFeedbackEmail(ctx: Context, post: string, event: Ev
   const customerReply = actor.role==='customer' && event==='reply';
   // The write transaction holds the workspace lock across the budget check and insert.
   const result = await ctx.db.query(`
-    INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,comment_id,status,preference_revision,created_at)
-    SELECT $1,account_id,$2,$4,$3,$6,$5,$7,revision,${customerReply?'statement_timestamp()':'now()'}
+    INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,comment_id,status,preference_revision,customer_reply,created_at)
+    SELECT $1,account_id,$2,$4,$3,$6,$5,$7,revision,$8::boolean,statement_timestamp()
     FROM (${recipientQuery('')}) eligible
     ${customerReply?customerReplyBudget:''}
     ON CONFLICT (post_id,event,event_key,recipient_id) DO NOTHING
-  `, [ctx.workspace.id,post,event,actor.id,details.comment??null,key,details.status??null]);
+  `, [ctx.workspace.id,post,event,actor.id,details.comment??null,key,details.status??null,customerReply]);
   return result.rowCount ?? 0;
 }
 

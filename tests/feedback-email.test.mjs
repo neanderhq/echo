@@ -33,7 +33,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
       request_key, request_fingerprint);
     CREATE TABLE notifications (workspace_id, account_id, post_id, event);
     CREATE TABLE feedback_emails (workspace_id, recipient_id, post_id, actor_id, event, event_key, comment_id,
-      status, preference_revision, created_at, UNIQUE(post_id,event,event_key,recipient_id));
+      status, preference_revision, customer_reply, created_at, UNIQUE(post_id,event,event_key,recipient_id));
   `);
   // Run the write queries against an isolated fixture, adapting PostgreSQL's cast and interval syntax.
   const db = {

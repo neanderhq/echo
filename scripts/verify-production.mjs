@@ -9,6 +9,7 @@ import { checkFeedback, demoPassword } from './check-feedback.mjs';
 import { checkBrowser } from './check-browser.mjs';
 import { checkPreviewEmail } from './check-preview-email.mjs';
 import { checkEmail } from './check-email.mjs';
+import { checkReplyBudget } from './check-reply-budget.mjs';
 import { checkOnboarding } from './check-onboarding.mjs';
 import { handler } from '../functions/feedback-email/dispatch.mjs';
 import { assertStartupReadiness, freePort, waitReady } from './test-server.mjs';
@@ -64,7 +65,7 @@ try {
   assert.match(docker('exec',db,'psql','-U','echo','-d','echo','-Atc','SELECT count(*) FROM feedback_emails'),/^0\s*$/);
   assert.match(migrate(),/Database migrations complete/);
   assert.equal(docker('exec',db,'psql','-U','echo','-d','echo','-Atc',
-    'SELECT count(*) FROM drizzle.__drizzle_migrations').trim(),'3');
+    'SELECT count(*) FROM drizzle.__drizzle_migrations').trim(),String(journal.entries.length));
   // A current legacy database has all three old records but no Drizzle history.
   const dataDigests=()=>{
     const tables=docker('exec',db,'psql','-U','echo','-d','echo','-Atc',
@@ -186,6 +187,8 @@ try {
     sql,awsFixture,dispatchArn,
     restart:async()=>{docker('restart',onboardingApp);await waitReady(selfServe);},
   });
+  await checkReplyBudget(selfServe,sql);
+  check('customer reply email limits hold across senders, recipients, role changes, and concurrent comments');
   await startDatabase(previewDb);
   migrate(previewDb);
   const previewHost='127.0.0.1:'+await freePort();
