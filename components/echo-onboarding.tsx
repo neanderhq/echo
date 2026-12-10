@@ -17,6 +17,7 @@ type LinkDetails = {
   workspaceSlug:string|null;
   role:string|null;
   hasPassword:boolean;
+  requiresWorkspacePassword:boolean;
 };
 
 export function SetupFrame({children}:{children:ReactNode}) {
@@ -101,6 +102,7 @@ export function CompleteSetup() {
   const [state,setState]=useState<{details?:LinkDetails;error?:string}>();
   const [name,setName]=useState('');
   const [password,setPassword]=useState('');
+  const [workspacePassword,setWorkspacePassword]=useState('');
   const [workspaceName,setWorkspaceName]=useState('');
   const [slug,setSlug]=useState('');
   const [editedSlug,setEditedSlug]=useState(false);
@@ -126,6 +128,7 @@ export function CompleteSetup() {
       try {
         return await send<{path:string;reset?:boolean}>('/api/onboarding/complete',{
           token:token.current,password,...(newAccount?{name}:{}),...(company?{workspaceName,slug}:{}),
+          ...(details?.requiresWorkspacePassword?{workspacePassword}:{}),
         });
       } catch (error) {
         if(error instanceof RequestProblem&&error.status===410)setState({error:error.message});
@@ -157,6 +160,9 @@ export function CompleteSetup() {
           <Label>{reset?'New password':details.hasPassword?'Your Echo password':'Password'}
             <Input type="password" value={password} onChange={e=>setPassword(e.target.value)} maxLength={128}
               minLength={newAccount||reset?12:undefined} autoComplete={newAccount||reset?'new-password':'current-password'} required/></Label>
+          {details.requiresWorkspacePassword&&<Label>Your existing workspace password
+            <Input type="password" value={workspacePassword} onChange={e=>setWorkspacePassword(e.target.value)} maxLength={128} required/>
+          </Label>}
           {(newAccount||reset)&&<p className="field-help">Use at least 12 characters.</p>}
           <NoticeBox error={action.error}/>
           <Button disabled={action.pending}>
