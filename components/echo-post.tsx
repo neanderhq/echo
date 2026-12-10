@@ -123,7 +123,7 @@ function CommentForm({base,post,refresh,comment,parent,internal=false,done}:{bas
       <Button disabled={action.pending}>{comment?'Save comment':parent?'Post reply':internal?'Add internal note':'Post comment'}</Button></div>
   </form>;
 }
-function useDetailPage<K extends 'discussion'|'attachments'>(data:Detail, url:string, staffView:boolean, key:K){
+function useDetailPage<K extends 'discussion'|'attachments'>(data:Detail, url:string, staffView:boolean, key:K, refresh:()=>void){
   const cursorKey=`${key}After` as const;
   const [loaded,setLoaded]=useState<{seed:Detail;rows:DetailPages[K];after:string|null}>();
   const page=loaded?.seed===data?loaded:{rows:data[key],after:data[cursorKey]};
@@ -132,7 +132,13 @@ function useDetailPage<K extends 'discussion'|'attachments'>(data:Detail, url:st
     if(!page.after)return;
     const query=new URLSearchParams({[cursorKey]:page.after});
     if(staffView)query.set('staff','1');
-    const next=await action.run(()=>api<DetailPages>(url+'?'+query));
+    const next=await action.run(async()=>{
+      try { return await api<DetailPages>(url+'?'+query); }
+      catch(error){
+        if(!(error instanceof RequestProblem)||error.status!==409)throw error;
+        refresh();
+      }
+    });
     if(next)setLoaded({seed:data,rows:[...page.rows,...next[key]] as DetailPages[K],after:next[cursorKey]});
   }
   return {...page,more,pending:action.pending,error:action.error};
@@ -143,7 +149,7 @@ function Discussion({data,base,url,refresh,viewer,staffView,signIn}:{
   const [editing,setEditing]=useState('');
   const [reply,setReply]=useState('');
   const [internal,setInternal]=useState(false);
-  const page=useDetailPage(data,url,staffView,'discussion');
+  const page=useDetailPage(data,url,staffView,'discussion',refresh);
   const rows=page.rows;
   const replies=new Map<string,Comment[]>();
   for(const c of rows) {
@@ -177,7 +183,7 @@ function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:
   const [file,setFile]=useState<File>();
   const [fieldKey,setFieldKey]=useState(0);
   const action=useAction();
-  const page=useDetailPage(data,url,staffView,'attachments');
+  const page=useDetailPage(data,url,staffView,'attachments',refresh);
   async function uploadFile(e:FormEvent){
     e.preventDefault();
     if(!file)return;

@@ -88,6 +88,17 @@ test('anonymous merged feedback is paged in thread order with current board acce
   assert(!discussion.includes(note));
   assert.deepEqual(attachments,files);
 
+  db.prepare('DELETE FROM attachments WHERE id=?').run(first.attachmentsAfter);
+  await assert.rejects(detail(ctx,canonical,false,new URLSearchParams({attachmentsAfter:first.attachmentsAfter})),{status:409});
+  const reopened=await detail(ctx,canonical,false);
+  const nextFiles=await detail(ctx,canonical,false,new URLSearchParams({attachmentsAfter:reopened.attachmentsAfter}));
+  assert.equal(nextFiles.attachments[0].id,files[9]);
+  assert(!reopened.attachments.some(row=>row.id===first.attachmentsAfter));
+
+  db.prepare('UPDATE posts SET merged_into=NULL WHERE id=?').run(duplicates[0]);
+  await assert.rejects(detail(ctx,canonical,false,new URLSearchParams({discussionAfter:first.discussionAfter})),{status:409});
+  assert((await detail(ctx,canonical,false)).discussion.every(row=>row.post_id!==duplicates[0]));
+
   db.prepare("UPDATE boards SET audience='staff' WHERE id=?").run(board);
   for(const key of ['discussionAfter','attachmentsAfter']) {
     await assert.rejects(detail(ctx,canonical,false,new URLSearchParams({[key]:first[key]})),{status:404});

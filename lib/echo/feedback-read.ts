@@ -130,7 +130,7 @@ export async function detail(ctx: Context, id: string, staffView: boolean, param
   const continuation=Boolean(cursors.discussionAfter || cursors.attachmentsAfter);
   const scopedPosts=`(p.id=$1 OR p.merged_into=$1) AND ($2::boolean OR NOT p.archived)`;
   // Keep the serialized lists within 64 KiB combined, with smaller row limits for short entries.
-  const discussion = detailPage(!continuation || cursors.discussionAfter ? (await ctx.db.query<Comment>(`
+  const comments = !continuation || cursors.discussionAfter ? (await ctx.db.query<Comment>(`
     WITH visible_comments AS NOT MATERIALIZED (
       SELECT c.id,c.post_id,c.author_id,a.name author,c.body,c.parent_id,c.created_at,c.edited_at,c.version,c.internal,
         COALESCE(parent.created_at,c.created_at) thread_at,COALESCE(parent.id,c.id) thread_id,
@@ -146,8 +146,13 @@ export async function detail(ctx: Context, id: string, staffView: boolean, param
     WHERE $3::uuid IS NULL OR (c.thread_at,c.thread_id,c.is_reply,c.created_at,c.id) >
       (anchor.thread_at,anchor.thread_id,anchor.is_reply,anchor.created_at,anchor.id)
     ORDER BY c.thread_at,c.thread_id,c.is_reply,c.created_at,c.id LIMIT $4
-  `,[row.id,staffView,cursors.discussionAfter??null,discussionLimit+1])).rows : [],discussionLimit,48*1024-1);
-  const attachments = detailPage(!continuation || cursors.attachmentsAfter ? (await ctx.db.query<Attachment>(`
+  `,[row.id,staffView,cursors.discussionAfter??null,discussionLimit+1])).rows : [];
+  if(cursors.discussionAfter && !comments.length && !await one(ctx.db,`
+    SELECT c.id FROM comments c JOIN accounts a ON a.id=c.author_id JOIN posts p ON p.id=c.post_id
+    WHERE ${scopedPosts} AND ($2::boolean OR NOT c.internal) AND c.id=$3
+  `,[row.id,staffView,cursors.discussionAfter])) throw new Problem(409,'The discussion changed. Reload the first page.');
+  const discussion = detailPage(comments,discussionLimit,48*1024-1);
+  const files = !continuation || cursors.attachmentsAfter ? (await ctx.db.query<Attachment>(`
     WITH visible_files AS NOT MATERIALIZED (
       SELECT f.id,f.name,f.mime,f.author_id,octet_length(f.bytes) size
       FROM attachments f JOIN posts p ON p.id=f.post_id WHERE ${scopedPosts}
@@ -155,7 +160,11 @@ export async function detail(ctx: Context, id: string, staffView: boolean, param
     SELECT f.* FROM visible_files f LEFT JOIN visible_files anchor ON anchor.id=$3
     WHERE $3::uuid IS NULL OR (f.name,f.id) > (anchor.name,anchor.id)
     ORDER BY f.name,f.id LIMIT $4
-  `,[row.id,staffView,cursors.attachmentsAfter??null,attachmentLimit+1])).rows : [],attachmentLimit,16*1024-1);
+  `,[row.id,staffView,cursors.attachmentsAfter??null,attachmentLimit+1])).rows : [];
+  if(cursors.attachmentsAfter && !files.length && !await one(ctx.db,`
+    SELECT f.id FROM attachments f JOIN posts p ON p.id=f.post_id WHERE ${scopedPosts} AND f.id=$3
+  `,[row.id,staffView,cursors.attachmentsAfter])) throw new Problem(409,'The attachments changed. Reload the first page.');
+  const attachments = detailPage(files,attachmentLimit,16*1024-1);
   const pages={discussion:discussion.rows,attachments:attachments.rows,
     discussionAfter:discussion.after,attachmentsAfter:attachments.after};
   if(continuation) return pages;
