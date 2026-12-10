@@ -122,8 +122,9 @@ function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>v
   const [active,set]=useState(m.active);
   const [confirmVerified,setConfirmVerified]=useState(false);
   const action=useAction();
-  const assignStaff=m.legacyCustomer&&role!=='customer'&&(raisesRole(m.role,role)||(!m.active&&active));
-  const requiresVerified=active&&(assignStaff||(!m.legacyCustomer&&Boolean(m.replacement)));
+  const protectedAccount=m.legacyCustomer||(m.scopedCustomer&&Boolean(m.replacement));
+  const assignStaff=protectedAccount&&role!=='customer'&&(raisesRole(m.role,role)||(!m.active&&active));
+  const requiresVerified=active&&(assignStaff||(!m.legacyCustomer&&!m.scopedCustomer&&Boolean(m.replacement)));
   const inactiveStaff=assignStaff&&!active;
   return <Modal title="Edit member" description={m.name+' · '+m.email} close={close}>
     <form className="form-stack" onSubmit={async e=>{e.preventDefault();const changed=await action.run(()=>send(base+'/members/'+m.id,{role,active,version:m.version,replacementAccount:requiresVerified&&confirmVerified?m.replacement?.id:undefined}));if(changed){refresh();close();}}}>

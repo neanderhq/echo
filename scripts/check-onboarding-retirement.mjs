@@ -167,6 +167,25 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   assert.equal(sql(`SELECT count(*) FROM accounts WHERE email='${demoEmail}'`),'0');
   assert.equal((await complete(demoLink,200,password)).viewer.id,demo);
 
+  const scopedOriginal=randomUUID(), scopedVerified=randomUUID(), scopedSession=token();
+  const scopedAddress=scopedVerified+'@retirement.example';
+  sql(`INSERT INTO accounts (id,email,name,password_hash,email_verified_at) VALUES
+    ('${scopedOriginal}','demo:${workspace}:${scopedAddress}','Scoped original','${passwordHash}',NULL),
+    ('${scopedVerified}','${scopedAddress}','Verified scoped owner','${passwordHash}',now());
+    INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${workspace}','${scopedOriginal}','customer');
+    INSERT INTO sessions (token_hash,workspace_id,account_id,expires_at)
+      VALUES ('${digest(scopedSession)}','${workspace}','${scopedOriginal}',now()+interval '1 hour');`);
+  const scopedStaffGrant={role:'contributor',active:true,version:1};
+  await post(member(scopedOriginal),scopedStaffGrant,409,ownerSession);
+  await post(member(scopedOriginal),{...scopedStaffGrant,replacementAccount:scopedOriginal},409,ownerSession);
+  assert.deepEqual(await post(member(scopedOriginal),{...scopedStaffGrant,replacementAccount:scopedVerified},200,ownerSession),
+    {id:scopedVerified});
+  const scopedSessionView=await fetch(origin+api,{headers:{Cookie:`echo_session=${scopedSession}`}});
+  assert.equal((await scopedSessionView.json()).viewer.role,'customer');
+  const scopedStaff=await post(api+'/auth/login',{email:scopedAddress,password},200);
+  assert.equal(scopedStaff.viewer.id,scopedVerified);
+  assert.equal(scopedStaff.viewer.role,'contributor');
+
   const replaceable=randomUUID();
   const replaceableEmail=replaceable+'@example.test';
   const replaceableStaff=token(), replaceablePortal=token();

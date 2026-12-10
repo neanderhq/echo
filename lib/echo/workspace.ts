@@ -84,11 +84,15 @@ export async function members(ctx:Context,params:URLSearchParams) {
   const rows=(await ctx.db.query<Member>(`
     SELECT a.id,a.name,CASE WHEN a.email LIKE 'legacy:%' THEN substring(a.email from 8) ELSE a.email END AS email,m.role,m.active,m.version,
       (a.email LIKE 'legacy:%') AS "legacyCustomer",
+      (a.email LIKE ('demo:' || m.workspace_id::text || ':%')) AS "scopedCustomer",
       CASE WHEN m.onboarding_replaced_at IS NULL AND (
         a.email LIKE ('retired:' || a.id::text || ':%') OR a.email LIKE 'legacy:%'
+        OR a.email LIKE ('demo:' || m.workspace_id::text || ':%')
       ) THEN (
         SELECT jsonb_build_object('id',verified.id,'email',verified.email)
-        FROM accounts verified WHERE verified.email=CASE WHEN a.email LIKE 'legacy:%' THEN substring(a.email from 8)
+        FROM accounts verified WHERE verified.email=CASE
+          WHEN a.email LIKE 'legacy:%' THEN substring(a.email from 8)
+          WHEN a.email LIKE ('demo:' || m.workspace_id::text || ':%') THEN substring(a.email from length('demo:' || m.workspace_id::text || ':')+1)
           ELSE substring(a.email from length('retired:' || a.id::text || ':')+1) END
           AND verified.email_verified_at IS NOT NULL AND verified.password_hash IS NOT NULL
       ) END AS replacement
@@ -115,15 +119,20 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
     if(!alternative) throw new Problem(409,'Keep at least one active workspace administrator.');
   }
   const retiredPrefix='retired:'+memberId.toLowerCase()+':';
+  const scopedPrefix='demo:'+ctx.workspace.id+':';
   const retired=found.email.startsWith(retiredPrefix);
-  const staffForVerifiedAccount=found.email.startsWith('legacy:') && input.role!=='customer' &&
-    (raisesRole(found.role,input.role) || (!found.active && input.active));
+  const scoped=found.email.startsWith(scopedPrefix);
+  const addsStaffAccess=input.role!=='customer' && (raisesRole(found.role,input.role) || (!found.active && input.active));
+  const scopedEmail=found.email.slice(scopedPrefix.length);
+  const scopedOwner=addsStaffAccess && scoped && await one(ctx.db,
+    'SELECT id FROM accounts WHERE email=$1 AND email_verified_at IS NOT NULL AND password_hash IS NOT NULL',[scopedEmail]);
+  const staffForVerifiedAccount=addsStaffAccess && (found.email.startsWith('legacy:') || Boolean(scopedOwner));
   if(staffForVerifiedAccount && !input.active) {
     throw new Problem(409,'Keep this legacy membership as a customer. Assign staff access to the verified account.');
   }
   if(input.active && (retired || staffForVerifiedAccount)) {
     if(!input.replacementAccount)throw new Problem(409,'Select the verified account that should receive this access.');
-    const email=found.email.slice(retired ? retiredPrefix.length : 'legacy:'.length);
+    const email=scoped ? scopedEmail : found.email.slice(retired ? retiredPrefix.length : 'legacy:'.length);
     const restored=await one<{account_id:string}>(ctx.db,`
       INSERT INTO memberships(workspace_id,account_id,role)
       SELECT $1,id,$3 FROM accounts WHERE email=$2 AND id=$4 AND email_verified_at IS NOT NULL AND password_hash IS NOT NULL
