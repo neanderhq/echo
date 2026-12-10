@@ -20,7 +20,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
   database.function('gen_random_uuid', () => randomUUID());
   database.function('statement_timestamp', () => 7200);
   database.exec(`
-    CREATE TABLE boards (id, audience);
+    CREATE TABLE boards (id, workspace_id, audience);
     CREATE TABLE board_grants (board_id, account_id);
     CREATE TABLE posts (id, workspace_id, board_id, author_id, category_id, archived DEFAULT 0,
       merged_into, version, status, owner_id, title);
@@ -43,7 +43,13 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
         const value = values[Number(key.slice(1)) - 1];
         return [key, typeof value === 'boolean' ? Number(value) : value];
       }));
-      if (statement.columns().length) return { rows: statement.all(params) };
+      if (statement.columns().length) {
+        const rows = statement.all(params);
+        for (const row of rows) {
+          if (Object.hasOwn(row, 'internal')) row.internal = Boolean(row.internal);
+        }
+        return { rows };
+      }
       return { rows: [], rowCount: statement.run(params).changes };
     },
   };
@@ -55,7 +61,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
   addAccount.run(recipient, 'blair@example.test');
   const addWorkspace = () => {
     const id = randomUUID(), board = randomUUID();
-    database.prepare("INSERT INTO boards VALUES (?, 'public')").run(board);
+    database.prepare("INSERT INTO boards VALUES (?, ?, 'public')").run(board, id);
     const addMember = database.prepare("INSERT INTO memberships VALUES (?, ?, 'customer', 1, 1, 1)");
     addMember.run(id, viewer.id);
     addMember.run(id, recipient);
