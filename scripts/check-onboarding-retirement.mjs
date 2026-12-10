@@ -254,6 +254,10 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   await login(401);
   const people=await fetch(origin+api+'/members?kind=staff',{headers:{Cookie:`echo_session=${ownerSession}`}});
   assert.deepEqual((await people.json()).members.find(person=>person.id===former)?.replacement,{id:verified,email:approvedEmail});
+  const blockedInvitation=await post(api+'/invitations',{email:approvedEmail,role:'contributor'},409,ownerSession);
+  assert.match(blockedInvitation.error,/People/);
+  assert.equal(sql(`SELECT count(*) FROM onboarding_links WHERE workspace_id='${workspace}' AND email='${approvedEmail}'
+    AND kind='staff' AND NOT token_hash='${digest(outstanding)}'`),'0');
   const browser=await chromium.launch();
   try {
     const admin=await browser.newContext({viewport:{width:390,height:844}});

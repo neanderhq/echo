@@ -149,7 +149,10 @@ export async function invite(workspace: string, req: Request, value: unknown) {
     invitationsContext(ctx);
     const existing = await one(db, `
       SELECT 1 FROM memberships m JOIN accounts a ON a.id=m.account_id
-      WHERE m.workspace_id=$1 AND a.email IN ($2,$3) AND (a.email=$3 OR NOT m.active OR m.role<>'customer')
+      WHERE m.workspace_id=$1 AND (
+        (a.email IN ($2,$3) AND (a.email=$3 OR NOT m.active OR m.role<>'customer'))
+        OR (a.email='retired:' || a.id::text || ':' || $2 AND NOT m.active AND m.onboarding_replaced_at IS NULL)
+      )
     `,[ctx.workspace.id,input.email,legacyAccountKey(input.email)]);
     if (existing)
       throw new Problem(409, 'Manage this person’s access in People.');
