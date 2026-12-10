@@ -245,7 +245,7 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
   const hash = await hashPassword(validate(newPassword,password));
   if (old && !old.verified) {
     const protectedAccess = await one(db, `SELECT 1 FROM memberships m
-      WHERE m.account_id=$1 AND m.active AND (m.role<>'customer' OR ${hasBoardGrant})
+      WHERE m.account_id=$1 AND (m.role<>'customer' OR ${hasBoardGrant})
       LIMIT 1`,[old.id]);
     if (protectedAccess) throw new Problem(409,'Ask an administrator in your existing workspace to review your access before verifying this address.');
     await requireAnotherAdministrator(db,old.id);
@@ -272,7 +272,7 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
 async function retireDemoMembership(db: PoolClient, workspaceId: string, email: string) {
   const demo = await one<{id:string}>(db, 'SELECT id FROM accounts WHERE email=$1', [demoAccountKey(workspaceId,email)]);
   if (!demo) return;
-  if (await one(db, `SELECT 1 FROM memberships m WHERE m.account_id=$1 AND m.workspace_id=$2 AND m.active
+  if (await one(db, `SELECT 1 FROM memberships m WHERE m.account_id=$1 AND m.workspace_id=$2
     AND (m.role<>'customer' OR ${hasBoardGrant})`,
     [demo.id,workspaceId])) {
     throw new Problem(409,'Ask an administrator in your existing workspace to review your access before verifying this address.');

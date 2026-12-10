@@ -99,6 +99,10 @@ export async function checkOnboardingRetirement(origin, sql) {
   const customerView = await preservedGrant.json();
   assert.equal(customerView.viewer?.id,customer);
   assert.ok(customerView.boards.some(board=>board.id===privateBoard));
+  sql(`UPDATE memberships SET active=false WHERE workspace_id='${workspace}' AND account_id='${customer}'`);
+  await complete(customerLink,409);
+  assert.equal(sql(`SELECT email FROM accounts WHERE id='${customer}'`),customerEmail);
+  sql(`UPDATE memberships SET active=true WHERE workspace_id='${workspace}' AND account_id='${customer}'`);
   const verifiedInPlace=await complete(customerLink,200,password);
   assert.equal(verifiedInPlace.viewer.id,customer);
   const verifiedView=await fetch(origin+api,{headers:{Cookie:`echo_session=${customerSession}`}});
@@ -167,6 +171,7 @@ export async function checkOnboardingRetirement(origin, sql) {
   } finally {
     await browser.close();
   }
+  assert.equal(sql(`SELECT (revoked_at IS NOT NULL)::text FROM onboarding_links WHERE token_hash='${digest(outstanding)}'`),'true');
   await complete(outstanding,410,password);
   assert.equal((await login(200)).viewer.role,'manager');
   assert.equal(sql(`SELECT active::text FROM memberships WHERE workspace_id='${workspace}' AND account_id='${former}'`),'false');
