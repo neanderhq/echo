@@ -226,6 +226,10 @@ async function revokeBlockedInvitations(db: PoolClient, accountId: string, email
   `,[accountId,email,workspaceId??null]);
 }
 
+const hasBoardGrant = `EXISTS (
+  SELECT 1 FROM board_grants g WHERE g.workspace_id=m.workspace_id AND g.account_id=m.account_id
+)`;
+
 async function accountFor(db: PoolClient, email: string, password: string, name?: string, workspaceId?: string | null) {
   const old = await one<Account>(db,`
     SELECT id,name,password_hash,email_verified_at IS NOT NULL AS verified FROM accounts WHERE email=$1 FOR UPDATE
@@ -240,7 +244,7 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
     const protectedAccess = await one(db, `SELECT 1 FROM memberships m
       WHERE m.account_id=$1 AND m.active AND (
         (m.role<>'customer' AND ($2::uuid IS NULL OR m.workspace_id<>$2))
-        OR EXISTS (SELECT 1 FROM board_grants g WHERE g.workspace_id=m.workspace_id AND g.account_id=m.account_id)
+        OR ${hasBoardGrant}
       ) LIMIT 1`,[old.id,workspaceId??null]);
     if (protectedAccess) throw new Problem(409,'Ask an administrator in your existing workspace to review your access before verifying this address.');
     await requireAnotherAdministrator(db,old.id);
@@ -259,6 +263,10 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
 async function retireDemoMembership(db: PoolClient, workspaceId: string, email: string) {
   const demo = await one<{id:string}>(db, 'SELECT id FROM accounts WHERE email=$1', [demoAccountKey(workspaceId,email)]);
   if (!demo) return;
+  if (await one(db, `SELECT 1 FROM memberships m WHERE m.account_id=$1 AND m.workspace_id=$2 AND m.active AND ${hasBoardGrant}`,
+    [demo.id,workspaceId])) {
+    throw new Problem(409,'Ask an administrator in your existing workspace to review your access before verifying this address.');
+  }
   await requireAnotherAdministrator(db,demo.id,workspaceId);
   await revokeBlockedInvitations(db,demo.id,email,workspaceId);
   await db.query('UPDATE memberships SET active=false,onboarding_replaced_at=now(),version=version+1 WHERE workspace_id=$1 AND account_id=$2 AND active', [workspaceId,demo.id]);

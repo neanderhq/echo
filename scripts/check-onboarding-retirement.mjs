@@ -93,6 +93,26 @@ export async function checkOnboardingRetirement(origin, sql) {
   assert.equal(customerView.viewer?.id,customer);
   assert.ok(customerView.boards.some(board=>board.id===privateBoard));
 
+  const demo = randomUUID();
+  const demoEmail = demo + '@example.test';
+  const demoSession = token();
+  const demoLink = token();
+  sql(`INSERT INTO accounts (id,email,name,password_hash) VALUES
+      ('${demo}','demo:${workspace}:${demoEmail}','Granted demo customer','${passwordHash}');
+    INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${workspace}','${demo}','customer');
+    INSERT INTO sessions (token_hash,workspace_id,account_id,expires_at)
+      VALUES ('${digest(demoSession)}','${workspace}','${demo}',now()+interval '1 hour');
+    INSERT INTO onboarding_links (token_hash,kind,email,workspace_id,board_slug,expires_at)
+      VALUES ('${digest(demoLink)}','customer','${demoEmail}','${workspace}','feedback',now()+interval '1 hour');`);
+  await post(api+'/boards/'+privateBoard+'/grants',{account:demo,active:true,version:2},200,ownerSession);
+  await complete(demoLink,409);
+  const preservedDemo = await fetch(origin+api,{headers:{Cookie:`echo_session=${demoSession}`}});
+  const demoView = await preservedDemo.json();
+  assert.equal(preservedDemo.status,200);
+  assert.equal(demoView.viewer?.id,demo);
+  assert.ok(demoView.boards.some(board=>board.id===privateBoard));
+  assert.equal(sql(`SELECT count(*) FROM accounts WHERE email='${demoEmail}'`),'0');
+
   const former = randomUUID();
   const verified = randomUUID();
   const approvedEmail = verified+'@example.test';
