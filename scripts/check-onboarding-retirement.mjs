@@ -169,22 +169,31 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
 
   const scopedOriginal=randomUUID(), scopedVerified=randomUUID(), scopedSession=token();
   const scopedAddress=scopedVerified+'@retirement.example';
+  const scopedVerifiedHash=await hashPassword(replacementPassword);
   sql(`INSERT INTO accounts (id,email,name,password_hash,email_verified_at) VALUES
     ('${scopedOriginal}','demo:${workspace}:${scopedAddress}','Scoped original','${passwordHash}',NULL),
-    ('${scopedVerified}','${scopedAddress}','Verified scoped owner','${passwordHash}',now());
+    ('${scopedVerified}','${scopedAddress}','Verified scoped owner','${scopedVerifiedHash}',now());
     INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${workspace}','${scopedOriginal}','customer');
     INSERT INTO sessions (token_hash,workspace_id,account_id,expires_at)
       VALUES ('${digest(scopedSession)}','${workspace}','${scopedOriginal}',now()+interval '1 hour');`);
   const scopedStaffGrant={role:'contributor',active:true,version:1};
+  const scopedInvitation=await post(api+'/invitations',{email:scopedAddress,role:'contributor'},409,ownerSession);
+  assert.match(scopedInvitation.error,/People/);
+  assert.equal(sql(`SELECT count(*) FROM onboarding_links WHERE email='${scopedAddress}' AND kind='staff'`),'0');
   await post(member(scopedOriginal),scopedStaffGrant,409,ownerSession);
   await post(member(scopedOriginal),{...scopedStaffGrant,replacementAccount:scopedOriginal},409,ownerSession);
   assert.deepEqual(await post(member(scopedOriginal),{...scopedStaffGrant,replacementAccount:scopedVerified},200,ownerSession),
     {id:scopedVerified});
   const scopedSessionView=await fetch(origin+api,{headers:{Cookie:`echo_session=${scopedSession}`}});
   assert.equal((await scopedSessionView.json()).viewer.role,'customer');
-  const scopedStaff=await post(api+'/auth/login',{email:scopedAddress,password},200);
+  const scopedLogin=await post(api+'/auth/login',{email:scopedAddress,password},200);
+  assert.equal(scopedLogin.viewer.id,scopedOriginal);
+  assert.equal(scopedLogin.viewer.role,'customer');
+  const scopedStaff=await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},200);
   assert.equal(scopedStaff.viewer.id,scopedVerified);
   assert.equal(scopedStaff.viewer.role,'contributor');
+  sql(`UPDATE accounts SET password_hash='${scopedVerifiedHash}' WHERE id='${scopedOriginal}'`);
+  await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},401);
 
   const replaceable=randomUUID();
   const replaceableEmail=replaceable+'@example.test';

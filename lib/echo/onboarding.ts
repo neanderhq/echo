@@ -152,8 +152,12 @@ export async function invite(workspace: string, req: Request, value: unknown) {
       WHERE m.workspace_id=$1 AND (
         (a.email IN ($2,$3) AND (a.email=$3 OR NOT m.active OR m.role<>'customer'))
         OR (a.email='retired:' || a.id::text || ':' || $2 AND NOT m.active AND m.onboarding_replaced_at IS NULL)
+        OR (a.email=$4 AND m.onboarding_replaced_at IS NULL AND EXISTS (
+          SELECT 1 FROM accounts verified WHERE verified.email=$2
+            AND verified.email_verified_at IS NOT NULL AND verified.password_hash IS NOT NULL
+        ))
       )
-    `,[ctx.workspace.id,input.email,legacyAccountKey(input.email)]);
+    `,[ctx.workspace.id,input.email,legacyAccountKey(input.email),demoAccountKey(ctx.workspace.id,input.email)]);
     if (existing)
       throw new Problem(409, 'Manage this person’s access in People.');
     if (await one(db, `

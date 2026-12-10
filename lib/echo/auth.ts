@@ -61,17 +61,19 @@ export async function authenticate(ctx: Context, req: Request, operation: string
     `, [workspace.id, key]);
     if (attempt && attempt.attempts > 8) return Response.json({ error: 'Sign-in is temporarily limited. Try again in 15 minutes.' }, { status: 429 });
     const legacyKey=legacyAccountKey(input.email);
-    const {rows:[primary,alternative]} = await db.query<Viewer & { email:string;password_hash:string|null;active:boolean }>(`
-      SELECT a.id,a.name,a.email,a.password_hash,m.role,m.active FROM accounts a JOIN memberships m ON m.account_id=a.id
-      WHERE a.email IN ($1,$3,$4) AND m.workspace_id=$2 AND (m.active OR a.email=$4)
-      ORDER BY (a.email=$4) DESC,(a.email=$1) DESC LIMIT 2 FOR UPDATE OF a
+    const {rows:candidates} = await db.query<Viewer & { password_hash:string|null;active:boolean }>(`
+      SELECT a.id,a.name,a.password_hash,m.role,m.active FROM accounts a JOIN memberships m ON m.account_id=a.id
+      WHERE a.email IN ($1,$3,$4) AND m.workspace_id=$2 AND m.onboarding_replaced_at IS NULL
+        AND (m.active OR a.email IN ($3,$4))
+      ORDER BY a.id FOR UPDATE OF a
     `, [input.email, workspace.id, demoAccountKey(workspace.id, input.email),legacyKey]);
-    const primaryMatches=await verifyPassword(input.password,primary?.password_hash);
-    const alternativeMatches=primary?.email===legacyKey&&alternative?.email===input.email &&
-      await verifyPassword(input.password,alternative.password_hash);
-    // An ambiguous password cannot authorize either identity, even if the legacy membership is inactive.
-    const account=primaryMatches&&alternativeMatches ? undefined
-      : primaryMatches&&primary.active ? primary : alternativeMatches ? alternative : undefined;
+    if(!candidates.length)await verifyPassword(input.password,undefined);
+    const matches:typeof candidates=[];
+    for (const candidate of candidates) {
+      if(await verifyPassword(input.password,candidate.password_hash))matches.push(candidate);
+    }
+    // An ambiguous password cannot open either identity, including when an older membership is suspended.
+    const account=matches.length===1&&matches[0].active ? matches[0] : undefined;
     if (!account) {
       return Response.json({ error: 'The email or password did not match an active account.' }, { status: 401 });
     }
