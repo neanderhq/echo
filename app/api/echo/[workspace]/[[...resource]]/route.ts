@@ -4,7 +4,7 @@ import { ensureEmailSchedule,publishedEmailRuntime } from '../../../../../lib/ec
 import { authenticate,context,sameOrigin } from '../../../../../lib/echo/auth';
 import { absent,insist,Problem,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
 import { boards,csvCell,detail,listPosts } from '../../../../../lib/echo/feedback-read';
-import { archive,comment,createPost,feedbackPreference,file,merge,triage,upload } from '../../../../../lib/echo/feedback-write';
+import { archive,authorizeUpload,comment,createPost,feedbackPreference,file,merge,triage,upload } from '../../../../../lib/echo/feedback-write';
 import { mailEnabled } from '../../../../../lib/echo/mail';
 import { cancelInvitation, invite, pendingInvitations } from '../../../../../lib/echo/onboarding';
 import { manager } from '../../../../../lib/echo/model';
@@ -60,7 +60,6 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
         case 'triage': if(!child) return triage(ctx,id,value); break;
         case 'merge': case 'unmerge': if(!child) return merge(ctx,id,value,action==='unmerge'); break;
         case 'archive': if(!child) return archive(ctx,id,value); break;
-        case 'files': if(!child) return upload(ctx,id,value); break;
       }
     }
   }
@@ -83,8 +82,11 @@ async function handle(req:Request,params:Params,mutate:boolean) {
     const {workspace,resource:parts=[]}=await params.params;
     validate(slug,workspace);
     if(mutate) sameOrigin(req);
-    const large=parts[0]==='posts' && parts[2]==='files';
-    const body=mutate && req.method!=='DELETE'?await readBody(req,large?2_820_000:32768):undefined;
+    const [resource,id,action]=parts;
+    const uploadId=mutate && req.method==='POST' && parts.length===3
+      && resource==='posts' && id && action==='files'?id:undefined;
+    if(uploadId) await transaction(false,async db=>authorizeUpload(await context(db,workspace,req,false),uploadId));
+    const body=mutate && req.method!=='DELETE'?await readBody(req,uploadId?2_820_000:32768):undefined;
     if(mutate&&req.method==='POST'&&parts.length===1&&parts[0]==='invitations')
       return Response.json(await invite(workspace,req,body),{headers,status:202});
     if(parts.length===1 && parts[0]==='email-delivery') {
@@ -100,6 +102,7 @@ async function handle(req:Request,params:Params,mutate:boolean) {
     }
     const result=await transaction(mutate,async db=>{
       const ctx=await context(db,workspace,req,mutate);
+      if(uploadId) return upload(ctx,uploadId,body);
       return mutate?write(ctx,req,parts,body):read(ctx,parts,new URL(req.url).searchParams);
     });
     if(result && 'emailQueued' in result && Number(result.emailQueued)>0) after(async()=>{
