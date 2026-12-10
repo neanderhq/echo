@@ -117,6 +117,9 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   assert.equal(sql(`SELECT active::text FROM memberships WHERE workspace_id='${workspace}' AND account_id='${customer}'`),'false');
   assert.equal(sql(`SELECT count(*) FROM board_grants WHERE workspace_id='${workspace}' AND account_id='${customer}'`),'1');
   assert.equal(sql(`SELECT email FROM accounts WHERE id='${customer}'`),'legacy:'+customerEmail);
+  await post(member(customer),{role:'contributor',active:false,version:1},409,ownerSession);
+  await post(member(customer),{role:'contributor',active:true,version:1},409,ownerSession);
+  assert.equal(sql(`SELECT role FROM memberships WHERE workspace_id='${workspace}' AND account_id='${customer}'`),'customer');
   sql(`UPDATE memberships SET active=true WHERE workspace_id='${workspace}' AND account_id='${customer}'`);
   const verifiedView=await fetch(origin+api,{headers:{Cookie:`echo_session=${customerSession}`}});
   assert.ok((await verifiedView.json()).boards.some(board=>board.id===privateBoard));
@@ -242,6 +245,8 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
     await page.goto(origin+'/w/'+slug+'/staff/people');
     await page.getByRole('button',{name:'Edit Formerly suspended staff',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'Edit member'});
+    await dialog.getByRole('combobox',{name:'Role',exact:true}).click();
+    await page.getByRole('option',{name:'Contributor',exact:true}).click();
     await dialog.getByRole('checkbox',{name:'Active membership',exact:true}).check();
     const submit=dialog.getByRole('button',{name:'Save member',exact:true});
     await expect(submit).toBeDisabled();
@@ -273,7 +278,9 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   }
   assert.equal(sql(`SELECT (revoked_at IS NOT NULL)::text FROM onboarding_links WHERE token_hash='${digest(outstanding)}'`),'true');
   await complete(outstanding,410,password);
-  assert.equal((await login(200)).viewer.role,'manager');
+  const restoredStaff=await login(200);
+  assert.equal(restoredStaff.viewer.id,verified);
+  assert.equal(restoredStaff.viewer.role,'contributor');
   assert.equal(sql(`SELECT active::text FROM memberships WHERE workspace_id='${workspace}' AND account_id='${former}'`),'false');
   const verifiedStaff=await post(api+'/auth/login',{email:customerEmail,password:replacementPassword},200);
   assert.equal(verifiedStaff.viewer.id,separatedCustomer.viewer.id);

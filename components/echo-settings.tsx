@@ -124,15 +124,17 @@ function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>v
   const action=useAction();
   const assignStaff=m.legacyCustomer&&role!=='customer';
   const requiresVerified=active&&(assignStaff||(!m.legacyCustomer&&Boolean(m.replacement)));
+  const inactiveStaff=assignStaff&&!active;
   return <Modal title="Edit member" description={m.name+' · '+m.email} close={close}>
     <form className="form-stack" onSubmit={async e=>{e.preventDefault();const changed=await action.run(()=>send(base+'/members/'+m.id,{role,active,version:m.version,replacementAccount:requiresVerified&&confirmVerified?m.replacement?.id:undefined}));if(changed){refresh();close();}}}>
       <Choice label="Role" value={role} onValueChange={next=>{setRole(next as Role);setConfirmVerified(false);}}>{roles.map(r=><ChoiceItem value={r} key={r}>{r[0].toUpperCase()+r.slice(1)}</ChoiceItem>)}</Choice>
       <Label className="check-label"><Checkbox checked={active} onCheckedChange={checked=>{set(checked===true);setConfirmVerified(false);}}/> Active membership</Label>
       {requiresVerified&&m.replacement&&<Label className="check-label"><Checkbox checked={confirmVerified} onCheckedChange={checked=>setConfirmVerified(checked===true)}/><span className="break-all">{assignStaff?'Assign staff access to ':'Restore access to '}{m.replacement.email}</span></Label>}
       {requiresVerified&&!m.replacement&&<p className="field-help">A verified account is required to assign staff access.</p>}
+      {inactiveStaff&&<p className="field-help">Keep an inactive legacy membership as a customer.</p>}
       {!active&&<p className="field-help">Existing sessions lose access when this change is saved.</p>}
       <NoticeBox error={action.error}/>
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||Boolean(requiresVerified&&(!m.replacement||!confirmVerified))}>Save member</Button></div>
+      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||inactiveStaff||Boolean(requiresVerified&&(!m.replacement||!confirmVerified))}>Save member</Button></div>
     </form>
   </Modal>;
 }

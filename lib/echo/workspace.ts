@@ -83,9 +83,9 @@ export async function members(ctx:Context,params:URLSearchParams) {
   const total=await one<{total:number}>(ctx.db,'SELECT count(*)::int total '+from,args);
   const rows=(await ctx.db.query<Member>(`
     SELECT a.id,a.name,CASE WHEN a.email LIKE 'legacy:%' THEN substring(a.email from 8) ELSE a.email END AS email,m.role,m.active,m.version,
-      (m.role='customer' AND a.email LIKE 'legacy:%') AS "legacyCustomer",
+      (a.email LIKE 'legacy:%') AS "legacyCustomer",
       CASE WHEN m.onboarding_replaced_at IS NULL AND (
-        a.email LIKE ('retired:' || a.id::text || ':%') OR (m.role='customer' AND a.email LIKE 'legacy:%')
+        a.email LIKE ('retired:' || a.id::text || ':%') OR a.email LIKE 'legacy:%'
       ) THEN (
         SELECT jsonb_build_object('id',verified.id,'email',verified.email)
         FROM accounts verified WHERE verified.email=CASE WHEN a.email LIKE 'legacy:%' THEN substring(a.email from 8)
@@ -116,7 +116,10 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
   }
   const retiredPrefix='retired:'+memberId.toLowerCase()+':';
   const retired=found.email.startsWith(retiredPrefix);
-  const staffForVerifiedAccount=found.role==='customer' && input.role!=='customer' && found.email.startsWith('legacy:');
+  const staffForVerifiedAccount=input.role!=='customer' && found.email.startsWith('legacy:');
+  if(staffForVerifiedAccount && !input.active) {
+    throw new Problem(409,'Keep this legacy membership as a customer. Assign staff access to the verified account.');
+  }
   if(input.active && (retired || staffForVerifiedAccount)) {
     if(!input.replacementAccount)throw new Problem(409,'Select the verified account that should receive this access.');
     const email=found.email.slice(retired ? retiredPrefix.length : 'legacy:'.length);
