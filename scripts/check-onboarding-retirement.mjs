@@ -181,6 +181,9 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   const suspendedInvitation=await post(api+'/invitations',{email:suspendedAddress,role:'contributor'},409,ownerSession);
   assert.match(suspendedInvitation.error,/People/);
   assert.equal(sql(`SELECT count(*) FROM onboarding_links WHERE workspace_id='${workspace}' AND email='${suspendedAddress}' AND kind='staff'`),'0');
+  sql(`UPDATE memberships SET active=true,role='manager' WHERE workspace_id='${workspace}' AND account_id='${suspendedDemo}'`);
+  await post(api+'/invitations',{email:suspendedAddress,role:'contributor'},409,ownerSession);
+  assert.equal(sql(`SELECT count(*) FROM onboarding_links WHERE workspace_id='${workspace}' AND email='${suspendedAddress}' AND kind='staff'`),'0');
   sql(`INSERT INTO accounts (id,email,name,password_hash,email_verified_at) VALUES
     ('${scopedOriginal}','demo:${workspace}:${scopedAddress}','Scoped original','${passwordHash}',NULL),
     ('${scopedVerified}','${scopedAddress}','Verified scoped owner','${scopedVerifiedHash}',now());
@@ -236,8 +239,13 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   await post(member(owner),ownerChange,428,proofSession);
   const ownerDemotion=await post(member(owner),{...ownerChange,password:replacementPassword},409,proofSession);
   assert.match(ownerDemotion.error,/could not confirm/);
-  assert.equal(sql(`SELECT role FROM memberships WHERE account_id='${owner}' AND workspace_id='${workspace}'`),'admin');
   sql(`UPDATE accounts SET password_hash='${passwordHash}' WHERE id='${scopedOriginal}'`);
+  for(let attempt=1;attempt<8;attempt++) {
+    await post(member(owner),{...ownerChange,password:token()},409,proofSession);
+  }
+  await post(member(owner),{...ownerChange,password:replacementPassword},429,proofSession);
+  assert.equal(sql(`SELECT role,version FROM memberships WHERE account_id='${owner}' AND workspace_id='${workspace}'`),'admin|1');
+  sql(`UPDATE onboarding_attempts SET expires_at=now()-interval '1 second' WHERE key='${digest('admin-confirmation:'+scopedVerified)}'`);
   const ownerVersion=()=>Number(sql(`SELECT version FROM memberships WHERE account_id='${owner}' AND workspace_id='${workspace}'`));
   const evidence=process.env.ECHO_ADMIN_REVIEW_DIR;
   if(evidence)await mkdir(evidence,{recursive:true});

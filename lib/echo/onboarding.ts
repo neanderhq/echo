@@ -62,6 +62,8 @@ async function limit(db: PoolClient, key: string, max: number) {
   if (!row) throw new Problem(429, 'Too many requests. Try again in 15 minutes.');
 }
 
+export { limit as reserveAccountAttempt };
+
 async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: string|null = null, board: string|null = null, role: StaffRole|null = null) {
   await limit(db, (kind === 'staff' ? 'invite-recipient:' : 'mail:') + email, 5);
   if (kind === 'staff') await limit(db, 'invite-mail', 100);
@@ -152,7 +154,7 @@ export async function invite(workspace: string, req: Request, value: unknown) {
       WHERE m.workspace_id=$1 AND (
         (a.email IN ($2,$3) AND (a.email=$3 OR NOT m.active OR m.role<>'customer'))
         OR (a.email='retired:' || a.id::text || ':' || $2 AND NOT m.active AND m.onboarding_replaced_at IS NULL)
-        OR (a.email=$4 AND m.onboarding_replaced_at IS NULL AND (NOT m.active OR EXISTS (
+        OR (a.email=$4 AND m.onboarding_replaced_at IS NULL AND (NOT m.active OR m.role<>'customer' OR EXISTS (
           SELECT 1 FROM accounts verified WHERE verified.email=$2
             AND verified.email_verified_at IS NOT NULL AND verified.password_hash IS NOT NULL
         )))

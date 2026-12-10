@@ -1,8 +1,9 @@
 import { z } from 'zod';
-import { demoAccountKey, hasIndependentAdminPassword, legacyAccountKey, mailboxAddress, uniquePasswordAccount } from './auth';
-import { absent,audit,current,insist,one,Problem,requireUser,slug,uuid,validate,version,word,type Context } from './db';
+import { context, demoAccountKey, digest, hasIndependentAdminPassword, legacyAccountKey, mailboxAddress, uniquePasswordAccount } from './auth';
+import { absent,audit,current,insist,one,Problem,requireUser,slug,transaction,uuid,validate,version,word,type Context } from './db';
 import { boardAccess,canonical,visibility } from './feedback-read';
 import { audiences,manager,staff,roles,raisesRole,releaseKinds,type Activity,type Board,type Member,type Notice,type Release,type Viewer } from './model';
+import { reserveAccountAttempt } from './onboarding';
 
 const nameAndDescription = { name:word('Board name',72), description:word('Description',500,0), audience:z.enum(audiences), slug };
 const boardInput=z.object(nameAndDescription).strict();
@@ -104,7 +105,9 @@ export async function members(ctx:Context,params:URLSearchParams) {
 }
 const memberInput=z.object({role:z.enum(roles),active:z.boolean(),version,replacementAccount:uuid.optional(),password:z.string().min(1).max(128).optional()}).strict();
 
-async function requireAdministratorSignIn(ctx:Context,password?:string) {
+const administratorConfirmationKey=(accountId:string)=>'admin-confirmation:'+accountId;
+
+async function requireAdministratorSignIn(ctx:Context,password?:string,attemptAccountId?:string) {
   const workspaceId=ctx.workspace.id;
   const independent=await one(ctx.db,`SELECT 1 FROM memberships other JOIN accounts a ON a.id=other.account_id
     WHERE other.workspace_id=$1 AND other.role='admin' AND other.active
@@ -114,9 +117,10 @@ async function requireAdministratorSignIn(ctx:Context,password?:string) {
   const credential = await one<{email:string}>(ctx.db,`SELECT a.email FROM accounts a JOIN memberships m ON m.account_id=a.id
     WHERE a.id=$1 AND m.workspace_id=$2 AND m.active AND m.role='admin' AND m.onboarding_replaced_at IS NULL`,[admin.id,workspaceId]);
   if (!credential) throw new Problem(409,'Ask another administrator to make this change and confirm their sign-in.');
-  if (!password) throw new Problem(428,'Confirm your password to keep an administrator who can sign in.');
+  if (!password||attemptAccountId!==admin.id) throw new Problem(428,'Confirm your password to keep an administrator who can sign in.');
   const account = await uniquePasswordAccount(ctx.db,workspaceId,mailboxAddress(workspaceId,credential.email),password);
   if (account?.id!==admin.id) throw new Problem(409,'Echo could not confirm that you can sign in after this change. Check your password or reset it.');
+  await ctx.db.query('DELETE FROM onboarding_attempts WHERE key=$1',[digest(administratorConfirmationKey(admin.id))]);
 }
 
 async function needsUniquePassword(ctx:Context,email:string) {
@@ -127,9 +131,20 @@ async function needsUniquePassword(ctx:Context,email:string) {
     [workspaceId,demoAccountKey(workspaceId,email),legacyAccountKey(email)]));
 }
 
-export async function changeMember(ctx:Context,id:string,value:unknown) {
+export async function editMember(workspace:string,req:Request,id:string,value:unknown) {
+  const input=validate(memberInput,value),memberId=validate(uuid,id);
+  // Record the attempt before the edit transaction so failed confirmation cannot roll it back.
+  const attemptAccountId=input.password ? await transaction(true,async db=>{
+    const admin=requireUser(await context(db,workspace,req,false));
+    insist(admin.role==='admin');
+    await reserveAccountAttempt(db,administratorConfirmationKey(admin.id),8);
+    return admin.id;
+  }) : undefined;
+  return transaction(true,async db=>changeMember(await context(db,workspace,req,true),memberId,input,attemptAccountId));
+}
+
+async function changeMember(ctx:Context,memberId:string,input:z.infer<typeof memberInput>,attemptAccountId?:string) {
   insist(requireUser(ctx).role==='admin');
-  const input=validate(memberInput,value), memberId=validate(uuid,id);
   const found=await one<{active:boolean;role:Member['role'];version:number;replaced:boolean;email:string}>(ctx.db,`
     SELECT m.active,m.role,m.version,m.onboarding_replaced_at IS NOT NULL AS replaced,a.email
     FROM memberships m JOIN accounts a ON a.id=m.account_id
@@ -177,7 +192,7 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
   const pending=input.active&&!found.active&&found.email===mailboxAddress(ctx.workspace.id,found.email)&&await needsUniquePassword(ctx,found.email);
   await ctx.db.query('UPDATE memberships SET role=$3,active=$4,pending_signin=$5,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
     [ctx.workspace.id,memberId,input.role,input.active&&!pending,pending]);
-  if (found.active&&found.role==='admin'&&(!input.active||input.role!=='admin')) await requireAdministratorSignIn(ctx,input.password);
+  if (found.active&&found.role==='admin'&&(!input.active||input.role!=='admin')) await requireAdministratorSignIn(ctx,input.password,attemptAccountId);
   if(!input.active) await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
   await audit(ctx,input.active?'Updated member access':'Deactivated member',memberId);
   return {id:memberId};
