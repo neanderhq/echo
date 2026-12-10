@@ -20,7 +20,7 @@ async function read(ctx:Context,parts:string[],query:URLSearchParams) {
   if(resource==='posts' && !action) {
     const staffView=query.get('staff')==='1';
     query.delete('staff');
-    return id?detail(ctx,id,staffView):listPosts(ctx,query,staffView?'staff':'portal');
+    return id?detail(ctx,id,staffView,query):listPosts(ctx,query,staffView?'staff':'portal');
   }
   if(resource==='release-options' && !id) {
     insist(manager(requireUser(ctx).role));

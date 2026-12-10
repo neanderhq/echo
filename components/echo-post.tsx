@@ -10,10 +10,11 @@ import Link from 'next/link';
 import { useRef, useState, type FormEvent } from 'react';
 import { Archive, ArrowLeft, Bell, BellOff, FileText, GitMerge, MessageCircle, Pencil, Plus, Undo2 } from 'lucide-react';
 import { manager, priorities,statuses,statusNames, type Attachment, type Board, type Comment, type Post, type Priority, type Status, type Viewer } from '../lib/echo/model';
-import { day,initials,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,StatusPill,useAction,useData } from './echo-ui';
+import { api,day,initials,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,StatusPill,useAction,useData } from './echo-ui';
 import { Vote } from './echo-lists';
 
-type Detail={post:Post;discussion:Comment[];attachments:Attachment[];merged:{id:string;title:string;version:number}[];canArchive:boolean;canManage:boolean};
+type DetailPages={discussion:Comment[];attachments:Attachment[];discussionAfter:string|null;attachmentsAfter:string|null};
+type Detail=DetailPages&{post:Post;merged:{id:string;title:string;version:number}[];canArchive:boolean;canManage:boolean};
 type Shared={base:string;href:string;boards:Board[];viewer:Viewer|null;revision:number;refresh:()=>void;signIn:()=>void};
 
 type EmailResult = {id:string;emailQueued?:number};
@@ -122,13 +123,42 @@ function CommentForm({base,post,refresh,comment,parent,internal=false,done}:{bas
       <Button disabled={action.pending}>{comment?'Save comment':parent?'Post reply':internal?'Add internal note':'Post comment'}</Button></div>
   </form>;
 }
-function Discussion({data,base,refresh,viewer,staffView,signIn}:{
- data:Detail;base:string;refresh:()=>void;viewer:Viewer|null;staffView:boolean;signIn:()=>void;
+function useDetailPage<K extends 'discussion'|'attachments'>(data:Detail, url:string, staffView:boolean, key:K, refresh:()=>void){
+  const cursorKey=`${key}After` as const;
+  const [loaded,setLoaded]=useState<{seed:Detail;rows:DetailPages[K];after:string|null}>();
+  const page=loaded?.seed===data?loaded:{rows:data[key],after:data[cursorKey]};
+  const action=useAction();
+  async function more(){
+    if(!page.after)return;
+    const query=new URLSearchParams({[cursorKey]:page.after});
+    if(staffView)query.set('staff','1');
+    const next=await action.run(async()=>{
+      try { return await api<DetailPages>(url+'?'+query); }
+      catch(error){
+        if(!(error instanceof RequestProblem)||error.status!==409)throw error;
+        refresh();
+      }
+    });
+    if(next)setLoaded({seed:data,rows:[...page.rows,...next[key]] as DetailPages[K],after:next[cursorKey]});
+  }
+  return {...page,more,pending:action.pending,error:action.error};
+}
+function Discussion({data,base,url,refresh,viewer,staffView,signIn}:{
+ data:Detail;base:string;url:string;refresh:()=>void;viewer:Viewer|null;staffView:boolean;signIn:()=>void;
 }){
   const [editing,setEditing]=useState('');
   const [reply,setReply]=useState('');
   const [internal,setInternal]=useState(false);
-  const rows=data.discussion;
+  const page=useDetailPage(data,url,staffView,'discussion',refresh);
+  const rows=page.rows;
+  const replies=new Map<string,Comment[]>();
+  for(const c of rows) {
+    if(!c.parent_id) continue;
+    const siblings=replies.get(c.parent_id);
+    if(siblings)siblings.push(c);
+    else replies.set(c.parent_id,[c]);
+  }
+  const ids=new Set(rows.map(c=>c.id));
   const row=(c:Comment,child=false)=><article className={`comment ${child?'reply':''} ${c.internal?'internal':''}`} key={c.id}>
     <span className="avatar" aria-hidden>{initials(c.author)}</span>
     <div className="comment-content"><header><strong>{c.author}</strong><time dateTime={c.created_at}>{day(c.created_at)}</time>{c.internal&&<Badge variant="secondary">Internal</Badge>}{c.edited_at&&<small>Edited</small>}</header>
@@ -139,18 +169,21 @@ function Discussion({data,base,refresh,viewer,staffView,signIn}:{
     </div>
   </article>;
   return <section className="discussion content-panel"><div className="section-head"><div><h2>Discussion</h2><p>{data.post.comments} public {data.post.comments===1?'comment':'comments'}</p></div></div>
-    {rows.length?<div className="comments">{rows.filter(c=>!c.parent_id||!rows.some(r=>r.id===c.parent_id)).map(c=><div key={c.id}>{row(c)}{rows.filter(r=>r.parent_id===c.id).map(r=>row(r,true))}</div>)}</div>
+    {rows.length?<div className="comments">{rows.filter(c=>!c.parent_id||!ids.has(c.parent_id)).map(c=><div key={c.id}>{row(c)}{replies.get(c.id)?.map(r=>row(r,true))}</div>)}</div>
       :<p className="panel-padded muted">Be the first to add context.</p>}
+    {page.after&&<Button variant="outline" disabled={page.pending} onClick={page.more}>Load more comments</Button>}
+    <NoticeBox error={page.error}/>
     {!data.post.archived&&<div className="comment-compose">{viewer?<>
       {staffView&&<Label className="check-label"><Checkbox checked={internal} onCheckedChange={checked=>setInternal(checked===true)}/> Staff-only note</Label>}
       <CommentForm key={String(internal)} base={base} post={data.post} refresh={refresh} internal={internal}/>
     </>:<Button variant="outline" onClick={signIn}>Sign in to comment</Button>}</div>}
   </section>;
 }
-function Attachments({data,base,refresh,viewer,staffView}:{data:Detail;base:string;refresh:()=>void;viewer:Viewer|null;staffView:boolean}){
+function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:string;url:string;refresh:()=>void;viewer:Viewer|null;staffView:boolean}){
   const [file,setFile]=useState<File>();
   const [fieldKey,setFieldKey]=useState(0);
   const action=useAction();
+  const page=useDetailPage(data,url,staffView,'attachments',refresh);
   async function uploadFile(e:FormEvent){
     e.preventDefault();
     if(!file)return;
@@ -164,8 +197,10 @@ function Attachments({data,base,refresh,viewer,staffView}:{data:Detail;base:stri
     if(result){setFile(undefined);setFieldKey(n=>n+1);refresh();}
   }
   return <section className="content-panel detail-side"><h2>Attachments</h2>
-    {data.attachments.length?<ul className="file-list">{data.attachments.map(a=><li key={a.id}><a href={base+'/files/'+a.id}><FileText size={16}/><span>{a.name}</span></a><span>{Math.ceil(a.size/1024)} KB</span>
+    {page.rows.length?<ul className="file-list">{page.rows.map(a=><li key={a.id}><a href={base+'/files/'+a.id}><FileText size={16}/><span>{a.name}</span></a><span>{Math.ceil(a.size/1024)} KB</span>
       {!data.post.archived&&viewer&&(viewer.id===a.author_id||manager(viewer.role))&&<Button variant="link" className="inline-action" aria-label={'Remove '+a.name} onClick={async()=>{const result=await action.run(()=>send(base+'/files/'+a.id,undefined,'DELETE'),'Attachment removed.');if(result)refresh();}}>Remove</Button>}</li>)}</ul>:<p className="muted">No attachments yet.</p>}
+    {page.after&&<Button variant="outline" disabled={page.pending} onClick={page.more}>Load more attachments</Button>}
+    <NoticeBox error={page.error}/>
     {viewer&&!data.post.archived&&(viewer.id===data.post.author_id||staffView)&&<form className="form-stack small" onSubmit={uploadFile}>
       <Label>Choose attachment<Input key={fieldKey} type="file" accept="image/png,image/jpeg,application/pdf,text/plain" onChange={e=>setFile(e.target.files?.[0])}/></Label>
       <small>PNG, JPEG, PDF or text · up to 2 MiB</small>
@@ -175,7 +210,8 @@ function Attachments({data,base,refresh,viewer,staffView}:{data:Detail;base:stri
   </section>;
 }
 export function PostDetail({id,staffView,base,href,boards,viewer,revision,refresh,signIn,openPost}:Shared&{id:string;staffView:boolean;openPost:(id:string)=>void}){
-  const {data,error}=useData<Detail>(base+'/posts/'+id+(staffView?'?staff=1':''),revision)??{};
+  const url=base+'/posts/'+id;
+  const {data,error}=useData<Detail>(url+(staffView?'?staff=1':''),revision)??{};
   const [dialog,setDialog]=useState<'triage'|'merge'|'archive'|null>(null);
   const [undo,setUndo]=useState<{id:string;title:string;version:number}>();
   const [triageMessage,setTriageMessage]=useState('');
@@ -201,7 +237,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,revision,refres
           </div>
           {!dialog&&!undo&&<NoticeBox error={action.error} message={action.message||triageMessage}/>}
         </section>
-        <Discussion data={data} base={base} refresh={refresh} viewer={viewer} staffView={staffView} signIn={signIn}/>
+        <Discussion data={data} base={base} url={url} refresh={refresh} viewer={viewer} staffView={staffView} signIn={signIn}/>
       </div>
       <aside className="detail-aside">
       {staffView&&<section className="content-panel detail-side"><h2>Triage</h2>
@@ -210,7 +246,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,revision,refres
           <Button variant="outline" onClick={()=>setDialog('merge')}><GitMerge size={16}/> Merge duplicate</Button></div>}
         {data.merged.length>0&&<div className="merged-list"><h3>Merged feedback</h3>{data.merged.map(m=><div className="split" key={m.id}><Link href={href+'/staff/post/'+m.id}>{m.title}</Link>{data.canManage&&!p.archived&&<Button variant="link" className="inline-action" onClick={()=>setUndo(m)} aria-label={'Unmerge '+m.title}><Undo2 size={15}/> Unmerge</Button>}</div>)}</div>}
       </section>}
-      <Attachments data={data} base={base} refresh={refresh} viewer={viewer} staffView={staffView}/>
+      <Attachments data={data} base={base} url={url} refresh={refresh} viewer={viewer} staffView={staffView}/>
       {!staffView&&<section className="content-panel detail-side"><h2><MessageCircle size={17}/> Feedback board</h2><p>{p.board}</p><Button asChild variant="outline"><Link href={href}>Browse feedback</Link></Button></section>}
       </aside>
     </div>

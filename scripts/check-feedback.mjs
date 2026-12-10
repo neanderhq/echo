@@ -207,6 +207,25 @@ export async function checkFeedback(origin, onCase) {
   await newcomer.request('files/'+file.id,{method:'DELETE',status:403});
   await c.request('files/'+duplicateFile.id,{method:'DELETE'});
   await anon.get('files/'+duplicateFile.id,404);
+
+  const largePost=await create(a,b.id,'Paged attachments '+suffix);
+  const largeDuplicate=await create(a,b.id,'Paged duplicate '+suffix);
+  const expectedAttachments=[];
+  for(let i=0;i<10;i++) {
+    const postId=i<5?largePost.id:largeDuplicate.id;
+    const result=await a.post(`posts/${postId}/files`,{...form,name:`document-${i}.txt`});
+    expectedAttachments.push(result.id);
+  }
+  const source=(await a.get(`posts/${largeDuplicate.id}?staff=1`)).post;
+  const target=(await a.get(`posts/${largePost.id}?staff=1`)).post;
+  await a.post(`posts/${source.id}/merge`,{target:target.id,version:source.version,targetVersion:target.version});
+  const firstFiles=await anon.get(`posts/${target.id}`);
+  assert.equal(firstFiles.attachmentsAfter,expectedAttachments[7]);
+  await a.request(`files/${firstFiles.attachmentsAfter}`,{method:'DELETE'});
+  await anon.get(`posts/${target.id}?attachmentsAfter=${firstFiles.attachmentsAfter}`,409);
+  const freshFiles=await anon.get(`posts/${target.id}`);
+  const later=await anon.get(`posts/${target.id}?attachmentsAfter=${freshFiles.attachmentsAfter}`);
+  assert.deepEqual([...freshFiles.attachments,...later.attachments].map(file=>file.id),expectedAttachments.filter(id=>id!==firstFiles.attachmentsAfter));
   done('files');
 
   const getVersion=async id=>(await a.get('posts/'+id+'?staff=1')).post.version;
