@@ -70,6 +70,29 @@ export async function checkOnboardingRetirement(origin, sql) {
   await post(member(owner),{ role: 'contributor', active: true, version: 1 },409,ownerSession);
   assert.equal(sql(`SELECT role FROM memberships WHERE workspace_id='${workspace}' AND account_id='${owner}'`),'admin');
 
+  const customer = randomUUID();
+  const customerEmail = customer+'@example.test';
+  const customerSession = token();
+  const customerLink = token();
+  sql(`INSERT INTO accounts (id,email,name,password_hash) VALUES
+      ('${customer}','${customerEmail}','Granted legacy customer','${passwordHash}');
+    INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${workspace}','${customer}','customer');
+    INSERT INTO sessions (token_hash,workspace_id,account_id,expires_at)
+      VALUES ('${digest(customerSession)}','${workspace}','${customer}',now()+interval '1 hour');
+    INSERT INTO onboarding_links (token_hash,kind,email,workspace_id,board_slug,expires_at)
+      VALUES ('${digest(customerLink)}','customer','${customerEmail}','${unrelated}','feedback',now()+interval '1 hour');`);
+  const api = '/api/echo/'+slug;
+  const {id: privateBoard} = await post(api+'/boards',{
+    name:'Authorized customer feedback',slug:'private-feedback',description:'Only explicitly granted viewers.',audience:'custom',
+  },200,ownerSession);
+  await post(api+'/boards/'+privateBoard+'/grants',{account:customer,active:true,version:1},200,ownerSession);
+  await complete(customerLink,409);
+  const preservedGrant = await fetch(origin+api,{headers:{Cookie:`echo_session=${customerSession}`}});
+  assert.equal(preservedGrant.status,200);
+  const customerView = await preservedGrant.json();
+  assert.equal(customerView.viewer?.id,customer);
+  assert.ok(customerView.boards.some(board=>board.id===privateBoard));
+
   const former = randomUUID();
   const verified = randomUUID();
   const approvedEmail = verified+'@example.test';
@@ -80,7 +103,12 @@ export async function checkOnboardingRetirement(origin, sql) {
     INSERT INTO memberships (workspace_id,account_id,role,active) VALUES ('${workspace}','${former}','manager',false);
     INSERT INTO onboarding_links (token_hash,kind,email,workspace_id,staff_role,expires_at) VALUES
       ('${digest(outstanding)}','staff','${approvedEmail}','${workspace}','admin',now()+interval '1 hour');`);
-  await post(member(former),{ role: 'contributor', active: true, version: 1 },200,ownerSession);
+  const login = status => post(api+'/auth/login',{email:approvedEmail,password},status);
+  await login(401);
   await complete(outstanding,410);
-  assert.equal(sql(`SELECT count(*) FROM memberships WHERE workspace_id='${workspace}' AND account_id='${verified}'`),'0');
+  const restored = await post(member(former),{ role: 'contributor', active: true, version: 1 },200,ownerSession);
+  assert.equal(restored.id,verified);
+  await complete(outstanding,410);
+  assert.equal((await login(200)).viewer.role,'contributor');
+  assert.equal(sql(`SELECT active::text FROM memberships WHERE workspace_id='${workspace}' AND account_id='${former}'`),'false');
 }

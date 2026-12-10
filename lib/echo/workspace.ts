@@ -88,9 +88,11 @@ const memberInput=z.object({role:z.enum(roles),active:z.boolean(),version}).stri
 export async function changeMember(ctx:Context,id:string,value:unknown) {
   insist(requireUser(ctx).role==='admin');
   const input=validate(memberInput,value), memberId=validate(uuid,id);
-  const found=await one<{active:boolean;role:Member['role'];version:number;replaced:boolean}>(ctx.db,
-    'SELECT active,role,version,onboarding_replaced_at IS NOT NULL AS replaced FROM memberships WHERE workspace_id=$1 AND account_id=$2',
-    [ctx.workspace.id,memberId]);
+  const found=await one<{active:boolean;role:Member['role'];version:number;replaced:boolean;email:string}>(ctx.db,`
+    SELECT m.active,m.role,m.version,m.onboarding_replaced_at IS NOT NULL AS replaced,a.email
+    FROM memberships m JOIN accounts a ON a.id=m.account_id
+    WHERE m.workspace_id=$1 AND m.account_id=$2
+  `,[ctx.workspace.id,memberId]);
   if(!found) throw absent();
   current(found.version,input.version);
   if(found.replaced) throw new Problem(409,'This membership was replaced. Assign access to the verified account.');
@@ -99,6 +101,27 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
       WHERE m.workspace_id=$1 AND m.account_id<>$2 AND m.role='admin' AND m.active
         AND m.onboarding_replaced_at IS NULL AND a.password_hash IS NOT NULL LIMIT 1`,[ctx.workspace.id,memberId]);
     if(!alternative) throw new Problem(409,'Keep at least one active workspace administrator.');
+  }
+  const retiredPrefix='retired:'+memberId.toLowerCase()+':';
+  if(input.active && found.email.startsWith(retiredPrefix)) {
+    // Restore only after the workspace administrator has explicitly chosen the verified identity's role.
+    const email=found.email.slice(retiredPrefix.length);
+    const restored=await one<{account_id:string}>(ctx.db,`
+      INSERT INTO memberships(workspace_id,account_id,role)
+      SELECT $1,id,$3 FROM accounts WHERE email=$2 AND email_verified_at IS NOT NULL AND password_hash IS NOT NULL
+      ON CONFLICT(workspace_id,account_id) DO NOTHING RETURNING account_id
+    `,[ctx.workspace.id,email,input.role]);
+    if(!restored) throw new Problem(409,'Manage the verified account in People before restoring this membership.');
+    await ctx.db.query(`
+      UPDATE memberships SET active=false,onboarding_replaced_at=now(),version=version+1 WHERE workspace_id=$1 AND account_id=$2
+    `,[ctx.workspace.id,memberId]);
+    await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
+    await ctx.db.query(`
+      UPDATE onboarding_links SET revoked_at=now() WHERE workspace_id=$1 AND email=$2
+        AND kind='staff' AND used_at IS NULL AND revoked_at IS NULL
+    `,[ctx.workspace.id,email]);
+    await audit(ctx,'Restored verified member access',restored.account_id);
+    return {id:restored.account_id};
   }
   await ctx.db.query('UPDATE memberships SET role=$3,active=$4,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
     [ctx.workspace.id,memberId,input.role,input.active]);

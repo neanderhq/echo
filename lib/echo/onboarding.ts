@@ -237,10 +237,12 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
   const label = validate(word('Name',80),name);
   const hash = await hashPassword(validate(newPassword,password));
   if (old && !old.verified) {
-    const unrelatedStaff = await one(db, `SELECT 1 FROM memberships
-      WHERE account_id=$1 AND active AND role<>'customer'
-        AND ($2::uuid IS NULL OR workspace_id<>$2) LIMIT 1`,[old.id,workspaceId??null]);
-    if (unrelatedStaff) throw new Problem(409,'Ask the administrator of the workspace where you have staff access to review your account first.');
+    const protectedAccess = await one(db, `SELECT 1 FROM memberships m
+      WHERE m.account_id=$1 AND m.active AND (
+        (m.role<>'customer' AND ($2::uuid IS NULL OR m.workspace_id<>$2))
+        OR EXISTS (SELECT 1 FROM board_grants g WHERE g.workspace_id=m.workspace_id AND g.account_id=m.account_id)
+      ) LIMIT 1`,[old.id,workspaceId??null]);
+    if (protectedAccess) throw new Problem(409,'Ask an administrator in your existing workspace to review your access before verifying this address.');
     await requireAnotherAdministrator(db,old.id);
     await revokeBlockedInvitations(db,old.id,email);
     // Keep prior contributions and memberships on the retired identity for workspace review.
