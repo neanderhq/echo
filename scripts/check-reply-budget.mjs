@@ -1,15 +1,25 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
-export async function checkReplyBudget(origin, sql) {
+async function postAction(origin, slug, sender, path, payload) {
+  const response = await fetch(`${origin}/api/echo/${slug}${path}`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: `echo_session=${sender.token}` },
+    body: JSON.stringify(payload),
+  });
+  assert.equal(response.status, 200, path);
+  return response.json();
+}
+
+function budgetWorkspace(sql, senderCount, recipientCount) {
   const workspace = randomUUID();
   const slug = 'reply-budget-' + workspace.slice(0, 8);
   const board = randomUUID();
-  const senders = Array.from({ length: 12 }, () => ({
+  const senders = Array.from({ length: senderCount }, () => ({
     id: randomUUID(),
     token: randomBytes(32).toString('base64url'),
   }));
-  const recipients = Array.from({ length: 20 }, () => ({ id: randomUUID() }));
+  const recipients = Array.from({ length: recipientCount }, () => ({ id: randomUUID() }));
   sql(`INSERT INTO workspaces (id,slug,name) VALUES ('${workspace}','${slug}','Reply budget fixture');
     INSERT INTO boards (id,workspace_id,slug,name,audience)
     VALUES ('${board}','${workspace}','feedback','Feedback','public');
@@ -28,15 +38,39 @@ export async function checkReplyBudget(origin, sql) {
       INSERT INTO comments (id,post_id,author_id,body) VALUES ('${parent}','${post}','${id}','Parent comment');`);
     return { post, parent };
   };
-  const reply = async (sender, { post, parent }) => {
-    const response = await fetch(`${origin}/api/echo/${slug}/posts/${post}/comments`, {
-      method: 'POST',
-      headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: `echo_session=${sender.token}` },
-      body: JSON.stringify({ body: 'Fixture reply', parent, internal: false, key: randomUUID() }),
-    });
-    assert.equal(response.status, 200, 'the authenticated comment was accepted');
-    return response.json();
-  };
+  return { workspace, slug, senders, recipients, discussion };
+}
+
+const addReply = (origin, slug, sender, { post, parent }) => postAction(origin, slug, sender, `/posts/${post}/comments`, {
+  body: 'Fixture reply', parent, internal: false, key: randomUUID(),
+});
+
+export function prepareLegacyReplyBudget(sql) {
+  const fixture = budgetWorkspace(sql, 2, 1);
+  const { workspace, discussion, senders, recipients } = fixture;
+  const [former] = senders;
+  for (let index = 0; index < 3; index++) {
+    const { post, parent } = discussion(recipients[0]);
+    const reply = randomUUID();
+    sql(`INSERT INTO comments (id,post_id,author_id,parent_id,body)
+      VALUES ('${reply}','${post}','${former.id}','${parent}','Legacy fixture reply');
+      INSERT INTO feedback_emails (workspace_id,recipient_id,post_id,actor_id,event,event_key,comment_id,preference_revision,state)
+      VALUES ('${workspace}','${recipients[0].id}','${post}','${former.id}','reply','${reply}','${reply}',1,'suppressed');`);
+  }
+  sql(`UPDATE memberships SET role='contributor' WHERE workspace_id='${workspace}' AND account_id='${former.id}'`);
+  return fixture;
+}
+
+export async function checkLegacyReplyBudget(origin, sql, { workspace, slug, senders, recipients, discussion }) {
+  assert.equal(sql(`SELECT count(*) FROM feedback_emails WHERE workspace_id='${workspace}' AND customer_reply IS NULL`), '3');
+  const { id, emailQueued } = await addReply(origin, slug, senders[1], discussion(recipients[0]));
+  assert.ok(id);
+  assert.equal(emailQueued, 0);
+}
+
+export async function checkReplyBudget(origin, sql) {
+  const { workspace, slug, senders, recipients, discussion } = budgetWorkspace(sql, 12, 20);
+  const reply = (sender, thread) => addReply(origin, slug, sender, thread);
   const expectEmail = async (sender, recipient, expected) => {
     const { id, emailQueued } = await reply(sender, discussion(recipient));
     assert.ok(id);
@@ -69,4 +103,18 @@ export async function checkReplyBudget(origin, sql) {
   }
   await expectEmail(senders[11], recipients[18], 0);
   assert.equal(sql(`SELECT count(*) FROM feedback_emails WHERE workspace_id='${workspace}' AND customer_reply`), '30');
+
+  // Move only this test workspace's prior jobs outside the hourly window.
+  sql(`UPDATE feedback_emails SET created_at=now()-interval '2 hours' WHERE workspace_id='${workspace}';
+    UPDATE memberships SET role='manager' WHERE workspace_id='${workspace}' AND account_id='${senders[9].id}';`);
+  const source = discussion(recipients[0]);
+  const target = discussion(recipients[0]);
+  const changeMerge = (action, version) => postAction(origin, slug, senders[9], `/posts/${source.post}/${action}`, {
+    target: target.post, version, targetVersion: version,
+  });
+  await changeMerge('merge', 1);
+  assert.equal((await reply(first, { post: target.post, parent: source.parent })).emailQueued, 1);
+  await changeMerge('unmerge', 2);
+  assert.equal((await reply(second, source)).emailQueued, 0);
+  assert.equal((await reply(second, target)).emailQueued, 1);
 }

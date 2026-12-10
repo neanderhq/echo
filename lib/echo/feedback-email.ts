@@ -49,8 +49,9 @@ const customerReplyBudget = `
       AND count(*) FILTER (WHERE jobs.recipient_id=eligible.account_id
         AND (discussion.id=$2 OR discussion.merged_into=$2)) = 0
     FROM feedback_emails jobs
-    JOIN posts discussion ON discussion.id=jobs.post_id
-    WHERE jobs.workspace_id=$1 AND jobs.customer_reply
+    JOIN comments reply ON reply.id=jobs.comment_id
+    JOIN posts discussion ON discussion.id=reply.post_id
+    WHERE jobs.workspace_id=$1 AND jobs.event='reply' AND jobs.customer_reply IS DISTINCT FROM false
       AND jobs.created_at>statement_timestamp()-interval '1 hour'
   )`;
 
