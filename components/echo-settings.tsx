@@ -9,7 +9,7 @@ import { Choice, ChoiceItem } from './echo-choice';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { Plus, Search, Shield, Users } from 'lucide-react';
-import { audiences, roles, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
+import { audiences, roles, raisesRole, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
 import { InviteTeammate, PendingInvitations } from './echo-invitations';
 import { day,Empty,initials,Loading,Modal,NoticeBox,PageNav,send,useAction,useData } from './echo-ui';
 
@@ -122,7 +122,7 @@ function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>v
   const [active,set]=useState(m.active);
   const [confirmVerified,setConfirmVerified]=useState(false);
   const action=useAction();
-  const assignStaff=m.legacyCustomer&&role!=='customer';
+  const assignStaff=m.legacyCustomer&&role!=='customer'&&(raisesRole(m.role,role)||(!m.active&&active));
   const requiresVerified=active&&(assignStaff||(!m.legacyCustomer&&Boolean(m.replacement)));
   const inactiveStaff=assignStaff&&!active;
   return <Modal title="Edit member" description={m.name+' · '+m.email} close={close}>

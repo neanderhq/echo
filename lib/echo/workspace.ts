@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { absent,audit,current,insist,one,Problem,requireUser,slug,uuid,validate,version,word,type Context } from './db';
 import { boardAccess,canonical,visibility } from './feedback-read';
-import { audiences,manager,staff,roles,releaseKinds,type Activity,type Board,type Member,type Notice,type Release,type Viewer } from './model';
+import { audiences,manager,staff,roles,raisesRole,releaseKinds,type Activity,type Board,type Member,type Notice,type Release,type Viewer } from './model';
 
 const nameAndDescription = { name:word('Board name',72), description:word('Description',500,0), audience:z.enum(audiences), slug };
 const boardInput=z.object(nameAndDescription).strict();
@@ -116,7 +116,8 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
   }
   const retiredPrefix='retired:'+memberId.toLowerCase()+':';
   const retired=found.email.startsWith(retiredPrefix);
-  const staffForVerifiedAccount=input.role!=='customer' && found.email.startsWith('legacy:');
+  const staffForVerifiedAccount=found.email.startsWith('legacy:') && input.role!=='customer' &&
+    (raisesRole(found.role,input.role) || (!found.active && input.active));
   if(staffForVerifiedAccount && !input.active) {
     throw new Problem(409,'Keep this legacy membership as a customer. Assign staff access to the verified account.');
   }

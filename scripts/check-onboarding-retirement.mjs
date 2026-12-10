@@ -129,6 +129,23 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   await post(member(customer),staffAccess,409,ownerSession);
   await post(member(customer),{...staffAccess,replacementAccount:customer},409,ownerSession);
 
+  const legacyStaff=randomUUID(), mailboxAccount=randomUUID(), staffSession=token();
+  const staffMailbox=mailboxAccount+'@retirement.example';
+  sql(`INSERT INTO accounts (id,email,name,password_hash,email_verified_at) VALUES
+      ('${legacyStaff}','legacy:${staffMailbox}','Existing legacy manager','${passwordHash}',NULL),
+      ('${mailboxAccount}','${staffMailbox}','Verified mailbox owner','${passwordHash}',now());
+    INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${workspace}','${legacyStaff}','manager');
+    INSERT INTO sessions (token_hash,workspace_id,account_id,expires_at)
+      VALUES ('${digest(staffSession)}','${workspace}','${legacyStaff}',now()+interval '1 hour');`);
+  const legacyStaffView=()=>fetch(origin+api,{headers:{Cookie:`echo_session=${staffSession}`}});
+  assert.equal((await (await legacyStaffView()).json()).viewer.role,'manager');
+  assert.deepEqual(await post(member(legacyStaff),{role:'contributor',active:true,version:1},200,ownerSession),{id:legacyStaff});
+  assert.equal((await (await legacyStaffView()).json()).viewer.role,'contributor');
+  assert.equal(sql(`SELECT count(*) FROM memberships WHERE workspace_id='${workspace}' AND account_id='${mailboxAccount}'`),'0');
+  assert.deepEqual(await post(member(legacyStaff),{role:'contributor',active:false,version:2},200,ownerSession),{id:legacyStaff});
+  assert.equal((await (await legacyStaffView()).json()).viewer,null);
+  await post(member(legacyStaff),{role:'contributor',active:true,version:3},409,ownerSession);
+
   const demo = randomUUID();
   const demoEmail = demo + '@example.test';
   const demoSession = token();
