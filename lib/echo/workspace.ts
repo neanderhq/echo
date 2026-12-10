@@ -82,7 +82,7 @@ export async function members(ctx:Context,params:URLSearchParams) {
   const args=[ctx.workspace.id,q,kind];
   const total=await one<{total:number}>(ctx.db,'SELECT count(*)::int total '+from,args);
   const rows=(await ctx.db.query<Member>(`
-    SELECT a.id,a.name,a.email,m.role,m.active,m.version,
+    SELECT a.id,a.name,CASE WHEN a.email LIKE 'legacy:%' THEN substring(a.email from 8) ELSE a.email END AS email,m.role,m.active,m.version,
       CASE WHEN m.onboarding_replaced_at IS NULL AND a.email LIKE ('retired:' || a.id::text || ':%') THEN (
         SELECT jsonb_build_object('id',verified.id,'email',verified.email)
         FROM accounts verified WHERE verified.email=substring(a.email from length('retired:' || a.id::text || ':')+1)

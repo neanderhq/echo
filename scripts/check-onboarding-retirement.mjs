@@ -54,7 +54,9 @@ export async function checkOnboardingRetirement(origin, sql) {
     INSERT INTO boards (workspace_id,slug,name,audience) VALUES ('${unrelated}','feedback','Feedback','public');
     INSERT INTO onboarding_links (token_hash,kind,email,workspace_id,board_slug,expires_at)
       VALUES ('${digest(unrelatedLink)}','customer','${email}','${unrelated}','feedback',now()+interval '1 hour');`);
-  await complete(unrelatedLink,409);
+  const unrelatedViewer=await complete(unrelatedLink,200);
+  assert.notEqual(unrelatedViewer.viewer.id,legacy);
+  assert.equal(unrelatedViewer.viewer.role,'customer');
   const stillSignedIn = await fetch(`${origin}/api/echo/${slug}`, { headers: { Cookie: `echo_session=${legacySession}` } });
   assert.equal(stillSignedIn.status,200);
   assert.equal((await stillSignedIn.json()).viewer?.id,legacy);
@@ -65,9 +67,10 @@ export async function checkOnboardingRetirement(origin, sql) {
   assert.equal((await (await fetch(origin+'/api/echo/'+slug,{
     headers:{Cookie:`echo_session=${legacySession}`},
   })).json()).viewer?.id,legacy);
-  const accepted = await complete(portalLink,200,password);
+  const accepted=await post(`/api/echo/${slug}/auth/login`,{email,password},200);
   assert.equal(accepted.viewer.role,'admin');
   assert.equal(accepted.viewer.id,legacy);
+  await post(`/api/echo/${slug}/auth/login`,{email,password:replacementPassword},401);
   await complete(staffInvite,410);
 
   // A retired row marked active by an older build is still unable to sign in.
@@ -93,18 +96,18 @@ export async function checkOnboardingRetirement(origin, sql) {
     name:'Authorized customer feedback',slug:'private-feedback',description:'Only explicitly granted viewers.',audience:'custom',
   },200,ownerSession);
   await post(api+'/boards/'+privateBoard+'/grants',{account:customer,active:true,version:1},200,ownerSession);
-  await complete(customerLink,409);
   const preservedGrant = await fetch(origin+api,{headers:{Cookie:`echo_session=${customerSession}`}});
   assert.equal(preservedGrant.status,200);
   const customerView = await preservedGrant.json();
   assert.equal(customerView.viewer?.id,customer);
   assert.ok(customerView.boards.some(board=>board.id===privateBoard));
   sql(`UPDATE memberships SET active=false WHERE workspace_id='${workspace}' AND account_id='${customer}'`);
-  await complete(customerLink,409);
-  assert.equal(sql(`SELECT email FROM accounts WHERE id='${customer}'`),customerEmail);
+  const separatedCustomer=await complete(customerLink,200);
+  assert.notEqual(separatedCustomer.viewer.id,customer);
+  assert.equal(sql(`SELECT active::text FROM memberships WHERE workspace_id='${workspace}' AND account_id='${customer}'`),'false');
+  assert.equal(sql(`SELECT count(*) FROM board_grants WHERE workspace_id='${workspace}' AND account_id='${customer}'`),'1');
+  assert.equal(sql(`SELECT email FROM accounts WHERE id='${customer}'`),'legacy:'+customerEmail);
   sql(`UPDATE memberships SET active=true WHERE workspace_id='${workspace}' AND account_id='${customer}'`);
-  const verifiedInPlace=await complete(customerLink,200,password);
-  assert.equal(verifiedInPlace.viewer.id,customer);
   const verifiedView=await fetch(origin+api,{headers:{Cookie:`echo_session=${customerSession}`}});
   assert.ok((await verifiedView.json()).boards.some(board=>board.id===privateBoard));
 
@@ -161,6 +164,10 @@ export async function checkOnboardingRetirement(origin, sql) {
   const details=await post('/api/onboarding/inspect',{token:linkWorkspace},200);
   assert.equal(details.requiresWorkspacePassword,true);
   await complete(linkWorkspace,409);
+  for(const [echoPassword,workspacePassword] of [[token(),password],[replacementPassword,token()]]) {
+    await post('/api/onboarding/complete',{token:linkWorkspace,password:echoPassword,workspacePassword},401);
+    assert.equal(sql(`SELECT count(*) FROM board_grants WHERE workspace_id='${workspace}' AND board_id='${privateBoard}' AND account_id='${linkedScoped}'`),'1');
+  }
   const oldBoardVersion=Number(sql(`SELECT version FROM boards WHERE id='${privateBoard}'`));
   const linkingBrowser=await chromium.launch();
   let attached;

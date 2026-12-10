@@ -120,12 +120,12 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
         rows(/^BEGIN$/);
         rows(/^SELECT pg_advisory_xact_lock/, args => { assert.deepEqual(args, [email]); });
         rows(/^SELECT w.id FROM workspaces[\s\S]+ORDER BY w.id FOR UPDATE OF w/, args => {
-          assert.deepEqual(args, [workspace.id, email]);
+          assert.deepEqual(args, [workspace.id,email,'legacy:'+email]);
         });
         readLink();
         if (kind === 'customer') rows(/^SELECT 1 FROM boards/, () => [{}]);
-        rows(/^SELECT m.active,m.role FROM memberships[\s\S]+a.email='retired:' \|\| a.id::text \|\| ':' \|\| \$2/, args => {
-          assert.deepEqual(args, [workspace.id, email, 'demo:' + workspace.id + ':' + email]);
+        rows(/^SELECT m.active,m.role,a.email=\$4 AS legacy FROM memberships[\s\S]+a.email='retired:' \|\| a.id::text \|\| ':' \|\| \$2/, args => {
+          assert.deepEqual(args, [workspace.id,email,'demo:'+workspace.id+':'+email,'legacy:'+email]);
           return priorMembership ? [priorMembership] : [];
         });
       },
@@ -309,7 +309,7 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
     rows(/^DELETE FROM login_attempts WHERE expires_at/);
     rows(/^INSERT INTO login_attempts/, () => [{ attempts: 1 }]);
     rows(/^SELECT a.id,a.name,a.password_hash,m.role/, args => {
-      assert.deepEqual(args, [demoEmail, source.id, demoKey]);
+      assert.deepEqual(args, [demoEmail,source.id,demoKey,'legacy:'+demoEmail]);
       if (verifiedMember) return [{ ...verifiedMember, password_hash: accounts.get(demoEmail).password_hash }];
       return demoActive ? [{ ...accounts.get(demoKey), role: 'customer' }] : [];
     });

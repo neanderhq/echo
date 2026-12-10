@@ -13,6 +13,7 @@ const login = z.object({ email: emailAddress, password: z.string().min(1).max(12
 const signup = z.object({ email: emailAddress, name: word('Name', 80), password: z.string().min(12, 'Use at least 12 characters.').max(128) }).strict();
 // This key is outside the mailbox address format accepted by onboarding.
 export const demoAccountKey = (workspaceId: string, email: string) => `demo:${workspaceId}:${email}`;
+export const legacyAccountKey = (email: string) => `legacy:${email}`;
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 export function sessionToken(req: Request) {
@@ -61,9 +62,9 @@ export async function authenticate(ctx: Context, req: Request, operation: string
     if (attempt && attempt.attempts > 8) return Response.json({ error: 'Sign-in is temporarily limited. Try again in 15 minutes.' }, { status: 429 });
     const account = await one<Viewer & { password_hash: string | null }>(db, `
       SELECT a.id,a.name,a.password_hash,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
-      WHERE a.email IN ($1,$3) AND m.workspace_id=$2 AND m.active
-      ORDER BY (a.email=$1) DESC LIMIT 1 FOR UPDATE OF a
-    `, [input.email, workspace.id, demoAccountKey(workspace.id, input.email)]);
+      WHERE a.email IN ($1,$3,$4) AND m.workspace_id=$2 AND m.active
+      ORDER BY (a.email=$1) DESC,(a.email=$4) DESC LIMIT 1 FOR UPDATE OF a
+    `, [input.email, workspace.id, demoAccountKey(workspace.id, input.email),legacyAccountKey(input.email)]);
     if (!await verifyPassword(input.password, account?.password_hash) || !account) {
       return Response.json({ error: 'The email or password did not match an active account.' }, { status: 401 });
     }
@@ -76,8 +77,8 @@ export async function authenticate(ctx: Context, req: Request, operation: string
     if (!eligible) throw new Problem(403, 'This workspace is not accepting public registrations.');
     const existing = await one(db, `
       SELECT 1 FROM accounts a JOIN memberships m ON m.account_id=a.id
-      WHERE a.email=$1 AND m.workspace_id=$2
-    `, [input.email, workspace.id]);
+      WHERE a.email IN ($1,$3) AND m.workspace_id=$2
+    `, [input.email, workspace.id,legacyAccountKey(input.email)]);
     if (existing) throw new Problem(409, 'We could not register that address. Try signing in or use another address.');
     const password = await hashPassword(input.password);
     const account = await one<{ id: string }>(db,
