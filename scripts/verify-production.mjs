@@ -109,8 +109,11 @@ try {
 
   await startDatabase(templateDb);
   migrate(templateDb);
+  const templateSeedCommand=JSON.parse(await readFile('package.json','utf8')).scripts['db:seed:template'];
+  // The isolated seed runner has Node and Corepack, without a global pnpm shim.
   const templateSeed=()=>docker('run','--rm','--network',network,...credentialsFor(templateDb),
-    '--entrypoint','node',image,'scripts/seed.mjs','--template');
+    '--volume',resolve('.')+':/workspace:ro','--workdir','/workspace',
+    'node:24.22.3-bookworm-slim','sh','-c',templateSeedCommand);
   assert.match(templateSeed(),/200 fictional staff, 40 fictional customers/);
   const templateSql=statement=>docker('exec',templateDb,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
   assert.equal(templateSql('SELECT count(*) FROM accounts WHERE password_hash IS NOT NULL'),'0');
