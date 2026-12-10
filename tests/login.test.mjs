@@ -208,11 +208,12 @@ test('exhausted source budget leaves other sources, workspaces and authorized wr
 });
 
 test('password login checks the current credential and membership before starting a session', { timeout: 10000 }, async t => {
-  for (const change of ['none', 'password', 'membership']) {
+  for (const change of ['none', 'password', 'membership', 'overlap']) {
     await t.test(change, async t => {
       const originalHash = 'original-test-hash';
       let passwordHash = originalHash;
       let active = true;
+      let overlapping = false;
       let workspaceLocked = false;
       let sessionChecks = 0;
       let sessionsInserted = 0;
@@ -229,21 +230,20 @@ test('password login checks the current credential and membership before startin
           return rows({ attempts: 1 });
         }
         if (sql.startsWith('DELETE FROM login_attempts')) return rows();
-        if (sql.includes('SELECT a.id,a.password_hash FROM accounts')) {
-          return rows({ id: viewer.id, password_hash: passwordHash });
-        }
         if (sql === 'SELECT id FROM workspaces WHERE id=$1 FOR NO KEY UPDATE') {
           assert.deepEqual(values, [workspace.id]);
           state.workspaceLocked = workspaceLocked = true;
           return rows(workspace);
         }
-        if (sql.includes('SELECT a.id,a.name,m.role FROM accounts')) {
-          sessionChecks++;
-          assert.equal(workspaceLocked, true);
-          assert.deepEqual(values, [viewer.id, workspace.id, originalHash]);
-          assert.match(sql, /\bAND m\.active\b/);
-          assert.match(sql, /\bAND a\.password_hash=\$3\b/);
-          return active && passwordHash === values[2] ? rows(viewer) : rows();
+        if (sql.includes('SELECT a.id,a.name,a.password_hash,m.role')) {
+          if (sql.includes('FOR UPDATE OF a,m')) {
+            sessionChecks++;
+            assert.equal(workspaceLocked,true);
+            assert.equal(values[1],workspace.id);
+          }
+          const current={...viewer,password_hash:passwordHash,active:true,pending_signin:false};
+          if (overlapping) return rows(current,{...current,id:'overlap'});
+          return active ? rows(current) : rows();
         }
         if (sql.startsWith('DELETE FROM sessions')) return rows();
         if (sql.startsWith('INSERT INTO sessions')) {
@@ -262,6 +262,7 @@ test('password login checks the current credential and membership before startin
         assert.equal(workspaceLocked, false);
         if (change === 'password') passwordHash = 'replacement-test-hash';
         if (change === 'membership') active = false;
+        if (change === 'overlap') overlapping = true;
         return true;
       });
 
@@ -300,9 +301,8 @@ test('busy password checks do not consume an account login budget', { timeout: 1
       accountAttempts.set(values[1],attempt);
       return rows({ attempts: attempt });
     }
-    if (sql.includes('SELECT a.id,a.password_hash FROM accounts')) return rows({ id: viewer.id, password_hash: 'fixture' });
+    if (sql.includes('SELECT a.id,a.name,a.password_hash,m.role')) return rows({...viewer,password_hash:'fixture',active:true,pending_signin:false});
     if (sql === 'SELECT id FROM workspaces WHERE id=$1 FOR NO KEY UPDATE') return rows(workspace);
-    if (sql.includes('SELECT a.id,a.name,m.role FROM accounts')) return rows(viewer);
     if (sql.startsWith('DELETE FROM login_attempts') || sql.startsWith('DELETE FROM sessions') || sql.startsWith('INSERT INTO sessions')) return rows();
     assert.fail('Unexpected database query: ' + sql);
   });

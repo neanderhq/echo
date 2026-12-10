@@ -12,6 +12,7 @@ import { checkPreviewEmail } from './check-preview-email.mjs';
 import { checkEmail } from './check-email.mjs';
 import { checkLegacyReplyBudget, checkReplyBudget, prepareLegacyReplyBudget } from './check-reply-budget.mjs';
 import { checkOnboarding } from './check-onboarding.mjs';
+import { checkOnboardingRetirement } from './check-onboarding-retirement.mjs';
 import { handler } from '../functions/feedback-email/dispatch.mjs';
 import { assertStartupReadiness, freePort, waitReady } from './test-server.mjs';
 
@@ -206,7 +207,9 @@ try {
   docker('rm','--force',onboardingApp);
   const sql=statement=>docker('exec',onboardingDb,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
   const priorJournal=join(legacyMigrations,'prior-feedback-journal.json');
-  await writeFile(priorJournal,JSON.stringify({...journal,entries:journal.entries.slice(0,-1)}));
+  const roleMigration=journal.entries.findIndex(entry=>entry.tag==='0003_feedback_reply_role');
+  assert.ok(roleMigration>0);
+  await writeFile(priorJournal,JSON.stringify({...journal,entries:journal.entries.slice(0,roleMigration)}));
   migrate(onboardingDb,priorJournal);
   const legacyReply=prepareLegacyReplyBudget(sql);
   migrate(onboardingDb);
@@ -228,6 +231,8 @@ try {
       assert.deepEqual(await handler(JSON.parse(schedule.Target.Input)),{status:200});
     },
   });
+  await checkOnboardingRetirement(selfServe,sql,'http://'+mailboxHost);
+  check('onboarding replacement revokes stale invitations and preserves a sign-in-capable administrator');
   await checkEmail(selfServe,'http://'+mailboxHost,check,{
     sql,awsFixture,dispatchArn,
     restart:async()=>{docker('restart',onboardingApp);await waitReady(selfServe);},

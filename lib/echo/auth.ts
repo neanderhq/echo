@@ -15,7 +15,60 @@ const loginBudget = 120;
 const maxConcurrentPasswordChecks = 2;
 const activePasswordSources = new Set<string>();
 const signup = z.object({ email: emailAddress, name: word('Name', 80), password: z.string().min(12, 'Use at least 12 characters.').max(128) }).strict();
+// This key is outside the mailbox address format accepted by onboarding.
+export const demoAccountKey = (workspaceId: string, email: string) => `demo:${workspaceId}:${email}`;
+export const legacyAccountKey = (email: string) => `legacy:${email}`;
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+
+// The caller joins account a and its membership other. A second salted hash cannot
+// establish that its password differs, so only count a credential with no overlap.
+const workspaceMailbox = `regexp_replace(a.email,'^(legacy:|demo:' || other.workspace_id::text || ':)','')`;
+export const hasIndependentAdminPassword = `a.password_hash IS NOT NULL AND NOT EXISTS (
+  SELECT 1 FROM memberships competing JOIN accounts candidate ON candidate.id=competing.account_id
+  WHERE competing.workspace_id=other.workspace_id AND candidate.id<>a.id
+    AND competing.onboarding_replaced_at IS NULL AND candidate.password_hash IS NOT NULL
+    AND candidate.email IN (${workspaceMailbox},'legacy:' || ${workspaceMailbox},'demo:' || other.workspace_id::text || ':' || ${workspaceMailbox})
+    AND (competing.active OR candidate.email<>${workspaceMailbox})
+)`;
+
+export function mailboxAddress(workspaceId: string, key: string) {
+  const scoped = demoAccountKey(workspaceId, '');
+  if (key.startsWith(scoped)) return key.slice(scoped.length);
+  return key.startsWith('legacy:') ? key.slice('legacy:'.length) : key;
+}
+
+type PasswordCandidate = Viewer & {password_hash:string|null;active:boolean;pending_signin:boolean};
+
+async function passwordCandidates(db:PoolClient,workspaceId:string,email:string,includePending:boolean,lock=false) {
+  const {rows} = await db.query<PasswordCandidate>(`
+    SELECT a.id,a.name,a.password_hash,m.role,m.active,m.pending_signin
+    FROM accounts a JOIN memberships m ON m.account_id=a.id
+    WHERE a.email IN ($1,$3,$4) AND m.workspace_id=$2 AND m.onboarding_replaced_at IS NULL
+      AND (m.active OR a.email IN ($3,$4) OR ($5 AND m.pending_signin AND a.email=$1 AND a.email_verified_at IS NOT NULL))
+    ORDER BY a.id${lock?' FOR UPDATE OF a,m':''}
+  `,[email,workspaceId,demoAccountKey(workspaceId,email),legacyAccountKey(email),includePending]);
+  return rows;
+}
+
+async function matchPassword(candidates:PasswordCandidate[],password:string) {
+  if (!candidates.length) await verifyPassword(password,undefined);
+  const matches:typeof candidates=[];
+  for (const candidate of candidates) {
+    if (await verifyPassword(password,candidate.password_hash)) matches.push(candidate);
+  }
+  // An unproven membership cannot block an existing login. To activate it,
+  // the password must match no other candidate, including suspended legacy accounts.
+  const existing=matches.filter(candidate=>!candidate.pending_signin);
+  const account=existing.length===1&&existing[0].active ? existing[0] :
+    matches.length===1&&matches[0].pending_signin ? matches[0] : undefined;
+  if (account) {
+    return {...account, sharedPasswordBudget:candidates.some(candidate=>candidate.id!==account.id&&candidate.password_hash)};
+  }
+}
+
+export async function uniquePasswordAccount(db:PoolClient,workspaceId:string,email:string,password:string) {
+  return matchPassword(await passwordCandidates(db,workspaceId,email,false,true),password);
+}
 
 export function sessionToken(req: Request) {
   const token = req.headers.get('cookie')?.split(';').map(cookie => cookie.trim()).find(x => x.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
@@ -95,7 +148,8 @@ export async function loginWithPassword(workspace: string, req: Request, data: u
     return Response.json({ error: 'Sign-in is busy. Try again shortly.' }, { status: 429, headers: { 'Retry-After': '1' } });
   }
   activePasswordSources.add(slot);
-  let account: { id: string; password_hash: string | null };
+  let candidates:PasswordCandidate[];
+  let account:NonNullable<Awaited<ReturnType<typeof matchPassword>>>;
   try {
     const candidate = await transaction(true, async db => {
       const attempt = await one<{ attempts: number }>(db, `
@@ -112,29 +166,37 @@ export async function loginWithPassword(workspace: string, req: Request, data: u
         RETURNING attempts
       `, [workspaceId, key]);
       if (attempt && attempt.attempts > 8) return null;
-      return {
-        account: await one<typeof account>(db, `
-          SELECT a.id,a.password_hash FROM accounts a JOIN memberships m ON m.account_id=a.id
-          WHERE a.email=$1 AND m.workspace_id=$2 AND m.active
-        `, [input.email, workspaceId]),
-      };
+      return passwordCandidates(db,workspaceId,input.email,true);
     });
     if (!candidate) return limitedLogin();
-    if (!await verifyPassword(input.password, candidate.account?.password_hash) || !candidate.account) return failedLogin();
-    account = candidate.account;
+    const verified=await matchPassword(candidate,input.password);
+    if(!verified)return failedLogin();
+    candidates=candidate;
+    account=verified;
   } finally {
     activePasswordSources.delete(slot);
   }
 
   return transaction(true, async db => {
     if (!await one(db, 'SELECT id FROM workspaces WHERE id=$1 FOR NO KEY UPDATE', [workspaceId])) throw absent();
-    const viewer = await one<Viewer>(db, `
-      SELECT a.id,a.name,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
-      WHERE a.id=$1 AND m.workspace_id=$2 AND m.active AND a.password_hash=$3 FOR UPDATE OF a,m
-    `, [account.id, workspaceId, account.password_hash]);
+    const current=await passwordCandidates(db,workspaceId,input.email,true,true);
+    if(current.length!==candidates.length||current.some((candidate,index)=>{
+      const previous=candidates[index];
+      return candidate.id!==previous.id||candidate.password_hash!==previous.password_hash||
+        candidate.active!==previous.active||candidate.pending_signin!==previous.pending_signin;
+    }))return failedLogin();
+    const viewer = current.find(candidate=>candidate.id===account.id);
     if (!viewer) return failedLogin();
-    await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND key=$2', [workspaceId, key]);
-    return startSession(db, workspaceId, req, viewer);
+    if (viewer.pending_signin) {
+      await db.query('UPDATE memberships SET active=true,pending_signin=false,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
+        [workspaceId,viewer.id]);
+    }
+    if (account.sharedPasswordBudget) {
+      await db.query('UPDATE login_attempts SET attempts=greatest(attempts-1,0) WHERE workspace_id=$1 AND key=$2',[workspaceId,key]);
+    } else {
+      await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND key=$2',[workspaceId,key]);
+    }
+    return startSession(db,workspaceId,req,{id:viewer.id,name:viewer.name,role:viewer.role});
   });
 }
 
@@ -150,11 +212,15 @@ export async function authenticate(ctx: Context, req: Request, operation: string
     const input = validate(signup, data);
     const eligible = await one(db, "SELECT 1 FROM boards WHERE workspace_id=$1 AND audience='public'", [workspace.id]);
     if (!eligible) throw new Problem(403, 'This workspace is not accepting public registrations.');
-    const existing = await one(db, 'SELECT 1 FROM accounts WHERE email=$1', [input.email]);
+    const existing = await one(db, `
+      SELECT 1 FROM accounts a JOIN memberships m ON m.account_id=a.id
+      WHERE a.email IN ($1,$3) AND m.workspace_id=$2
+    `, [input.email, workspace.id,legacyAccountKey(input.email)]);
     if (existing) throw new Problem(409, 'We could not register that address. Try signing in or use another address.');
     const password = await hashPassword(input.password);
     const account = await one<{ id: string }>(db,
-      'INSERT INTO accounts(email,name,password_hash) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id', [input.email,input.name,password]);
+      'INSERT INTO accounts(email,name,password_hash) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id',
+      [demoAccountKey(workspace.id, input.email),input.name,password]);
     if (!account) throw new Problem(409, 'We could not register that address. Try signing in or use another address.');
     await db.query("INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,'customer')", [workspace.id,account.id]);
     return startSession(db, workspace.id, req, { id: account.id, name: input.name, role: 'customer' });

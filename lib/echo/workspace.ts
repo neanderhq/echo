@@ -1,7 +1,9 @@
 import { z } from 'zod';
-import { absent,audit,current,insist,one,Problem,requireUser,slug,uuid,validate,version,word,type Context } from './db';
+import { context, demoAccountKey, digest, hasIndependentAdminPassword, legacyAccountKey, mailboxAddress, uniquePasswordAccount } from './auth';
+import { absent,audit,current,insist,one,Problem,requireUser,slug,transaction,uuid,validate,version,word,type Context } from './db';
 import { boardAccess,canonical,visibility } from './feedback-read';
-import { audiences,manager,staff,roles,releaseKinds,type Activity,type Board,type Member,type Notice,type Release,type Viewer } from './model';
+import { audiences,manager,staff,roles,raisesRole,releaseKinds,type Activity,type Board,type Member,type Notice,type Release,type Viewer } from './model';
+import { reserveAccountAttempt } from './onboarding';
 
 const nameAndDescription = { name:word('Board name',72), description:word('Description',500,0), audience:z.enum(audiences), slug };
 const boardInput=z.object(nameAndDescription).strict();
@@ -81,24 +83,116 @@ export async function members(ctx:Context,params:URLSearchParams) {
     AND ($3='all' OR ($3='staff' AND m.role<>'customer') OR ($3='customer' AND m.role='customer'))`;
   const args=[ctx.workspace.id,q,kind];
   const total=await one<{total:number}>(ctx.db,'SELECT count(*)::int total '+from,args);
-  const rows=(await ctx.db.query<Member>('SELECT a.id,a.name,a.email,m.role,m.active,m.version '+from+' ORDER BY a.name,a.id LIMIT 20 OFFSET $4',[...args,(page-1)*20])).rows;
+  const rows=(await ctx.db.query<Member>(`
+    SELECT a.id,a.name,CASE WHEN a.email LIKE 'legacy:%' THEN substring(a.email from 8) ELSE a.email END AS email,m.role,m.active,m.version,
+      m.pending_signin AS "pendingSignIn",
+      (a.email LIKE 'legacy:%') AS "legacyCustomer",
+      (a.email LIKE ('demo:' || m.workspace_id::text || ':%')) AS "scopedCustomer",
+      CASE WHEN m.onboarding_replaced_at IS NULL AND (
+        a.email LIKE ('retired:' || a.id::text || ':%') OR a.email LIKE 'legacy:%'
+        OR a.email LIKE ('demo:' || m.workspace_id::text || ':%')
+      ) THEN (
+        SELECT jsonb_build_object('id',verified.id,'email',verified.email)
+        FROM accounts verified WHERE verified.email=CASE
+          WHEN a.email LIKE 'legacy:%' THEN substring(a.email from 8)
+          WHEN a.email LIKE ('demo:' || m.workspace_id::text || ':%') THEN substring(a.email from length('demo:' || m.workspace_id::text || ':')+1)
+          ELSE substring(a.email from length('retired:' || a.id::text || ':')+1) END
+          AND verified.email_verified_at IS NOT NULL AND verified.password_hash IS NOT NULL
+      ) END AS replacement
+    ${from} ORDER BY a.name,a.id LIMIT 20 OFFSET $4
+  `,[...args,(page-1)*20])).rows;
   return {members:rows,total:total?.total??0,page,pageSize:20};
 }
-const memberInput=z.object({role:z.enum(roles),active:z.boolean(),version}).strict();
-export async function changeMember(ctx:Context,id:string,value:unknown) {
+const memberInput=z.object({role:z.enum(roles),active:z.boolean(),version,replacementAccount:uuid.optional(),password:z.string().min(1).max(128).optional()}).strict();
+
+const administratorConfirmationKey=(accountId:string)=>'admin-confirmation:'+accountId;
+
+async function requireAdministratorSignIn(ctx:Context,password?:string,attemptAccountId?:string) {
+  const workspaceId=ctx.workspace.id;
+  const independent=await one(ctx.db,`SELECT 1 FROM memberships other JOIN accounts a ON a.id=other.account_id
+    WHERE other.workspace_id=$1 AND other.role='admin' AND other.active
+      AND other.onboarding_replaced_at IS NULL AND ${hasIndependentAdminPassword} LIMIT 1`,[workspaceId]);
+  if (independent) return;
+  const admin = requireUser(ctx);
+  const credential = await one<{email:string}>(ctx.db,`SELECT a.email FROM accounts a JOIN memberships m ON m.account_id=a.id
+    WHERE a.id=$1 AND m.workspace_id=$2 AND m.active AND m.role='admin' AND m.onboarding_replaced_at IS NULL`,[admin.id,workspaceId]);
+  if (!credential) throw new Problem(409,'Ask another administrator to make this change and confirm their sign-in.');
+  if (!password||attemptAccountId!==admin.id) throw new Problem(428,'Confirm your password to keep an administrator who can sign in.');
+  const account = await uniquePasswordAccount(ctx.db,workspaceId,mailboxAddress(workspaceId,credential.email),password);
+  if (account?.id!==admin.id) throw new Problem(409,'Echo could not confirm that you can sign in after this change. Check your password or reset it.');
+  await ctx.db.query('DELETE FROM onboarding_attempts WHERE key=$1',[digest(administratorConfirmationKey(admin.id))]);
+}
+
+async function needsUniquePassword(ctx:Context,email:string) {
+  const workspaceId=ctx.workspace.id;
+  return Boolean(await one(ctx.db,`SELECT 1 FROM memberships m JOIN accounts a ON a.id=m.account_id
+    WHERE m.workspace_id=$1 AND m.onboarding_replaced_at IS NULL
+      AND a.email IN ($2,$3) AND a.password_hash IS NOT NULL LIMIT 1`,
+    [workspaceId,demoAccountKey(workspaceId,email),legacyAccountKey(email)]));
+}
+
+export async function editMember(workspace:string,req:Request,id:string,value:unknown) {
+  const input=validate(memberInput,value),memberId=validate(uuid,id);
+  // Record the attempt before the edit transaction so failed confirmation cannot roll it back.
+  const attemptAccountId=input.password ? await transaction(true,async db=>{
+    const admin=requireUser(await context(db,workspace,req,false));
+    insist(admin.role==='admin');
+    await reserveAccountAttempt(db,administratorConfirmationKey(admin.id),8);
+    return admin.id;
+  }) : undefined;
+  return transaction(true,async db=>changeMember(await context(db,workspace,req,true),memberId,input,attemptAccountId));
+}
+
+async function changeMember(ctx:Context,memberId:string,input:z.infer<typeof memberInput>,attemptAccountId?:string) {
   insist(requireUser(ctx).role==='admin');
-  const input=validate(memberInput,value), memberId=validate(uuid,id);
-  const found=await one<{active:boolean;role:Member['role'];version:number}>(ctx.db,
-    'SELECT active,role,version FROM memberships WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
+  const found=await one<{active:boolean;role:Member['role'];version:number;replaced:boolean;email:string}>(ctx.db,`
+    SELECT m.active,m.role,m.version,m.onboarding_replaced_at IS NOT NULL AS replaced,a.email
+    FROM memberships m JOIN accounts a ON a.id=m.account_id
+    WHERE m.workspace_id=$1 AND m.account_id=$2
+  `,[ctx.workspace.id,memberId]);
   if(!found) throw absent();
   current(found.version,input.version);
-  if(found.active && found.role==='admin' && (!input.active || input.role!=='admin')) {
-    const alternative=await one(ctx.db,"SELECT 1 FROM memberships WHERE workspace_id=$1 AND account_id<>$2 AND role='admin' AND active LIMIT 1",
-      [ctx.workspace.id,memberId]);
-    if(!alternative) throw new Problem(409,'Keep at least one active workspace administrator.');
+  if(found.replaced) throw new Problem(409,'This membership was replaced. Assign access to the verified account.');
+  const retiredPrefix='retired:'+memberId.toLowerCase()+':';
+  const scopedPrefix='demo:'+ctx.workspace.id+':';
+  const retired=found.email.startsWith(retiredPrefix);
+  const scoped=found.email.startsWith(scopedPrefix);
+  const addsStaffAccess=input.role!=='customer' && (raisesRole(found.role,input.role) || (!found.active && input.active));
+  const scopedEmail=found.email.slice(scopedPrefix.length);
+  const scopedOwner=addsStaffAccess && scoped && await one(ctx.db,
+    'SELECT id FROM accounts WHERE email=$1 AND email_verified_at IS NOT NULL AND password_hash IS NOT NULL',[scopedEmail]);
+  const staffForVerifiedAccount=addsStaffAccess && (found.email.startsWith('legacy:') || Boolean(scopedOwner));
+  if(staffForVerifiedAccount && !input.active) {
+    throw new Problem(409,'Keep this legacy membership as a customer. Assign staff access to the verified account.');
   }
-  await ctx.db.query('UPDATE memberships SET role=$3,active=$4,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
-    [ctx.workspace.id,memberId,input.role,input.active]);
+  if(input.active && (retired || staffForVerifiedAccount)) {
+    if(!input.replacementAccount)throw new Problem(409,'Select the verified account that should receive this access.');
+    const email=scoped ? scopedEmail : found.email.slice(retired ? retiredPrefix.length : 'legacy:'.length);
+    const pending=await needsUniquePassword(ctx,email);
+    const restored=await one<{account_id:string}>(ctx.db,`
+      INSERT INTO memberships(workspace_id,account_id,role,active,pending_signin)
+      SELECT $1,id,$3,NOT $5,$5 FROM accounts WHERE email=$2 AND id=$4 AND email_verified_at IS NOT NULL AND password_hash IS NOT NULL
+      ON CONFLICT(workspace_id,account_id) DO NOTHING RETURNING account_id
+    `,[ctx.workspace.id,email,input.role,input.replacementAccount,pending]);
+    if(!restored) throw new Problem(409,'Manage the verified account directly in People.');
+    if(retired) {
+      await ctx.db.query(`
+        UPDATE memberships SET active=false,onboarding_replaced_at=now(),version=version+1 WHERE workspace_id=$1 AND account_id=$2
+      `,[ctx.workspace.id,memberId]);
+      await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
+    }
+    await ctx.db.query(`
+      UPDATE onboarding_links SET revoked_at=now() WHERE workspace_id=$1 AND email=$2
+        AND kind='staff' AND used_at IS NULL AND revoked_at IS NULL
+    `,[ctx.workspace.id,email]);
+    await audit(ctx,retired?'Restored verified member access':'Assigned staff access to a verified account',restored.account_id);
+    return {id:restored.account_id};
+  }
+  if(input.replacementAccount)throw new Problem(400,'Choose a verified account when assigning separate staff access or restoring a retired membership.');
+  const pending=input.active&&!found.active&&found.email===mailboxAddress(ctx.workspace.id,found.email)&&await needsUniquePassword(ctx,found.email);
+  await ctx.db.query('UPDATE memberships SET role=$3,active=$4,pending_signin=$5,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
+    [ctx.workspace.id,memberId,input.role,input.active&&!pending,pending]);
+  if (found.active&&found.role==='admin'&&(!input.active||input.role!=='admin')) await requireAdministratorSignIn(ctx,input.password,attemptAccountId);
   if(!input.active) await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
   await audit(ctx,input.active?'Updated member access':'Deactivated member',memberId);
   return {id:memberId};

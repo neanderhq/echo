@@ -121,7 +121,7 @@ function setup(t) {
             links.push(args[2]);
             return { rows: [{ id: 'fixture-link' }] };
           } else {
-            assert.match(statement, /^(?:BEGIN$|ROLLBACK$|DELETE FROM onboarding_links |SELECT m\.role,m\.active |SELECT 1 FROM onboarding_links |INSERT INTO activity\()/);
+            assert.match(statement, /^(?:BEGIN$|ROLLBACK$|DELETE FROM onboarding_links |SELECT 1 FROM memberships m JOIN accounts |SELECT 1 FROM onboarding_links |INSERT INTO activity\()/);
           }
           return { rows: [] };
         },
