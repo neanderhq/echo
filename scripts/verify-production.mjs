@@ -58,8 +58,11 @@ async function verifyLoginIsolation(port) {
     const outsider = await login('northstar','outsider@northstar.example','192.0.2.11');
     assert.equal(outsider.status,200);
     const cookie = outsider.headers.get('set-cookie').split(';',1)[0];
+    const expiredKey=createHash('sha256').update('login:expired-fixture@example.invalid').digest('hex');
+    await database.query("INSERT INTO login_attempts VALUES ($1,$2,1,now()-interval '1 minute')",[workspace.id,expiredKey]);
     await database.query('BEGIN');
     await database.query('SELECT id FROM workspaces WHERE id=$1 FOR NO KEY UPDATE',[workspace.id]);
+    await database.query('SELECT key FROM login_attempts WHERE workspace_id=$1 AND key=$2 FOR UPDATE',[workspace.id,expiredKey]);
     const [accounting, otherWrite] = await Promise.all([
       login('lumen','unregistered@example.invalid','192.0.2.12'),
       request('northstar','boards',{

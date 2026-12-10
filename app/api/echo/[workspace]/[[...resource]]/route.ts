@@ -1,6 +1,6 @@
 import { after } from 'next/server';
 import { drainFeedbackEmail, emailCounts, emailPreference } from '../../../../../lib/echo/feedback-email';
-import { ensureEmailSchedule,publishedEmailRuntime } from '../../../../../lib/echo/email-schedule';
+import { emailScheduleStatus,ensureEmailSchedule,publishedEmailRuntime } from '../../../../../lib/echo/email-schedule';
 import { authenticate,context,loginWithPassword,sameOrigin } from '../../../../../lib/echo/auth';
 import { absent,insist,Problem,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
 import { boards,csvCell,detail,listPosts } from '../../../../../lib/echo/feedback-read';
@@ -99,7 +99,7 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       if(preview && retry && mailEnabled()) after(async()=>{
         await drainFeedbackEmail().catch(()=>console.error('Echo could not drain preview feedback email.'));
       });
-      const scheduled=await ensureEmailSchedule(true);
+      const scheduled=retry?await ensureEmailSchedule(true):await emailScheduleStatus();
       return Response.json({counts,scheduled,preview},{headers});
     }
     const result=await transaction(mutate,async db=>{

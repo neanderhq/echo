@@ -90,31 +90,37 @@ export async function loginWithPassword(workspace: string, req: Request, data: u
 
   const workspaceId = admission;
   const key = digest('login:' + input.email);
-  const candidate = await transaction(true, async db => {
-    await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND expires_at<=now()', [workspaceId]);
-    const attempt = await one<{ attempts: number }>(db, `
-      INSERT INTO login_attempts VALUES ($1,$2,1,now()+interval '15 minutes')
-      ON CONFLICT(workspace_id,key) DO UPDATE SET
-        attempts=CASE WHEN login_attempts.expires_at<=now() THEN 1 ELSE least(login_attempts.attempts+1,1000) END,
-        expires_at=CASE WHEN login_attempts.expires_at<=now() THEN excluded.expires_at ELSE login_attempts.expires_at END
-      RETURNING attempts
-    `, [workspaceId, key]);
-    if (attempt && attempt.attempts > 8) return null;
-    return {
-      account: await one<{ id: string; password_hash: string | null }>(db, `
-        SELECT a.id,a.password_hash FROM accounts a JOIN memberships m ON m.account_id=a.id
-        WHERE a.email=$1 AND m.workspace_id=$2 AND m.active
-      `, [input.email, workspaceId]),
-    };
-  });
-  if (!candidate) return limitedLogin();
-  const { account } = candidate;
   if (activePasswordChecks >= maxConcurrentPasswordChecks) {
     return Response.json({ error: 'Sign-in is busy. Try again shortly.' }, { status: 429, headers: { 'Retry-After': '1' } });
   }
   activePasswordChecks++;
+  let account: { id: string; password_hash: string | null };
   try {
-    if (!await verifyPassword(input.password, account?.password_hash) || !account) return failedLogin();
+    const candidate = await transaction(true, async db => {
+      const attempt = await one<{ attempts: number }>(db, `
+        WITH expired AS (
+          SELECT key FROM login_attempts WHERE workspace_id=$1 AND key<>$2 AND expires_at<=now()
+          ORDER BY expires_at LIMIT 10 FOR UPDATE SKIP LOCKED
+        ), cleaned AS (
+          DELETE FROM login_attempts WHERE workspace_id=$1 AND key IN (SELECT key FROM expired)
+        )
+        INSERT INTO login_attempts VALUES ($1,$2,1,now()+interval '15 minutes')
+        ON CONFLICT(workspace_id,key) DO UPDATE SET
+          attempts=CASE WHEN login_attempts.expires_at<=now() THEN 1 ELSE least(login_attempts.attempts+1,1000) END,
+          expires_at=CASE WHEN login_attempts.expires_at<=now() THEN excluded.expires_at ELSE login_attempts.expires_at END
+        RETURNING attempts
+      `, [workspaceId, key]);
+      if (attempt && attempt.attempts > 8) return null;
+      return {
+        account: await one<typeof account>(db, `
+          SELECT a.id,a.password_hash FROM accounts a JOIN memberships m ON m.account_id=a.id
+          WHERE a.email=$1 AND m.workspace_id=$2 AND m.active
+        `, [input.email, workspaceId]),
+      };
+    });
+    if (!candidate) return limitedLogin();
+    if (!await verifyPassword(input.password, candidate.account?.password_hash) || !candidate.account) return failedLogin();
+    account = candidate.account;
   } finally {
     activePasswordChecks--;
   }

@@ -284,3 +284,51 @@ test('password login checks the current credential and membership before startin
     });
   }
 });
+
+test('busy password checks do not consume an account login budget', { timeout: 10000 }, async t => {
+  const accountAttempts = new Map();
+  installDatabase(t, (_state, sql, values) => {
+    if (['BEGIN','COMMIT','ROLLBACK'].includes(sql)) return rows();
+    if (sql === 'SELECT id FROM workspaces WHERE slug=$1') return rows(workspace);
+    if (sql.includes('INSERT INTO onboarding_attempts')) return rows({ attempts: 1 });
+    if (sql.includes('INSERT INTO login_attempts')) {
+      const attempt = (accountAttempts.get(values[1]) ?? 0) + 1;
+      accountAttempts.set(values[1],attempt);
+      return rows({ attempts: attempt });
+    }
+    if (sql.includes('SELECT a.id,a.password_hash FROM accounts')) return rows({ id: viewer.id, password_hash: 'fixture' });
+    if (sql === 'SELECT id FROM workspaces WHERE id=$1 FOR NO KEY UPDATE') return rows(workspace);
+    if (sql.includes('SELECT a.id,a.name,m.role FROM accounts')) return rows(viewer);
+    if (sql.startsWith('DELETE FROM login_attempts') || sql.startsWith('DELETE FROM sessions') || sql.startsWith('INSERT INTO sessions')) return rows();
+    assert.fail('Unexpected database query: ' + sql);
+  });
+  const occupied = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let started = 0;
+  verifyPassword.mock.mockImplementation(async () => {
+    const current = ++started;
+    if (current <= 2) {
+      if (current === 2) occupied.resolve();
+      await release.promise;
+      return false;
+    }
+    return true;
+  });
+  const first = [attempt(0),attempt(1)];
+  const retry = () => post(workspace,['auth','login'],{email:'returning@example.test',password:'fixture'});
+  const retryKey = createHash('sha256').update('login:returning@example.test').digest('hex');
+  try {
+    await Promise.race([occupied.promise,Promise.all(first).then(() => assert.fail('Expected occupied password checks'))]);
+    for (let index=0;index<9;index++) {
+      const response = await retry();
+      assert.equal(response.status,429);
+      assert.equal(response.headers.get('Retry-After'),'1');
+    }
+    assert.equal(accountAttempts.has(retryKey),false);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(first);
+  }
+  assert.equal((await retry()).status,200);
+  assert.equal(accountAttempts.get(retryKey),1);
+});
