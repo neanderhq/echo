@@ -37,7 +37,7 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
   const queries = [];
   const rows = (pattern, result = () => []) => queries.push([pattern, result]);
   const db = {
-    query(sql, args = []) {
+    async query(sql, args = []) {
       const expected = queries.shift();
       assert.ok(expected, 'Unexpected database query');
       assert.match(sql.trim(), expected[0]);
@@ -114,8 +114,8 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
       begin(priorMembership) {
         rows(/^BEGIN$/);
         readLink();
-        rows(/^DELETE FROM onboarding_attempts/);
         rows(/^INSERT INTO onboarding_attempts/, () => [{ attempts: 1 }]);
+        rows(/^WITH expired AS/);
         rows(/^COMMIT$/);
         rows(/^BEGIN$/);
         rows(/^SELECT id FROM workspaces/, args => { assert.deepEqual(args, [workspace.id]); });
