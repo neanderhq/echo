@@ -41,13 +41,32 @@ function recipientQuery(accountFilter: string) {
       ${accountFilter}`;
 }
 
+const customerReplyBudget = `
+  WHERE (
+    SELECT count(*) < 30
+      AND count(*) FILTER (WHERE jobs.actor_id=$4) < 5
+      AND count(*) FILTER (WHERE jobs.recipient_id=eligible.account_id) < 3
+      AND count(*) FILTER (WHERE jobs.recipient_id=eligible.account_id
+        AND (discussion.id=$2 OR discussion.merged_into=$2)) = 0
+    FROM feedback_emails jobs
+    JOIN comments reply ON reply.id=jobs.comment_id
+    JOIN posts discussion ON discussion.id=reply.post_id
+    WHERE jobs.workspace_id=$1 AND jobs.event='reply' AND jobs.customer_reply IS DISTINCT FROM false
+      AND jobs.created_at>statement_timestamp()-interval '1 hour'
+  )`;
+
 export async function enqueueFeedbackEmail(ctx: Context, post: string, event: Event, key: string,
   details: { comment?: string; status?: Status }) {
+  const actor = requireUser(ctx);
+  const customerReply = actor.role==='customer' && event==='reply';
+  // The write transaction holds the workspace lock across the budget check and insert.
   const result = await ctx.db.query(`
-    INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,comment_id,status,preference_revision)
-    SELECT $1,account_id,$2,$4,$3,$6,$5,$7,revision FROM (${recipientQuery('')}) eligible
+    INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,comment_id,status,preference_revision,customer_reply,created_at)
+    SELECT $1,account_id,$2,$4,$3,$6,$5,$7,revision,$8::boolean,statement_timestamp()
+    FROM (${recipientQuery('')}) eligible
+    ${customerReply?customerReplyBudget:''}
     ON CONFLICT (post_id,event,event_key,recipient_id) DO NOTHING
-  `, [ctx.workspace.id,post,event,requireUser(ctx).id,details.comment??null,key,details.status??null]);
+  `, [ctx.workspace.id,post,event,actor.id,details.comment??null,key,details.status??null,customerReply]);
   return result.rowCount ?? 0;
 }
 
