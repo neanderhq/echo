@@ -49,9 +49,11 @@ export async function uniquePasswordAccount(db: PoolClient, workspaceId: string,
   // An unproven membership cannot block an existing login. To activate it,
   // the password must match no other candidate, including suspended legacy accounts.
   const existing=matches.filter(candidate=>!candidate.pending_signin);
-  if (existing.length===1&&existing[0].active) return existing[0];
-  if (matches.length===1&&matches[0].pending_signin) return matches[0];
-  return undefined;
+  const account=existing.length===1&&existing[0].active ? existing[0] :
+    matches.length===1&&matches[0].pending_signin ? matches[0] : undefined;
+  if (account) {
+    return {...account, sharedPasswordBudget:candidates.some(candidate=>candidate.id!==account.id&&candidate.password_hash)};
+  }
 }
 
 export function sessionToken(req: Request) {
@@ -106,7 +108,12 @@ export async function authenticate(ctx: Context, req: Request, operation: string
       await db.query('UPDATE memberships SET active=true,pending_signin=false,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
         [workspace.id,account.id]);
     }
-    await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND key=$2', [workspace.id,key]);
+    if (account.sharedPasswordBudget) {
+      // Refund this success without clearing earlier failures for the shared mailbox.
+      await db.query('UPDATE login_attempts SET attempts=greatest(attempts-1,0) WHERE workspace_id=$1 AND key=$2',[workspace.id,key]);
+    } else {
+      await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND key=$2',[workspace.id,key]);
+    }
     viewer = { id: account.id, name: account.name, role: account.role };
   } else if (operation === 'signup') {
     if (mailEnabled()) throw new Problem(403, 'Verify your email to create an Echo account.');

@@ -353,6 +353,11 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   assert.equal((await post(assignmentApi+'/auth/login',{email:assignmentEmail,password:staffPassword},200)).viewer.id,assignmentVerified);
   assert.equal(assignmentState(),'t|f');
   assert.equal((await post(assignmentApi+'/auth/login',{email:assignmentEmail,password},200)).viewer.id,assignmentCustomer);
+  const rejectedLogin={email:assignmentEmail,password:token()};
+  for(let attempt=0;attempt<7;attempt++) await post(assignmentApi+'/auth/login',rejectedLogin,401);
+  assert.equal((await post(assignmentApi+'/auth/login',{email:assignmentEmail,password},200)).viewer.id,assignmentCustomer);
+  await post(assignmentApi+'/auth/login',rejectedLogin,401);
+  await post(assignmentApi+'/auth/login',rejectedLogin,429);
 
   const replaceable=randomUUID();
   const replaceableEmail=replaceable+'@example.test';
