@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { hasIndependentAdminPassword } from './auth';
+import { hasIndependentAdminPassword, mailboxAddress, uniquePasswordAccount } from './auth';
 import { absent,audit,current,insist,one,Problem,requireUser,slug,uuid,validate,version,word,type Context } from './db';
 import { boardAccess,canonical,visibility } from './feedback-read';
 import { audiences,manager,staff,roles,raisesRole,releaseKinds,type Activity,type Board,type Member,type Notice,type Release,type Viewer } from './model';
@@ -101,7 +101,7 @@ export async function members(ctx:Context,params:URLSearchParams) {
   `,[...args,(page-1)*20])).rows;
   return {members:rows,total:total?.total??0,page,pageSize:20};
 }
-const memberInput=z.object({role:z.enum(roles),active:z.boolean(),version,replacementAccount:uuid.optional()}).strict();
+const memberInput=z.object({role:z.enum(roles),active:z.boolean(),version,replacementAccount:uuid.optional(),password:z.string().min(1).max(128).optional()}).strict();
 export async function changeMember(ctx:Context,id:string,value:unknown) {
   insist(requireUser(ctx).role==='admin');
   const input=validate(memberInput,value), memberId=validate(uuid,id);
@@ -117,7 +117,15 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
     const alternative=await one(ctx.db,`SELECT 1 FROM memberships other JOIN accounts a ON a.id=other.account_id
       WHERE other.workspace_id=$1 AND other.account_id<>$2 AND other.role='admin' AND other.active
         AND other.onboarding_replaced_at IS NULL AND ${hasIndependentAdminPassword} LIMIT 1`,[ctx.workspace.id,memberId]);
-    if(!alternative) throw new Problem(409,'Keep an active workspace administrator with an independent sign-in address.');
+    if (!alternative) {
+      const admin = requireUser(ctx);
+      if (admin.id===memberId) throw new Problem(409,'Ask another administrator to make this change and confirm their sign-in.');
+      if (!input.password) throw new Problem(428,'Confirm your password to keep an administrator who can sign in.');
+      const credential = await one<{email:string}>(ctx.db,'SELECT email FROM accounts WHERE id=$1',[admin.id]);
+      const account = credential && await uniquePasswordAccount(ctx.db,ctx.workspace.id,
+        mailboxAddress(ctx.workspace.id,credential.email),input.password,input.active?undefined:memberId);
+      if (account?.id!==admin.id) throw new Problem(409,'Echo could not confirm that you can sign in after this change. Check your password or reset it.');
+    }
   }
   const retiredPrefix='retired:'+memberId.toLowerCase()+':';
   const scopedPrefix='demo:'+ctx.workspace.id+':';

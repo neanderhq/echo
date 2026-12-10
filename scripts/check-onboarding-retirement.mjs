@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { chromium, expect } from '@playwright/test';
 import { hashPassword } from '../lib/echo/password.mjs';
 
@@ -212,12 +214,59 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   await post(member(scopedVerified),{role:'contributor',active:true,version:staffVersion()},200,ownerSession);
   assert.equal((await post(api+'/auth/login',{email:scopedAddress,password},200)).viewer.id,scopedOriginal);
   assert.equal((await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},200)).viewer.id,scopedVerified);
+  const proofLogin=await fetch(origin+api+'/auth/login',{
+    method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({email:scopedAddress,password:replacementPassword}),
+  });
+  assert.equal(proofLogin.status,200);
+  const proofSession=proofLogin.headers.get('set-cookie').split(';')[0].split('=')[1];
   sql(`UPDATE accounts SET password_hash='${scopedVerifiedHash}' WHERE id='${scopedOriginal}'`);
   await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},401);
   await post(member(scopedVerified),{role:'admin',active:true,version:staffVersion()},200,ownerSession);
-  const ownerDemotion=await post(member(owner),{role:'contributor',active:true,version:1},409,ownerSession);
-  assert.match(ownerDemotion.error,/independent sign-in address/);
+  const ownerChange={role:'contributor',active:true,version:1};
+  await post(member(owner),ownerChange,409,ownerSession);
+  await post(member(owner),ownerChange,428,proofSession);
+  const ownerDemotion=await post(member(owner),{...ownerChange,password:replacementPassword},409,proofSession);
+  assert.match(ownerDemotion.error,/could not confirm/);
   assert.equal(sql(`SELECT role FROM memberships WHERE account_id='${owner}' AND workspace_id='${workspace}'`),'admin');
+  sql(`UPDATE accounts SET password_hash='${passwordHash}' WHERE id='${scopedOriginal}'`);
+  const ownerVersion=()=>Number(sql(`SELECT version FROM memberships WHERE account_id='${owner}' AND workspace_id='${workspace}'`));
+  const evidence=process.env.ECHO_ADMIN_REVIEW_DIR;
+  if(evidence)await mkdir(evidence,{recursive:true});
+  const sizes=evidence?[[1440,900],[820,900],[375,812],[1280,600],[375,600]]:[[1280,900]];
+  const handoff=await chromium.launch();
+  try {
+    for(const [width,height] of sizes){
+      const admin=await handoff.newContext({viewport:{width,height}});
+      await admin.addCookies([{name:'echo_session',value:proofSession,url:origin}]);
+      const page=await admin.newPage();
+      const capture=name=>evidence&&page.screenshot({path:join(evidence,`${width}x${height}-${name}.png`),animations:'disabled'});
+      await page.goto(origin+'/w/'+slug+'/staff/people');
+      await page.getByRole('button',{name:'Edit Verified admin',exact:true}).click();
+      const modal=page.getByRole('dialog',{name:'Edit member'});
+      await modal.getByRole('combobox',{name:'Role',exact:true}).click();
+      await page.getByRole('option',{name:'Contributor',exact:true}).click();
+      await capture('edit');
+      const save=modal.getByRole('button',{name:'Save member',exact:true});
+      await save.click();
+      const field=modal.getByLabel('Your current password');
+      await expect(field).toBeFocused();
+      await expect(save).toBeDisabled();
+      await capture('confirm');
+      await field.fill(randomUUID());
+      await save.click();
+      await expect(modal.getByRole('alert')).toContainText('could not confirm');
+      await expect(field).toHaveValue('');
+      await capture('error');
+      await field.fill(replacementPassword);
+      await save.click();
+      await expect(modal).toHaveCount(0);
+      assert.equal(sql(`SELECT role FROM memberships WHERE account_id='${owner}' AND workspace_id='${workspace}'`),'contributor');
+      await capture('success');
+      await post(member(owner),{role:'admin',active:true,version:ownerVersion()},200,proofSession);
+      await admin.close();
+    }
+  } finally { await handoff.close(); }
   await post(member(scopedVerified),{role:'contributor',active:true,version:staffVersion()},200,ownerSession);
 
   const replaceable=randomUUID();

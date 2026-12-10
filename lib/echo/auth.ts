@@ -27,6 +27,29 @@ export const hasIndependentAdminPassword = `a.password_hash IS NOT NULL AND NOT 
     AND (competing.active OR candidate.email<>${workspaceMailbox})
 )`;
 
+export function mailboxAddress(workspaceId: string, key: string) {
+  const scoped = demoAccountKey(workspaceId, '');
+  if (key.startsWith(scoped)) return key.slice(scoped.length);
+  return key.startsWith('legacy:') ? key.slice('legacy:'.length) : key;
+}
+
+export async function uniquePasswordAccount(db: PoolClient, workspaceId: string, email: string, password: string, deactivate?: string) {
+  const {rows:candidates} = await db.query<Viewer & {password_hash:string|null;active:boolean}>(`
+    SELECT a.id,a.name,a.password_hash,m.role,(m.active AND a.id IS DISTINCT FROM $5::uuid) AS active
+    FROM accounts a JOIN memberships m ON m.account_id=a.id
+    WHERE a.email IN ($1,$3,$4) AND m.workspace_id=$2 AND m.onboarding_replaced_at IS NULL
+      AND ((m.active AND a.id IS DISTINCT FROM $5::uuid) OR a.email IN ($3,$4))
+    ORDER BY a.id FOR UPDATE OF a
+  `,[email,workspaceId,demoAccountKey(workspaceId,email),legacyAccountKey(email),deactivate??null]);
+  if (!candidates.length) await verifyPassword(password,undefined);
+  const matches:typeof candidates=[];
+  for (const candidate of candidates) {
+    if (await verifyPassword(password,candidate.password_hash)) matches.push(candidate);
+  }
+  // A suspended legacy credential still prevents ambiguous sign-in.
+  return matches.length===1&&matches[0].active ? matches[0] : undefined;
+}
+
 export function sessionToken(req: Request) {
   const token = req.headers.get('cookie')?.split(';').map(cookie => cookie.trim()).find(x => x.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
   return token && /^[\w-]{43}$/.test(token) ? digest(token) : null;
@@ -71,20 +94,7 @@ export async function authenticate(ctx: Context, req: Request, operation: string
       RETURNING attempts
     `, [workspace.id, key]);
     if (attempt && attempt.attempts > 8) return Response.json({ error: 'Sign-in is temporarily limited. Try again in 15 minutes.' }, { status: 429 });
-    const legacyKey=legacyAccountKey(input.email);
-    const {rows:candidates} = await db.query<Viewer & { password_hash:string|null;active:boolean }>(`
-      SELECT a.id,a.name,a.password_hash,m.role,m.active FROM accounts a JOIN memberships m ON m.account_id=a.id
-      WHERE a.email IN ($1,$3,$4) AND m.workspace_id=$2 AND m.onboarding_replaced_at IS NULL
-        AND (m.active OR a.email IN ($3,$4))
-      ORDER BY a.id FOR UPDATE OF a
-    `, [input.email, workspace.id, demoAccountKey(workspace.id, input.email),legacyKey]);
-    if(!candidates.length)await verifyPassword(input.password,undefined);
-    const matches:typeof candidates=[];
-    for (const candidate of candidates) {
-      if(await verifyPassword(input.password,candidate.password_hash))matches.push(candidate);
-    }
-    // An ambiguous password cannot open either identity, including when an older membership is suspended.
-    const account=matches.length===1&&matches[0].active ? matches[0] : undefined;
+    const account=await uniquePasswordAccount(db,workspace.id,input.email,input.password);
     if (!account) {
       return Response.json({ error: 'The email or password did not match an active account.' }, { status: 401 });
     }
