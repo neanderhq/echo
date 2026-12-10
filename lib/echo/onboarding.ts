@@ -372,9 +372,24 @@ export async function completeLink(req: Request, value: unknown) {
     const portal = '/w/' + link.workspace_slug;
     if (link.kind === 'reset') {
       const next=validate(newPassword,input.password);
-      const legacy=await one<{password_hash:string|null}>(db,'SELECT password_hash FROM accounts WHERE email=$1',[legacyAccountKey(link.email)]);
-      if (legacy?.password_hash && await verifyPassword(next,legacy.password_hash)) {
-        throw new Problem(400,'Choose a different password for this account.');
+      // Reset changes the shared credential, so check each workspace where it is used.
+      const { rows: otherCredentials } = await db.query<{password_hash:string}>(`
+        SELECT candidate.password_hash FROM accounts candidate
+        WHERE candidate.password_hash IS NOT NULL AND (
+          candidate.email=$2 OR EXISTS (
+            SELECT 1 FROM accounts verified
+            JOIN memberships own ON own.account_id=verified.id
+            JOIN memberships scoped ON scoped.workspace_id=own.workspace_id AND scoped.account_id=candidate.id
+            WHERE verified.email=$1 AND verified.email_verified_at IS NOT NULL
+              AND own.active AND own.onboarding_replaced_at IS NULL AND scoped.onboarding_replaced_at IS NULL
+              AND candidate.email='demo:' || own.workspace_id::text || ':' || $1
+          )
+        )
+      `,[link.email,legacyAccountKey(link.email)]);
+      for (const credential of otherCredentials) {
+        if (await verifyPassword(next,credential.password_hash)) {
+          throw new Problem(400,'Choose a different password for this account.');
+        }
       }
       const pass = await hashPassword(next);
       const updated = await one<{id:string}>(db, `

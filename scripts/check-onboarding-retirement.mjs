@@ -170,6 +170,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   const scopedOriginal=randomUUID(), scopedVerified=randomUUID(), scopedSession=token();
   const scopedAddress=scopedVerified+'@retirement.example';
   const scopedVerifiedHash=await hashPassword(replacementPassword);
+  const verifiedSession=token(), scopedReset=token();
   sql(`INSERT INTO accounts (id,email,name,password_hash,email_verified_at) VALUES
     ('${scopedOriginal}','demo:${workspace}:${scopedAddress}','Scoped original','${passwordHash}',NULL),
     ('${scopedVerified}','${scopedAddress}','Verified scoped owner','${scopedVerifiedHash}',now());
@@ -192,6 +193,18 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   const scopedStaff=await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},200);
   assert.equal(scopedStaff.viewer.id,scopedVerified);
   assert.equal(scopedStaff.viewer.role,'contributor');
+  sql(`INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${unrelated}','${scopedVerified}','customer');
+    INSERT INTO sessions (token_hash,workspace_id,account_id,expires_at)
+      VALUES ('${digest(verifiedSession)}','${workspace}','${scopedVerified}',now()+interval '1 hour');
+    INSERT INTO onboarding_links (token_hash,kind,email,workspace_id,expires_at)
+      VALUES ('${digest(scopedReset)}','reset','${scopedAddress}','${unrelated}',now()+interval '1 hour');`);
+  await complete(scopedReset,400,password);
+  const preservedStaffSession=await fetch(origin+api,{headers:{Cookie:`echo_session=${verifiedSession}`}});
+  assert.equal((await preservedStaffSession.json()).viewer?.id,scopedVerified);
+  assert.equal((await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},200)).viewer.id,scopedVerified);
+  sql(`UPDATE memberships SET active=false WHERE account_id='${scopedOriginal}' AND workspace_id='${workspace}'`);
+  await complete(scopedReset,400,password);
+  sql(`UPDATE memberships SET active=true WHERE account_id='${scopedOriginal}' AND workspace_id='${workspace}'`);
   sql(`UPDATE accounts SET password_hash='${scopedVerifiedHash}' WHERE id='${scopedOriginal}'`);
   await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},401);
 
