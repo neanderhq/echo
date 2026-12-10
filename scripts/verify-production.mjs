@@ -9,6 +9,7 @@ import { checkFeedback, demoPassword } from './check-feedback.mjs';
 import { checkBrowser } from './check-browser.mjs';
 import { checkPreviewEmail } from './check-preview-email.mjs';
 import { checkEmail } from './check-email.mjs';
+import { checkLegacyReplyBudget, checkReplyBudget, prepareLegacyReplyBudget } from './check-reply-budget.mjs';
 import { checkOnboarding } from './check-onboarding.mjs';
 import { handler } from '../functions/feedback-email/dispatch.mjs';
 import { assertStartupReadiness, freePort, waitReady } from './test-server.mjs';
@@ -27,8 +28,9 @@ const checks={};
 const docker=(...args)=>execFileSync('docker',args,{stdio:'pipe',encoding:'utf8'});
 const seed=()=>docker('run','--rm','--network',network,...credentials,'--env','ECHO_DEMO_PASSWORD='+demoPassword,'--entrypoint','node',image,'scripts/seed.mjs','--demo');
 // Match Publish: migrations run separately from the web image, with locked source.
-const migrate=(database=db)=>docker('run','--rm','--network',network,...credentialsFor(database),
+const migrate=(database=db,journalPath)=>docker('run','--rm','--network',network,...credentialsFor(database),
   '--volume',resolve('.')+':/workspace:ro','--workdir','/workspace',
+  ...(journalPath?['--volume',journalPath+':/workspace/drizzle/meta/_journal.json:ro']:[]),
   'node:24.22.3-bookworm-slim','node','scripts/migrate.mjs');
 async function startDatabase(database, localPort) {
   docker('run','--detach','--name',database,'--network',network,'--env','POSTGRES_DB=echo','--env','POSTGRES_USER=echo',
@@ -64,7 +66,7 @@ try {
   assert.match(docker('exec',db,'psql','-U','echo','-d','echo','-Atc','SELECT count(*) FROM feedback_emails'),/^0\s*$/);
   assert.match(migrate(),/Database migrations complete/);
   assert.equal(docker('exec',db,'psql','-U','echo','-d','echo','-Atc',
-    'SELECT count(*) FROM drizzle.__drizzle_migrations').trim(),'3');
+    'SELECT count(*) FROM drizzle.__drizzle_migrations').trim(),String(journal.entries.length));
   // A current legacy database has all three old records but no Drizzle history.
   const dataDigests=()=>{
     const tables=docker('exec',db,'psql','-U','echo','-d','echo','-Atc',
@@ -162,6 +164,11 @@ try {
   assert.equal((await fetch(selfServe+'/api/ready')).status,503);
   await assertStartupReadiness(selfServe, 503);
   docker('rm','--force',onboardingApp);
+  const sql=statement=>docker('exec',onboardingDb,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
+  const priorJournal=join(legacyMigrations,'prior-feedback-journal.json');
+  await writeFile(priorJournal,JSON.stringify({...journal,entries:journal.entries.slice(0,-1)}));
+  migrate(onboardingDb,priorJournal);
+  const legacyReply=prepareLegacyReplyBudget(sql);
   migrate(onboardingDb);
   docker('run','--detach','--name',onboardingApp,'--network',network,'--publish',selfServeHost+':8080',
     ...credentialsFor(onboardingDb),'--env','ECHO_APP_ORIGIN='+selfServe,...env,image);
@@ -170,7 +177,6 @@ try {
   await assertStartupReadiness(selfServe, 200);
   check('built image startup probe returned HTTP 503 before migration and HTTP 200 afterward');
   check('production readiness requires the separate pre-rollout migration; web startup does not migrate');
-  const sql=statement=>docker('exec',onboardingDb,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
   await checkOnboarding(selfServe,'http://'+mailboxHost,check,{
     pauseMail:()=>docker('stop',smtp),
     resumeMail:async()=>{docker('start',smtp);await startEmail();},
@@ -186,6 +192,9 @@ try {
     sql,awsFixture,dispatchArn,
     restart:async()=>{docker('restart',onboardingApp);await waitReady(selfServe);},
   });
+  await checkReplyBudget(selfServe,sql);
+  await checkLegacyReplyBudget(selfServe,sql,legacyReply);
+  check('customer reply email limits hold across senders, recipients, role changes, and concurrent comments');
   await startDatabase(previewDb);
   migrate(previewDb);
   const previewHost='127.0.0.1:'+await freePort();
