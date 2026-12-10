@@ -161,6 +161,7 @@ export async function checkOnboardingRetirement(origin, sql) {
   const details=await post('/api/onboarding/inspect',{token:linkWorkspace},200);
   assert.equal(details.requiresWorkspacePassword,true);
   await complete(linkWorkspace,409);
+  const oldBoardVersion=Number(sql(`SELECT version FROM boards WHERE id='${privateBoard}'`));
   const linkingBrowser=await chromium.launch();
   let attached;
   try {
@@ -176,13 +177,21 @@ export async function checkOnboardingRetirement(origin, sql) {
     const workspaceView=await page.request.get(origin+api);
     assert.equal(workspaceView.status(),200);
     attached=await workspaceView.json();
+    assert.ok(attached.boards.some(board=>board.id===privateBoard));
+    const grantRoute=api+'/boards/'+privateBoard+'/grants';
+    await post(grantRoute,{account:linkedScoped,active:false,version:oldBoardVersion},409,ownerSession);
+    const currentBoardVersion=Number(sql(`SELECT version FROM boards WHERE id='${privateBoard}'`));
+    assert.equal(currentBoardVersion,oldBoardVersion+1);
+    await post(grantRoute,{account:linkedAccount.viewer.id,active:false,version:currentBoardVersion},200,ownerSession);
+    const revoked=await page.request.get(origin+api);
+    assert.ok(!(await revoked.json()).boards.some(board=>board.id===privateBoard));
   } finally {
     await linkingBrowser.close();
   }
   assert.equal(attached.viewer.id,linkedAccount.viewer.id);
   assert.equal(attached.viewer.role,'customer');
-  assert.equal(sql(`SELECT account_id::text FROM board_grants WHERE board_id='${privateBoard}'
-    AND account_id IN ('${linkedScoped}','${linkedAccount.viewer.id}')`),linkedAccount.viewer.id);
+  assert.equal(sql(`SELECT count(*)::text FROM board_grants WHERE board_id='${privateBoard}'
+    AND account_id IN ('${linkedScoped}','${linkedAccount.viewer.id}')`),'0');
 
   const former = randomUUID();
   const verified = randomUUID();

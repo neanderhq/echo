@@ -256,6 +256,9 @@ async function linkGrantedWorkspaceCustomer(db: PoolClient, workspaceId: string,
   await db.query(`INSERT INTO board_grants(workspace_id,board_id,account_id)
     SELECT workspace_id,board_id,$3 FROM board_grants WHERE workspace_id=$1 AND account_id=$2
     ON CONFLICT DO NOTHING`,[workspaceId,scoped.id,account.id]);
+  await db.query(`UPDATE boards b SET version=b.version+1 FROM board_grants prior
+    WHERE b.workspace_id=$1 AND prior.workspace_id=b.workspace_id AND prior.board_id=b.id AND prior.account_id=$2`,
+    [workspaceId,scoped.id]);
   await db.query('DELETE FROM board_grants WHERE workspace_id=$1 AND account_id=$2',[workspaceId,scoped.id]);
   await retireDemoMembership(db,workspaceId,email);
   return {id:account.id,name:account.name,role:member.role};
