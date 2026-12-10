@@ -56,9 +56,12 @@ export function FeedbackEmailDelivery({base}:{base:string}) {
   if(state?.error) return <NoticeBox error={state.error}/>;
   if(!state?.data) return <Loading/>;
   const {counts,scheduled,preview}=state.data;
+  const hasFailed=counts.some(item=>item.state==='failed'&&item.count>0);
+  const actionLabel=preview?'Process email queue':scheduled?'Retry failed email':
+    hasFailed?'Restore schedule and retry failed email':'Restore delivery schedule';
   return <section className="form-stack border-t pt-4" aria-labelledby="email-delivery-heading">
     <h3 className="font-semibold" id="email-delivery-heading">Feedback email delivery</h3>
-    <p className="plain-note">{preview?'Preview processes due email when you add feedback updates or check the queue.':
+    <p className="plain-note">{preview?'Preview processes due email when you add feedback updates or choose Process email queue.':
       scheduled?'The delivery schedule is active.':'The delivery schedule is unavailable. Queued updates stay saved.'}</p>
     <dl className="grid gap-2">
       {Object.entries(outcomeLabels).map(([state,label])=><div className="flex justify-between gap-3" key={state}>
@@ -69,10 +72,10 @@ export function FeedbackEmailDelivery({base}:{base:string}) {
     <NoticeBox error={action.error} message={action.message}/>
     <div className="form-actions">
       <Button size="sm" variant="outline" onClick={()=>setRevision(previous=>previous+1)}>Refresh status</Button>
-      <Button size="sm" disabled={action.pending||!preview&&!counts.some(item=>item.state==='failed'&&item.count>0)} onClick={async()=>{
+      <Button size="sm" disabled={action.pending||!preview&&scheduled&&!hasFailed} onClick={async()=>{
         const result=await action.run(()=>send<Delivery>(base+'/email-delivery'));
         if(result) setRevision(previous=>previous+1);
-      }}>{preview?'Process email queue':'Retry failed email'}</Button>
+      }}>{actionLabel}</Button>
     </div>
   </section>;
 }
