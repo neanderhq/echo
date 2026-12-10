@@ -29,7 +29,7 @@ test('concurrent attachment uploads respect workspace and uploader byte limits',
     CREATE TABLE boards(id TEXT PRIMARY KEY, workspace_id TEXT, audience TEXT);
     CREATE TABLE board_grants(board_id TEXT, account_id TEXT);
     CREATE TABLE posts(id TEXT PRIMARY KEY, workspace_id TEXT, board_id TEXT, author_id TEXT,
-      category_id TEXT, archived INTEGER, merged_into TEXT, version INTEGER, status TEXT);
+      category_id TEXT, archived INTEGER, merged_into TEXT, version INTEGER, status TEXT, owner_id TEXT);
     CREATE TABLE attachments(id TEXT PRIMARY KEY DEFAULT (attachment_id()),
       post_id TEXT, author_id TEXT, name TEXT, mime TEXT, bytes BLOB);
   `);
@@ -74,7 +74,7 @@ test('concurrent attachment uploads respect workspace and uploader byte limits',
     db.prepare("INSERT INTO boards VALUES (?,?,'public')").run(slug,slug);
     return (archived=0)=>{
       const id=randomUUID();
-      db.prepare("INSERT INTO posts VALUES (?,?,?,?,NULL,?,NULL,1,'open')").run(id,slug,slug,viewer.id,archived);
+      db.prepare("INSERT INTO posts VALUES (?,?,?,?,NULL,?,NULL,1,'open',NULL)").run(id,slug,slug,viewer.id,archived);
       return id;
     };
   }
@@ -98,7 +98,7 @@ test('concurrent attachment uploads respect workspace and uploader byte limits',
     const results=await Promise.allSettled(posts.map(id=>add(slug,id)));
     const saved=results.filter(result=>result.status==='fulfilled');
     const rejected=results.filter(result=>result.status==='rejected');
-    assert.equal(saved.length,1);
+    assert.equal(saved.length,1,rejected.map(result=>String(result.reason)).join("\n"));
     assert.equal(rejected.length,1);
     assert(rejected[0].reason instanceof Problem);
     assert.equal(rejected[0].reason.status,409);
