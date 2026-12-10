@@ -279,7 +279,18 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
   const hash = await hashPassword(validate(newPassword,password));
   if (old && !old.verified) {
     const existingWorkspaceMembership=()=>workspaceId&&one(db,'SELECT 1 FROM memberships WHERE workspace_id=$1 AND account_id=$2',[workspaceId,old.id]);
-    if (staffEnrollment && await existingWorkspaceMembership()) throw new Problem(409,'Use your existing Echo password or ask an administrator for a new invitation.');
+    if (staffEnrollment && await existingWorkspaceMembership()) {
+      const firstPassword = !old.password_hash && await one(db, `
+        SELECT 1 FROM memberships m
+        WHERE m.account_id=$1 AND m.workspace_id=$2 AND m.active AND m.role='customer'
+          AND NOT (${hasBoardGrant})
+          AND NOT EXISTS (SELECT 1 FROM memberships other WHERE other.account_id=m.account_id AND other.workspace_id<>m.workspace_id)
+      `,[old.id,workspaceId]);
+      if (!firstPassword) throw new Problem(409,'Use your existing Echo password or ask an administrator for a new invitation.');
+      return (await one<Account>(db,`
+        UPDATE accounts SET name=$2,password_hash=$3,email_verified_at=now() WHERE id=$1 RETURNING id,name
+      `,[old.id,label,hash]))!;
+    }
     const protectedAccess = await one(db, `SELECT 1 FROM memberships m
       WHERE m.account_id=$1 AND (m.role<>'customer' OR ${hasBoardGrant})
       LIMIT 1`,[old.id]);

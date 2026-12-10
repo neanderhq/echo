@@ -91,7 +91,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   assert.equal(sql(`SELECT role FROM memberships WHERE workspace_id='${workspace}' AND account_id='${owner}'`),'admin');
 
   const customer = randomUUID();
-  const customerEmail = customer+'@example.test';
+  const customerEmail = customer+'@retirement.example';
   const customerSession = token();
   const customerLink = token();
   sql(`INSERT INTO accounts (id,email,name,password_hash) VALUES
@@ -282,7 +282,18 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   assert.equal(legacyCustomer.viewer.id,customer);
   assert.equal(legacyCustomer.viewer.role,'customer');
 
-  const elsewhere=randomUUID(), elsewhereEmail=elsewhere+'@example.test';
+  const firstPasswordId=randomUUID(), firstPasswordEmail=firstPasswordId+'@retirement.example';
+  sql(`INSERT INTO accounts (id,email,name) VALUES
+    ('${firstPasswordId}','${firstPasswordEmail}','Passwordless customer');
+    INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${workspace}','${firstPasswordId}','customer')`);
+  await post(api+'/invitations',{email:firstPasswordEmail,role:'contributor'},202,ownerSession);
+  const firstPasswordViewer=await complete(await mailedToken(firstPasswordEmail,'You’re invited to an Echo workspace'),200);
+  assert.equal(firstPasswordViewer.viewer.id,firstPasswordId);
+  assert.equal(firstPasswordViewer.viewer.role,'contributor');
+  assert.equal((await post(api+'/auth/login',{email:firstPasswordEmail,password:replacementPassword},200)).viewer.id,firstPasswordId);
+  assert.equal(sql(`SELECT count(*) FROM memberships WHERE account_id='${firstPasswordId}' AND workspace_id<>'${workspace}'`),'0');
+
+  const elsewhere=randomUUID(), elsewhereEmail=elsewhere+'@retirement.example';
   sql(`INSERT INTO accounts (id,email,name,password_hash) VALUES
     ('${elsewhere}','${elsewhereEmail}','Existing unverified staff','${passwordHash}');
     INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${unrelated}','${elsewhere}','manager')`);
