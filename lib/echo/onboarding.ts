@@ -211,6 +211,17 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
   const label = validate(word('Name',80),name);
   const hash = await hashPassword(validate(newPassword,password));
   if (old && !old.verified) {
+    const soleAdmin = await one(db, `
+      SELECT 1 FROM memberships prior
+      WHERE prior.account_id=$1 AND prior.role='admin' AND prior.active
+        AND NOT EXISTS (
+          SELECT 1 FROM memberships other JOIN accounts a ON a.id=other.account_id
+          WHERE other.workspace_id=prior.workspace_id AND other.account_id<>$1
+            AND other.role='admin' AND other.active AND a.password_hash IS NOT NULL
+        )
+      LIMIT 1
+    `, [old.id]);
+    if (soleAdmin) throw new Problem(409,'Assign another workspace administrator before verifying this address.');
     // Keep prior contributions and memberships on the retired identity for workspace review.
     await db.query('UPDATE accounts SET email=$1,password_hash=NULL WHERE id=$2',[`retired:${old.id}:${email}`,old.id]);
     await db.query('DELETE FROM sessions WHERE account_id=$1',[old.id]);
@@ -237,9 +248,19 @@ export async function completeLink(req: Request, value: unknown) {
     return link;
   });
   return transaction(true,async db => {
-    if (initial.workspace_id) await one(db,'SELECT id FROM workspaces WHERE id=$1 FOR UPDATE',[initial.workspace_id]);
     // Serialize claims of a mailbox across workspaces, and recheck the link under lock.
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[initial.email]);
+    // Lock each affected workspace in the same order used by overlapping mailbox claims.
+    // People changes take the same workspace lock before changing a membership.
+    await db.query(`
+      SELECT w.id FROM workspaces w JOIN (
+        SELECT $1::uuid AS id
+        UNION
+        SELECT m.workspace_id FROM memberships m JOIN accounts a ON a.id=m.account_id
+        WHERE a.email=$2 AND a.email_verified_at IS NULL
+      ) affected ON affected.id=w.id
+      ORDER BY w.id FOR UPDATE OF w
+    `,[initial.workspace_id,initial.email]);
     const link = await activeLink(db,input.token,true);
     const used = () => db.query('UPDATE onboarding_links SET used_at=now() WHERE id=$1',[link.id]);
     const portal = '/w/' + link.workspace_slug;
@@ -270,12 +291,14 @@ export async function completeLink(req: Request, value: unknown) {
     }
     if (link.kind === 'customer') await eligibleBoard(db,link.workspace_id!,link.board_slug);
     // Check access before replacing a legacy identity. Retired memberships remain subject to workspace review.
-    const prior = await one<{active:boolean}>(db, `
-      SELECT m.active FROM memberships m JOIN accounts a ON a.id=m.account_id
-      WHERE m.workspace_id=$1 AND (a.email=$2 OR (NOT m.active AND a.email='retired:' || a.id::text || ':' || $2))
-      ORDER BY (a.email=$2) DESC LIMIT 1
-    `,[link.workspace_id,link.email]);
-    if (prior && !prior.active) throw usedLink();
+    const prior = await one<{active:boolean;role:Role}>(db, `
+      SELECT m.active,m.role FROM memberships m JOIN accounts a ON a.id=m.account_id
+      WHERE m.workspace_id=$1 AND (
+        a.email IN ($2,$3) OR (NOT m.active AND a.email='retired:' || a.id::text || ':' || $2)
+      )
+      ORDER BY (a.email=$2) DESC,m.active ASC LIMIT 1
+    `,[link.workspace_id,link.email,demoAccountKey(link.workspace_id!,link.email)]);
+    if (prior && (!prior.active || (link.kind === 'staff' && prior.role !== 'customer'))) throw usedLink();
     const {id,name} = await accountFor(db,link.email,input.password,input.name);
     const member = await one<{role:Role;active:boolean}>(db,
       'SELECT role,active FROM memberships WHERE workspace_id=$1 AND account_id=$2',[link.workspace_id,id]);

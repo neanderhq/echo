@@ -100,9 +100,9 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
   }
   assert.deepEqual((await readLegacySession()).viewer, legacyViewer);
 
-  function customerLink(email, workspace) {
+  function customerLink(email, workspace, kind = 'customer') {
     const token = randomBytes(32).toString('base64url');
-    const link = { id: token.slice(0, 12), kind: 'customer', email, workspace_id: workspace.id, workspace_slug: workspace.slug };
+    const link = { id: token.slice(0, 12), kind, email, workspace_id: workspace.id, workspace_slug: workspace.slug };
     let used = false;
     const readLink = () => rows(/^SELECT l.id,l.kind/, ([tokenHash]) => {
       assert.equal(tokenHash, digest(token));
@@ -118,12 +118,14 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
         rows(/^WITH expired AS/);
         rows(/^COMMIT$/);
         rows(/^BEGIN$/);
-        rows(/^SELECT id FROM workspaces/, args => { assert.deepEqual(args, [workspace.id]); });
         rows(/^SELECT pg_advisory_xact_lock/, args => { assert.deepEqual(args, [email]); });
-        readLink();
-        rows(/^SELECT 1 FROM boards/, () => [{}]);
-        rows(/^SELECT m.active FROM memberships[\s\S]+a.email='retired:' \|\| a.id::text \|\| ':' \|\| \$2/, args => {
+        rows(/^SELECT w.id FROM workspaces[\s\S]+ORDER BY w.id FOR UPDATE OF w/, args => {
           assert.deepEqual(args, [workspace.id, email]);
+        });
+        readLink();
+        if (kind === 'customer') rows(/^SELECT 1 FROM boards/, () => [{}]);
+        rows(/^SELECT m.active,m.role FROM memberships[\s\S]+a.email='retired:' \|\| a.id::text \|\| ':' \|\| \$2/, args => {
+          assert.deepEqual(args, [workspace.id, email, 'demo:' + workspace.id + ':' + email]);
           return priorMembership ? [priorMembership] : [];
         });
       },
@@ -152,6 +154,29 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
   await assertSuspended();
   assert.equal(accounts.get(legacyEmail), legacy);
 
+  const demoSuspended = customerLink(demoEmail, source);
+  demoSuspended.begin({ active: false, role: 'customer' });
+  rows(/^ROLLBACK$/);
+  await assert.rejects(completeLink(request, { token: demoSuspended.token, name, password }), { status: 410 });
+  assert.equal(accounts.has(demoEmail), false);
+
+  const oldInvitation = customerLink(legacyEmail, source, 'staff');
+  oldInvitation.begin({ active: true, role: 'contributor' });
+  rows(/^ROLLBACK$/);
+  await assert.rejects(completeLink(request, { token: oldInvitation.token, name, password }), { status: 410 });
+  assert.equal(accounts.get(legacyEmail), legacy);
+
+  const soleAdminLink = customerLink(legacyEmail, target);
+  soleAdminLink.begin();
+  rows(/^SELECT id,name,password_hash/, () => [legacy]);
+  rows(/^SELECT 1 FROM memberships prior/, args => {
+    assert.deepEqual(args, [legacy.id]);
+    return [{}];
+  });
+  rows(/^ROLLBACK$/);
+  await assert.rejects(completeLink(request, { token: soleAdminLink.token, name, password }), { status: 409 });
+  assert.deepEqual((await readLegacySession()).viewer, legacyViewer);
+
   for (const email of [demoEmail, legacyEmail]) {
     const verifiedId = 'verified:' + email;
     const link = customerLink(email, target);
@@ -165,6 +190,7 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
     link.begin();
     rows(/^SELECT id,name,password_hash/, ([key]) => accounts.has(key) ? [accounts.get(key)] : []);
     if (email === legacyEmail) {
+      rows(/^SELECT 1 FROM memberships prior/);
       rows(/^UPDATE accounts SET email=\$1,password_hash=NULL/, ([key, id]) => {
         assert.equal(id, legacy.id);
         accounts.delete(legacyEmail);
