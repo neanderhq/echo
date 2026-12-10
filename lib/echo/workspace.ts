@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { hasIndependentAdminPassword, mailboxAddress, uniquePasswordAccount } from './auth';
+import { demoAccountKey, hasIndependentAdminPassword, legacyAccountKey, mailboxAddress, uniquePasswordAccount } from './auth';
 import { absent,audit,current,insist,one,Problem,requireUser,slug,uuid,validate,version,word,type Context } from './db';
 import { boardAccess,canonical,visibility } from './feedback-read';
 import { audiences,manager,staff,roles,raisesRole,releaseKinds,type Activity,type Board,type Member,type Notice,type Release,type Viewer } from './model';
@@ -102,6 +102,31 @@ export async function members(ctx:Context,params:URLSearchParams) {
   return {members:rows,total:total?.total??0,page,pageSize:20};
 }
 const memberInput=z.object({role:z.enum(roles),active:z.boolean(),version,replacementAccount:uuid.optional(),password:z.string().min(1).max(128).optional()}).strict();
+
+async function requireAdministratorSignIn(ctx:Context,password?:string) {
+  const workspaceId=ctx.workspace.id;
+  const independent=await one(ctx.db,`SELECT 1 FROM memberships other JOIN accounts a ON a.id=other.account_id
+    WHERE other.workspace_id=$1 AND other.role='admin' AND other.active
+      AND other.onboarding_replaced_at IS NULL AND ${hasIndependentAdminPassword} LIMIT 1`,[workspaceId]);
+  if (independent) return;
+  const admin = requireUser(ctx);
+  const credential = await one<{email:string}>(ctx.db,`SELECT a.email FROM accounts a JOIN memberships m ON m.account_id=a.id
+    WHERE a.id=$1 AND m.workspace_id=$2 AND m.active AND m.role='admin' AND m.onboarding_replaced_at IS NULL`,[admin.id,workspaceId]);
+  if (!credential) throw new Problem(409,'Ask another administrator to make this change and confirm their sign-in.');
+  if (!password) throw new Problem(428,'Confirm your password to keep an administrator who can sign in.');
+  const account = await uniquePasswordAccount(ctx.db,workspaceId,mailboxAddress(workspaceId,credential.email),password);
+  if (account?.id!==admin.id) throw new Problem(409,'Echo could not confirm that you can sign in after this change. Check your password or reset it.');
+}
+
+async function requireSignInAfterAssignment(ctx:Context,assigned:string,email:string,password?:string) {
+  const workspaceId=ctx.workspace.id;
+  const overlapping=await one(ctx.db,`SELECT 1 FROM memberships m JOIN accounts a ON a.id=m.account_id
+    WHERE m.workspace_id=$1 AND m.account_id<>$2 AND m.role='admin' AND m.active
+      AND m.onboarding_replaced_at IS NULL AND a.email IN ($3,$4,$5) LIMIT 1`,
+    [workspaceId,assigned,email,demoAccountKey(workspaceId,email),legacyAccountKey(email)]);
+  if (overlapping) await requireAdministratorSignIn(ctx,password);
+}
+
 export async function changeMember(ctx:Context,id:string,value:unknown) {
   insist(requireUser(ctx).role==='admin');
   const input=validate(memberInput,value), memberId=validate(uuid,id);
@@ -113,20 +138,6 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
   if(!found) throw absent();
   current(found.version,input.version);
   if(found.replaced) throw new Problem(409,'This membership was replaced. Assign access to the verified account.');
-  if(found.active && found.role==='admin' && (!input.active || input.role!=='admin')) {
-    const alternative=await one(ctx.db,`SELECT 1 FROM memberships other JOIN accounts a ON a.id=other.account_id
-      WHERE other.workspace_id=$1 AND other.account_id<>$2 AND other.role='admin' AND other.active
-        AND other.onboarding_replaced_at IS NULL AND ${hasIndependentAdminPassword} LIMIT 1`,[ctx.workspace.id,memberId]);
-    if (!alternative) {
-      const admin = requireUser(ctx);
-      if (admin.id===memberId) throw new Problem(409,'Ask another administrator to make this change and confirm their sign-in.');
-      if (!input.password) throw new Problem(428,'Confirm your password to keep an administrator who can sign in.');
-      const credential = await one<{email:string}>(ctx.db,'SELECT email FROM accounts WHERE id=$1',[admin.id]);
-      const account = credential && await uniquePasswordAccount(ctx.db,ctx.workspace.id,
-        mailboxAddress(ctx.workspace.id,credential.email),input.password,input.active?undefined:memberId);
-      if (account?.id!==admin.id) throw new Problem(409,'Echo could not confirm that you can sign in after this change. Check your password or reset it.');
-    }
-  }
   const retiredPrefix='retired:'+memberId.toLowerCase()+':';
   const scopedPrefix='demo:'+ctx.workspace.id+':';
   const retired=found.email.startsWith(retiredPrefix);
@@ -154,6 +165,7 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
       `,[ctx.workspace.id,memberId]);
       await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
     }
+    await requireSignInAfterAssignment(ctx,restored.account_id,email,input.password);
     await ctx.db.query(`
       UPDATE onboarding_links SET revoked_at=now() WHERE workspace_id=$1 AND email=$2
         AND kind='staff' AND used_at IS NULL AND revoked_at IS NULL
@@ -164,6 +176,8 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
   if(input.replacementAccount)throw new Problem(400,'Choose a verified account when assigning separate staff access or restoring a retired membership.');
   await ctx.db.query('UPDATE memberships SET role=$3,active=$4,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
     [ctx.workspace.id,memberId,input.role,input.active]);
+  if (found.active&&found.role==='admin'&&(!input.active||input.role!=='admin')) await requireAdministratorSignIn(ctx,input.password);
+  if (!found.active&&input.active) await requireSignInAfterAssignment(ctx,memberId,mailboxAddress(ctx.workspace.id,found.email),input.password);
   if(!input.active) await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
   await audit(ctx,input.active?'Updated member access':'Deactivated member',memberId);
   return {id:memberId};

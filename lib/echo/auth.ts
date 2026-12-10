@@ -33,14 +33,14 @@ export function mailboxAddress(workspaceId: string, key: string) {
   return key.startsWith('legacy:') ? key.slice('legacy:'.length) : key;
 }
 
-export async function uniquePasswordAccount(db: PoolClient, workspaceId: string, email: string, password: string, deactivate?: string) {
+export async function uniquePasswordAccount(db: PoolClient, workspaceId: string, email: string, password: string) {
   const {rows:candidates} = await db.query<Viewer & {password_hash:string|null;active:boolean}>(`
-    SELECT a.id,a.name,a.password_hash,m.role,(m.active AND a.id IS DISTINCT FROM $5::uuid) AS active
+    SELECT a.id,a.name,a.password_hash,m.role,m.active
     FROM accounts a JOIN memberships m ON m.account_id=a.id
     WHERE a.email IN ($1,$3,$4) AND m.workspace_id=$2 AND m.onboarding_replaced_at IS NULL
-      AND ((m.active AND a.id IS DISTINCT FROM $5::uuid) OR a.email IN ($3,$4))
+      AND (m.active OR a.email IN ($3,$4))
     ORDER BY a.id FOR UPDATE OF a
-  `,[email,workspaceId,demoAccountKey(workspaceId,email),legacyAccountKey(email),deactivate??null]);
+  `,[email,workspaceId,demoAccountKey(workspaceId,email),legacyAccountKey(email)]);
   if (!candidates.length) await verifyPassword(password,undefined);
   const matches:typeof candidates=[];
   for (const candidate of candidates) {

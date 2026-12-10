@@ -283,6 +283,35 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   } finally { await handoff.close(); }
   await post(member(scopedVerified),{role:'contributor',active:true,version:staffVersion()},200,ownerSession);
 
+  const assignmentWorkspace=randomUUID(), assignmentSlug='assignment-'+assignmentWorkspace.slice(0,8);
+  const assignmentAdmin=randomUUID(), assignmentLegacy=randomUUID(), assignmentVerified=randomUUID();
+  const assignmentEmail=assignmentAdmin+'@retirement.example';
+  const assignmentApi='/api/echo/'+assignmentSlug;
+  sql(`INSERT INTO workspaces (id,slug,name) VALUES ('${assignmentWorkspace}','${assignmentSlug}','Staff assignment test');
+    INSERT INTO accounts (id,email,name,password_hash,email_verified_at) VALUES
+      ('${assignmentAdmin}','demo:${assignmentWorkspace}:${assignmentEmail}','Scoped administrator','${passwordHash}',NULL),
+      ('${assignmentLegacy}','legacy:${assignmentEmail}','Legacy customer','${scopedVerifiedHash}',NULL),
+      ('${assignmentVerified}','${assignmentEmail}','Verified staff candidate','${passwordHash}',now());
+    INSERT INTO memberships (workspace_id,account_id,role) VALUES
+      ('${assignmentWorkspace}','${assignmentAdmin}','admin'),('${assignmentWorkspace}','${assignmentLegacy}','customer');`);
+  const assignmentLogin=await fetch(origin+assignmentApi+'/auth/login',{
+    method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({email:assignmentEmail,password}),
+  });
+  assert.equal(assignmentLogin.status,200);
+  assert.equal((await assignmentLogin.json()).viewer.id,assignmentAdmin);
+  const assignmentSession=assignmentLogin.headers.get('set-cookie').split(';')[0].split('=')[1];
+  const assignmentMember=assignmentApi+'/members/'+assignmentLegacy;
+  const grant={role:'contributor',active:true,version:1,replacementAccount:assignmentVerified};
+  await post(assignmentMember,grant,428,assignmentSession);
+  await post(assignmentMember,{...grant,password},409,assignmentSession);
+  assert.equal(sql(`SELECT count(*) FROM memberships WHERE workspace_id='${assignmentWorkspace}' AND account_id='${assignmentVerified}'`),'0');
+  assert.equal((await post(assignmentApi+'/auth/login',{email:assignmentEmail,password},200)).viewer.id,assignmentAdmin);
+  const staffPassword=token(), staffPasswordHash=await hashPassword(staffPassword);
+  sql(`UPDATE accounts SET password_hash='${staffPasswordHash}' WHERE id='${assignmentVerified}'`);
+  assert.deepEqual(await post(assignmentMember,{...grant,password},200,assignmentSession),{id:assignmentVerified});
+  assert.equal((await post(assignmentApi+'/auth/login',{email:assignmentEmail,password},200)).viewer.id,assignmentAdmin);
+  assert.equal((await post(assignmentApi+'/auth/login',{email:assignmentEmail,password:staffPassword},200)).viewer.id,assignmentVerified);
+
   const replaceable=randomUUID();
   const replaceableEmail=replaceable+'@example.test';
   const replaceableStaff=token(), replaceablePortal=token();
