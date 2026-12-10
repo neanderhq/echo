@@ -252,6 +252,20 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
       const field=modal.getByLabel('Your current password');
       await expect(field).toBeFocused();
       await expect(save).toBeDisabled();
+      if(width<=375){
+        const checkbox=await modal.getByRole('checkbox',{name:'Active membership'}).boundingBox();
+        const x=checkbox.x+checkbox.width/2;
+        const canTapRole=await modal.getByRole('combobox',{name:'Role',exact:true}).evaluate((node,x)=>{
+          const {bottom}=node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(x,bottom-2));
+        },x);
+        assert.ok(canTapRole,'The membership checkbox must leave the full Role control tappable');
+        const canTapPasswordLabel=await field.locator('..').evaluate((node,x)=>{
+          const {top}=node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(x,top+2));
+        },x);
+        assert.ok(canTapPasswordLabel,'The membership checkbox must leave the password label tappable');
+      }
       await capture('confirm');
       await field.fill(randomUUID());
       await save.click();

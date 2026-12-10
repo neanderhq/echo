@@ -148,7 +148,7 @@ function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>v
   return <Modal title="Edit member" description={m.name+' · '+m.email} close={close}>
     <form className="form-stack" onSubmit={save}>
       <Choice label="Role" value={role} onValueChange={next=>{setRole(next as Role);resetConfirmation();}}>{roles.map(r=><ChoiceItem value={r} key={r}>{r[0].toUpperCase()+r.slice(1)}</ChoiceItem>)}</Choice>
-      <Label className="check-label"><Checkbox checked={active} onCheckedChange={checked=>{set(checked===true);resetConfirmation();}}/> Active membership</Label>
+      <Label className="check-label min-h-11"><Checkbox checked={active} onCheckedChange={checked=>{set(checked===true);resetConfirmation();}}/> Active membership</Label>
       {requiresVerified&&m.replacement&&<Label className="check-label"><Checkbox checked={confirmVerified} onCheckedChange={checked=>setConfirmVerified(checked===true)}/><span className="break-all">{assignStaff?'Assign staff access to ':'Restore access to '}{m.replacement.email}</span></Label>}
       {requiresVerified&&!m.replacement&&<p className="field-help">A verified account is required to assign staff access.</p>}
       {inactiveStaff&&<p className="field-help">Keep an inactive legacy membership as a customer.</p>}
