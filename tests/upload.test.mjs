@@ -48,6 +48,7 @@ test('uploads authorize before reading and recheck access before saving', async 
         if (sql.includes('FROM sessions')) return { rows: sessionActive ? [{ id: 'viewer', role: 'customer' }] : [] };
         if (sql.includes('FROM posts')) return { rows: postVisible ? [{ id: postId, author_id: author }] : [] };
         if (sql.includes('SELECT count(*)')) return { rows: [{ total: saved }] };
+        if (sql.includes('AS workspace_bytes')) return { rows: [{ workspace_bytes: '0', uploader_bytes: '0' }] };
         if (sql.includes('INSERT INTO attachments')) {
           saved++;
           return { rows: [{ id: 'attachment' }] };
