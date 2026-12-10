@@ -4,15 +4,18 @@ import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { extname } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const echo = new URL('../lib/echo/', import.meta.url).href;
 const route = new URL('../app/api/echo/[workspace]/[[...resource]]/route.ts', import.meta.url);
+const routePath = fileURLToPath(route);
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (context.parentURL === route.href && specifier === 'next/server') {
+    const fromRoute = context.parentURL?.startsWith('file:') && fileURLToPath(context.parentURL) === routePath;
+    if (fromRoute && specifier === 'next/server') {
       return nextResolve('data:text/javascript,export function after() {}', context);
     }
-    if ((context.parentURL === route.href || context.parentURL?.startsWith(echo)) &&
+    if ((fromRoute || context.parentURL?.startsWith(echo)) &&
         specifier.startsWith('.') && !extname(specifier)) {
       return nextResolve(specifier + '.ts', context);
     }
