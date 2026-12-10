@@ -286,10 +286,14 @@ test('password login checks the current credential and membership before startin
 });
 
 test('busy password checks do not consume an account login budget', { timeout: 10000 }, async t => {
+  const header = 'ECHO_TRUSTED_CLIENT_IP_HEADER';
+  const prior = process.env[header];
+  process.env[header] = 'X-Fixture-Client-IP';
+  t.after(() => { if (prior === undefined) delete process.env[header]; else process.env[header] = prior; });
   const accountAttempts = new Map();
   installDatabase(t, (_state, sql, values) => {
     if (['BEGIN','COMMIT','ROLLBACK'].includes(sql)) return rows();
-    if (sql === 'SELECT id FROM workspaces WHERE slug=$1') return rows(workspace);
+    if (sql === 'SELECT id FROM workspaces WHERE slug=$1') return rows(values[0]===workspace.slug?workspace:otherWorkspace);
     if (sql.includes('INSERT INTO onboarding_attempts')) return rows({ attempts: 1 });
     if (sql.includes('INSERT INTO login_attempts')) {
       const attempt = (accountAttempts.get(values[1]) ?? 0) + 1;
@@ -302,23 +306,30 @@ test('busy password checks do not consume an account login budget', { timeout: 1
     if (sql.startsWith('DELETE FROM login_attempts') || sql.startsWith('DELETE FROM sessions') || sql.startsWith('INSERT INTO sessions')) return rows();
     assert.fail('Unexpected database query: ' + sql);
   });
-  const occupied = Promise.withResolvers();
+  const firstStarted = Promise.withResolvers();
+  const secondStarted = Promise.withResolvers();
   const release = Promise.withResolvers();
   let started = 0;
-  verifyPassword.mock.mockImplementation(async () => {
-    const current = ++started;
-    if (current <= 2) {
-      if (current === 2) occupied.resolve();
-      await release.promise;
-      return false;
-    }
-    return true;
+  verifyPassword.mock.mockImplementation(async password => {
+    if (password !== 'held-fixture') return true;
+    (++started === 1 ? firstStarted : secondStarted).resolve();
+    await release.promise;
+    return false;
   });
-  const first = [attempt(0),attempt(1)];
+  const runHeld = (target, index, source) => post(target,['auth','login'],{email:`held-${index}@example.test`,password:'held-fixture'},'',source);
+  const first = [runHeld(workspace,0,testSource)];
   const retry = () => post(workspace,['auth','login'],{email:'returning@example.test',password:'fixture'});
   const retryKey = createHash('sha256').update('login:returning@example.test').digest('hex');
   try {
-    await Promise.race([occupied.promise,Promise.all(first).then(() => assert.fail('Expected occupied password checks'))]);
+    await Promise.race([firstStarted.promise,first[0].then(() => assert.fail('Expected an occupied password check'))]);
+    assert.equal((await retry()).status,429);
+    const otherSource='192.0.2.11';
+    const independent=await post(otherWorkspace,['auth','login'],{email:'independent@example.test',password:'fixture'},'',otherSource);
+    assert.equal(independent.status,200);
+    first.push(runHeld(otherWorkspace,1,otherSource));
+    await Promise.race([secondStarted.promise,first[1].then(() => assert.fail('Expected a second occupied password check'))]);
+    const allBusy=await post(otherWorkspace,['auth','login'],{email:'third@example.test',password:'fixture'},'','192.0.2.12');
+    assert.equal(allBusy.status,429);
     for (let index=0;index<9;index++) {
       const response = await retry();
       assert.equal(response.status,429);

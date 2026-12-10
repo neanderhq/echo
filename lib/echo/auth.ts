@@ -13,7 +13,7 @@ export const emailAddress = z.email().max(254).transform(email => email.toLowerC
 const login = z.object({ email: emailAddress, password: z.string().min(1).max(128) }).strict();
 const loginBudget = 120;
 const maxConcurrentPasswordChecks = 2;
-let activePasswordChecks = 0;
+const activePasswordSources = new Set<string>();
 const signup = z.object({ email: emailAddress, name: word('Name', 80), password: z.string().min(12, 'Use at least 12 characters.').max(128) }).strict();
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -90,10 +90,11 @@ export async function loginWithPassword(workspace: string, req: Request, data: u
 
   const workspaceId = admission;
   const key = digest('login:' + input.email);
-  if (activePasswordChecks >= maxConcurrentPasswordChecks) {
+  const slot = source ? 'source:' + source : 'workspace:' + workspaceId;
+  if (activePasswordSources.has(slot) || activePasswordSources.size >= maxConcurrentPasswordChecks) {
     return Response.json({ error: 'Sign-in is busy. Try again shortly.' }, { status: 429, headers: { 'Retry-After': '1' } });
   }
-  activePasswordChecks++;
+  activePasswordSources.add(slot);
   let account: { id: string; password_hash: string | null };
   try {
     const candidate = await transaction(true, async db => {
@@ -122,7 +123,7 @@ export async function loginWithPassword(workspace: string, req: Request, data: u
     if (!await verifyPassword(input.password, candidate.account?.password_hash) || !candidate.account) return failedLogin();
     account = candidate.account;
   } finally {
-    activePasswordChecks--;
+    activePasswordSources.delete(slot);
   }
 
   return transaction(true, async db => {
