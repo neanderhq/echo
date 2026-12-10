@@ -9,9 +9,9 @@ import { Choice, ChoiceItem } from './echo-choice';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { Plus, Search, Shield, Users } from 'lucide-react';
-import { audiences, roles, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
+import { audiences, roles, raisesRole, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
 import { InviteTeammate, PendingInvitations } from './echo-invitations';
-import { day,Empty,initials,Loading,Modal,NoticeBox,PageNav,send,useAction,useData } from './echo-ui';
+import { day,Empty,initials,Loading,Modal,NoticeBox,PageNav,RequestProblem,send,useAction,useData } from './echo-ui';
 
 type MemberList={members:Member[];total:number;page:number;pageSize:number};
 const audienceNames:Record<Audience,string>={public:'Public',staff:'Staff only',custom:'By invitation'};
@@ -119,15 +119,44 @@ export function BoardsSettings({base,href,boards,revision,refresh}:{base:string;
 }
 function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>void;close:()=>void}){
   const [role,setRole]=useState<Role>(m.role);
-  const [active,set]=useState(m.active);
+  const [active,set]=useState(m.active||Boolean(m.pendingSignIn));
+  const [confirmVerified,setConfirmVerified]=useState(false);
+  const [confirmSignIn,setConfirmSignIn]=useState(false);
+  const [password,setPassword]=useState('');
   const action=useAction();
+  const protectedAccount=m.legacyCustomer||(m.scopedCustomer&&Boolean(m.replacement));
+  const assignStaff=protectedAccount&&role!=='customer'&&(raisesRole(m.role,role)||(!m.active&&active));
+  const requiresVerified=active&&(assignStaff||(!m.legacyCustomer&&!m.scopedCustomer&&Boolean(m.replacement)));
+  const inactiveStaff=assignStaff&&!active;
+  function resetConfirmation(){setConfirmVerified(false);setConfirmSignIn(false);setPassword('');}
+  async function save(e:FormEvent){
+    e.preventDefault();
+    const changed=await action.run(async()=>{
+      try {
+        return await send(base+'/members/'+m.id,{
+          role,active,version:m.version,password:confirmSignIn?password:undefined,
+          replacementAccount:requiresVerified&&confirmVerified?m.replacement?.id:undefined,
+        });
+      } catch(error){
+        if(error instanceof RequestProblem&&error.status===428)setConfirmSignIn(true);
+        setPassword('');
+        throw error;
+      }
+    });
+    if(changed){refresh();close();}
+  }
   return <Modal title="Edit member" description={m.name+' · '+m.email} close={close}>
-    <form className="form-stack" onSubmit={async e=>{e.preventDefault();const changed=await action.run(()=>send(base+'/members/'+m.id,{role,active,version:m.version}));if(changed){refresh();close();}}}>
-      <Choice label="Role" value={role} onValueChange={next=>setRole(next as Role)}>{roles.map(r=><ChoiceItem value={r} key={r}>{r[0].toUpperCase()+r.slice(1)}</ChoiceItem>)}</Choice>
-      <Label className="check-label"><Checkbox checked={active} onCheckedChange={checked=>set(checked===true)}/> Active membership</Label>
-      {!active&&<p className="field-help">Existing sessions lose access when this change is saved.</p>}
+    <form className="form-stack" onSubmit={save}>
+      <Choice label="Role" value={role} onValueChange={next=>{setRole(next as Role);resetConfirmation();}}>{roles.map(r=><ChoiceItem value={r} key={r}>{r[0].toUpperCase()+r.slice(1)}</ChoiceItem>)}</Choice>
+      <Label className="check-label min-h-11"><Checkbox checked={active} onCheckedChange={checked=>{set(checked===true);resetConfirmation();}}/> Active membership</Label>
+      {requiresVerified&&m.replacement&&<Label className="check-label"><Checkbox checked={confirmVerified} onCheckedChange={checked=>setConfirmVerified(checked===true)}/><span className="break-all">{assignStaff?'Assign staff access to ':'Restore access to '}{m.replacement.email}</span></Label>}
+      {requiresVerified&&!m.replacement&&<p className="field-help">A verified account is required to assign staff access.</p>}
+      {inactiveStaff&&<p className="field-help">Keep an inactive legacy membership as a customer.</p>}
+      {active&&m.pendingSignIn&&<p className="field-help">This member gets access after signing in with their own password.</p>}
+      {!active&&m.active&&<p className="field-help">Existing sessions lose access when this change is saved.</p>}
+      {confirmSignIn&&<Label>Your current password<Input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} autoFocus required maxLength={128}/></Label>}
       <NoticeBox error={action.error}/>
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending}>Save member</Button></div>
+      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||inactiveStaff||(confirmSignIn&&!password)||Boolean(requiresVerified&&(!m.replacement||!confirmVerified))}>Save member</Button></div>
     </form>
   </Modal>;
 }
@@ -148,7 +177,7 @@ export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:
     </form>
     {error?<NoticeBox error={error}/>:!data?<Loading/>:<>
      <p className="result-meta" aria-live="polite">{data.total} {data.total===1?'member':'members'}</p>
-     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><span className="avatar" aria-hidden>{initials(m.name)}</span><div className="grow"><h2>{m.name}</h2><p>{m.email}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:'Inactive'}</Badge>
+     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><span className="avatar" aria-hidden>{initials(m.name)}</span><div className="grow"><h2>{m.name}</h2><p>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:m.pendingSignIn?'Pending sign-in':'Inactive'}</Badge>
       <Button variant="outline" aria-label={'Edit '+m.name} onClick={()=>setSelected(m)}>Edit</Button></article>)}</div>:<Empty title="No matching members"/>}
      <PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage}/>
     </>}

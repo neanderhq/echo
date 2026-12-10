@@ -8,7 +8,7 @@ import { archive,authorizeUpload,comment,createPost,feedbackPreference,file,merg
 import { mailEnabled } from '../../../../../lib/echo/mail';
 import { cancelInvitation, invite, pendingInvitations } from '../../../../../lib/echo/onboarding';
 import { manager } from '../../../../../lib/echo/model';
-import { activity,boardGrants,changeBoard,changeMember,memberOptions,members,notices,publishRelease,releases,saveBoard,saveRelease } from '../../../../../lib/echo/workspace';
+import { activity,boardGrants,changeBoard,editMember,memberOptions,members,notices,publishRelease,releases,saveBoard,saveRelease } from '../../../../../lib/echo/workspace';
 
 type Params={ params:Promise<{workspace:string;resource?:string[]}> };
 const headers={ 'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff' };
@@ -72,7 +72,6 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
     if(id && action==='publication') return publishRelease(ctx,id,value);
   }
   if(resource==='invitations' && req.method==='POST' && id && action==='cancel' && !child) return cancelInvitation(ctx,id);
-  if(resource==='members' && req.method==='POST' && id && !action) return changeMember(ctx,id,value);
   if(resource==='notices' && req.method==='POST' && id && !action) return notices(ctx,id);
   if(resource==='files' && req.method==='DELETE' && id && !action) return file(ctx,id,true);
   throw absent();
@@ -89,6 +88,8 @@ async function handle(req:Request,params:Params,mutate:boolean) {
     const body=mutate && req.method!=='DELETE'?await readBody(req,uploadId?2_820_000:32768):undefined;
     if(mutate&&req.method==='POST'&&parts.length===1&&parts[0]==='invitations')
       return Response.json(await invite(workspace,req,body),{headers,status:202});
+    if(mutate&&req.method==='POST'&&resource==='members'&&id&&parts.length===2)
+      return Response.json(await editMember(workspace,req,id,body),{headers});
     if(parts.length===1 && parts[0]==='email-delivery') {
       const retry=req.method==='POST';
       if(req.method==='DELETE') throw absent();
