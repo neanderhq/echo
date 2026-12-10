@@ -173,6 +173,14 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   const scopedAddress=scopedVerified+'@retirement.example';
   const scopedVerifiedHash=await hashPassword(replacementPassword);
   const verifiedSession=token(), scopedReset=token();
+  const suspendedDemo=randomUUID(), suspendedAddress=suspendedDemo+'@retirement.example';
+  sql(`INSERT INTO accounts (id,email,name,password_hash) VALUES
+    ('${suspendedDemo}','demo:${workspace}:${suspendedAddress}','Suspended workspace customer','${passwordHash}');
+    INSERT INTO memberships (workspace_id,account_id,role,active)
+      VALUES ('${workspace}','${suspendedDemo}','customer',false);`);
+  const suspendedInvitation=await post(api+'/invitations',{email:suspendedAddress,role:'contributor'},409,ownerSession);
+  assert.match(suspendedInvitation.error,/People/);
+  assert.equal(sql(`SELECT count(*) FROM onboarding_links WHERE workspace_id='${workspace}' AND email='${suspendedAddress}' AND kind='staff'`),'0');
   sql(`INSERT INTO accounts (id,email,name,password_hash,email_verified_at) VALUES
     ('${scopedOriginal}','demo:${workspace}:${scopedAddress}','Scoped original','${passwordHash}',NULL),
     ('${scopedVerified}','${scopedAddress}','Verified scoped owner','${scopedVerifiedHash}',now());
