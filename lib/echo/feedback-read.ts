@@ -109,23 +109,68 @@ export async function canonical(ctx: Context, id: string, includeArchived = fals
   const requested = await postRecord(ctx,id,includeArchived);
   return requested.merged_into ? postRecord(ctx,requested.merged_into,includeArchived) : requested;
 }
-export async function detail(ctx: Context, id: string, staffView: boolean) {
+const detailCursors = z.object({ discussionAfter:uuid.optional(), attachmentsAfter:uuid.optional() });
+const discussionLimit = 12, attachmentLimit = 8;
+
+function detailPage<T extends {id:string}>(rows: T[], limit: number, bytes: number) {
+  let count=0;
+  for(const row of rows.slice(0,limit)) {
+    bytes-=Buffer.byteLength(JSON.stringify(row))+1;
+    if(bytes<0) break;
+    count++;
+  }
+  if(rows.length && !count) throw new Problem(422,'An item is too large to include in this page.');
+  return {rows:rows.slice(0,count),after:count<rows.length?rows[count-1].id:null};
+}
+
+export async function detail(ctx: Context, id: string, staffView: boolean, params = new URLSearchParams()) {
   if (staffView && !staff(ctx.viewer?.role)) throw new Problem(403,'Staff access is required.');
   const row = await canonical(ctx,id,staffView);
+  const cursors=validate(detailCursors,Object.fromEntries(params));
+  const continuation=Boolean(cursors.discussionAfter || cursors.attachmentsAfter);
+  const scopedPosts=`(p.id=$1 OR p.merged_into=$1) AND ($2::boolean OR NOT p.archived)`;
+  // Keep the serialized lists within 64 KiB combined, with smaller row limits for short entries.
+  const comments = !continuation || cursors.discussionAfter ? (await ctx.db.query<Comment>(`
+    WITH visible_comments AS NOT MATERIALIZED (
+      SELECT c.id,c.post_id,c.author_id,a.name author,c.body,c.parent_id,c.created_at,c.edited_at,c.version,c.internal,
+        COALESCE(parent.created_at,c.created_at) thread_at,COALESCE(parent.id,c.id) thread_id,
+        (parent.id IS NOT NULL) is_reply
+      FROM comments c JOIN accounts a ON a.id=c.author_id JOIN posts p ON p.id=c.post_id
+      LEFT JOIN comments parent ON parent.id=c.parent_id AND parent.post_id=c.post_id AND parent.internal=c.internal
+      WHERE ${scopedPosts} AND ($2::boolean OR NOT c.internal)
+    )
+    SELECT c.id,c.post_id,c.author_id,c.author,c.body,c.parent_id,c.created_at,c.edited_at,c.version
+      ${staffView?',c.internal':''}
+    FROM visible_comments c
+    LEFT JOIN visible_comments anchor ON anchor.id=$3
+    WHERE $3::uuid IS NULL OR (c.thread_at,c.thread_id,c.is_reply,c.created_at,c.id) >
+      (anchor.thread_at,anchor.thread_id,anchor.is_reply,anchor.created_at,anchor.id)
+    ORDER BY c.thread_at,c.thread_id,c.is_reply,c.created_at,c.id LIMIT $4
+  `,[row.id,staffView,cursors.discussionAfter??null,discussionLimit+1])).rows : [];
+  if(cursors.discussionAfter && !comments.length && !await one(ctx.db,`
+    SELECT c.id FROM comments c JOIN accounts a ON a.id=c.author_id JOIN posts p ON p.id=c.post_id
+    WHERE ${scopedPosts} AND ($2::boolean OR NOT c.internal) AND c.id=$3
+  `,[row.id,staffView,cursors.discussionAfter])) throw new Problem(409,'The discussion changed. Reload the first page.');
+  const discussion = detailPage(comments,discussionLimit,48*1024-1);
+  const files = !continuation || cursors.attachmentsAfter ? (await ctx.db.query<Attachment>(`
+    WITH visible_files AS NOT MATERIALIZED (
+      SELECT f.id,f.name,f.mime,f.author_id,octet_length(f.bytes) size
+      FROM attachments f JOIN posts p ON p.id=f.post_id WHERE ${scopedPosts}
+    )
+    SELECT f.* FROM visible_files f LEFT JOIN visible_files anchor ON anchor.id=$3
+    WHERE $3::uuid IS NULL OR (f.name,f.id) > (anchor.name,anchor.id)
+    ORDER BY f.name,f.id LIMIT $4
+  `,[row.id,staffView,cursors.attachmentsAfter??null,attachmentLimit+1])).rows : [];
+  if(cursors.attachmentsAfter && !files.length && !await one(ctx.db,`
+    SELECT f.id FROM attachments f JOIN posts p ON p.id=f.post_id WHERE ${scopedPosts} AND f.id=$3
+  `,[row.id,staffView,cursors.attachmentsAfter])) throw new Problem(409,'The attachments changed. Reload the first page.');
+  const attachments = detailPage(files,attachmentLimit,16*1024-1);
+  const pages={discussion:discussion.rows,attachments:attachments.rows,
+    discussionAfter:discussion.after,attachmentsAfter:attachments.after};
+  if(continuation) return pages;
   const query = projection+(staffView?privateFields:'')+joins+
     ` WHERE b.workspace_id=$1 AND ${boardAccess} AND p.id=$4`;
   const post = await one<Post>(ctx.db,query,[...visibility(ctx),row.id]);
-  const discussion = (await ctx.db.query<Comment>(`
-    SELECT c.id,c.post_id,c.author_id,a.name author,c.body,c.parent_id,c.created_at,c.edited_at,c.version
-      ${staffView?',c.internal':''}
-    FROM comments c JOIN accounts a ON a.id=c.author_id JOIN posts p ON p.id=c.post_id
-    WHERE (p.id=$1 OR p.merged_into=$1) AND ($2::boolean OR NOT c.internal)
-    ORDER BY c.created_at,c.id
-  `,[row.id,staffView])).rows;
-  const attachments = (await ctx.db.query<Attachment>(`
-    SELECT f.id,f.name,f.mime,f.author_id,octet_length(f.bytes) size
-    FROM attachments f JOIN posts p ON p.id=f.post_id WHERE p.id=$1 OR p.merged_into=$1 ORDER BY f.name,f.id
-  `,[row.id])).rows;
   const merged = staffView ? (await ctx.db.query<{id:string;title:string;version:number}>(
     'SELECT id,title,version FROM posts WHERE merged_into=$1 ORDER BY title,id',[row.id])).rows : [];
   const engagement = ctx.viewer?.id === row.author_id && !staffView ? await one<{in_use:boolean}>(ctx.db,`
@@ -134,7 +179,7 @@ export async function detail(ctx: Context, id: string, staffView: boolean) {
       OR EXISTS(SELECT 1 FROM follows WHERE post_id=$1 AND account_id<>$2)
       OR EXISTS(SELECT 1 FROM posts WHERE merged_into=$1) AS in_use
   `,[row.id,row.author_id]) : undefined;
-  return {post,discussion,attachments,merged,canArchive: Boolean(!staffView && ctx.viewer?.id===row.author_id && engagement && !engagement.in_use),
+  return {post,...pages,merged,canArchive: Boolean(!staffView && ctx.viewer?.id===row.author_id && engagement && !engagement.in_use),
     canManage:manager(ctx.viewer?.role)};
 }
 export function csvCell(value: unknown) {
