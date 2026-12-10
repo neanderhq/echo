@@ -191,7 +191,7 @@ try {
       assert.deepEqual(await handler(JSON.parse(schedule.Target.Input)),{status:200});
     },
   });
-  await checkOnboardingRetirement(selfServe,sql);
+  await checkOnboardingRetirement(selfServe,sql,'http://'+mailboxHost);
   check('onboarding replacement revokes stale invitations and preserves a sign-in-capable administrator');
   await checkEmail(selfServe,'http://'+mailboxHost,check,{
     sql,awsFixture,dispatchArn,

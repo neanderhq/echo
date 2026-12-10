@@ -61,15 +61,17 @@ export async function authenticate(ctx: Context, req: Request, operation: string
     `, [workspace.id, key]);
     if (attempt && attempt.attempts > 8) return Response.json({ error: 'Sign-in is temporarily limited. Try again in 15 minutes.' }, { status: 429 });
     const legacyKey=legacyAccountKey(input.email);
-    const {rows:[primary,alternative]} = await db.query<Viewer & { email:string;password_hash:string|null }>(`
-      SELECT a.id,a.name,a.email,a.password_hash,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
-      WHERE a.email IN ($1,$3,$4) AND m.workspace_id=$2 AND m.active
+    const {rows:[primary,alternative]} = await db.query<Viewer & { email:string;password_hash:string|null;active:boolean }>(`
+      SELECT a.id,a.name,a.email,a.password_hash,m.role,m.active FROM accounts a JOIN memberships m ON m.account_id=a.id
+      WHERE a.email IN ($1,$3,$4) AND m.workspace_id=$2 AND (m.active OR a.email=$4)
       ORDER BY (a.email=$4) DESC,(a.email=$1) DESC LIMIT 2 FOR UPDATE OF a
     `, [input.email, workspace.id, demoAccountKey(workspace.id, input.email),legacyKey]);
-    let account=await verifyPassword(input.password,primary?.password_hash)?primary:undefined;
-    // A password that matches both identities only authorizes the legacy membership.
-    if(!account&&primary?.email===legacyKey&&alternative?.email===input.email &&
-      await verifyPassword(input.password,alternative.password_hash)) account=alternative;
+    const primaryMatches=await verifyPassword(input.password,primary?.password_hash);
+    const alternativeMatches=primary?.email===legacyKey&&alternative?.email===input.email &&
+      await verifyPassword(input.password,alternative.password_hash);
+    // An ambiguous password cannot authorize either identity, even if the legacy membership is inactive.
+    const account=primaryMatches&&alternativeMatches ? undefined
+      : primaryMatches&&primary.active ? primary : alternativeMatches ? alternative : undefined;
     if (!account) {
       return Response.json({ error: 'The email or password did not match an active account.' }, { status: 401 });
     }

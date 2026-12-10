@@ -278,13 +278,13 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
   const label = validate(word('Name',80),name);
   const hash = await hashPassword(validate(newPassword,password));
   if (old && !old.verified) {
-    if (staffEnrollment) throw new Problem(409,'Use your existing Echo password or ask an administrator for a new invitation.');
+    const existingWorkspaceMembership=()=>workspaceId&&one(db,'SELECT 1 FROM memberships WHERE workspace_id=$1 AND account_id=$2',[workspaceId,old.id]);
+    if (staffEnrollment && await existingWorkspaceMembership()) throw new Problem(409,'Use your existing Echo password or ask an administrator for a new invitation.');
     const protectedAccess = await one(db, `SELECT 1 FROM memberships m
       WHERE m.account_id=$1 AND (m.role<>'customer' OR ${hasBoardGrant})
       LIMIT 1`,[old.id]);
-    if (protectedAccess) {
-      const attached=workspaceId && await one(db,'SELECT 1 FROM memberships WHERE workspace_id=$1 AND account_id=$2',[workspaceId,old.id]);
-      if(attached)throw new Problem(409,'Ask an administrator in your existing workspace to review your access before verifying this address.');
+    if (protectedAccess || staffEnrollment) {
+      if(!staffEnrollment && await existingWorkspaceMembership())throw new Problem(409,'Ask an administrator in your existing workspace to review your access before verifying this address.');
       // Keep the original password and memberships together. Its sign-in can only
       // select this account through an existing active workspace membership.
       await db.query('UPDATE accounts SET email=$1 WHERE id=$2',[legacyAccountKey(email),old.id]);
@@ -353,7 +353,12 @@ export async function completeLink(req: Request, value: unknown) {
     const used = () => db.query('UPDATE onboarding_links SET used_at=now() WHERE id=$1',[link.id]);
     const portal = '/w/' + link.workspace_slug;
     if (link.kind === 'reset') {
-      const pass = await hashPassword(validate(newPassword,input.password));
+      const next=validate(newPassword,input.password);
+      const legacy=await one<{password_hash:string|null}>(db,'SELECT password_hash FROM accounts WHERE email=$1',[legacyAccountKey(link.email)]);
+      if (legacy?.password_hash && await verifyPassword(next,legacy.password_hash)) {
+        throw new Problem(400,'Choose a different password for this account.');
+      }
+      const pass = await hashPassword(next);
       const updated = await one<{id:string}>(db, `
         UPDATE accounts a SET password_hash=$2 WHERE a.email=$1 AND a.email_verified_at IS NOT NULL
         AND EXISTS (SELECT 1 FROM memberships m WHERE m.account_id=a.id AND m.workspace_id=$3 AND m.active)

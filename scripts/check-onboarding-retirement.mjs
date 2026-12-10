@@ -6,7 +6,7 @@ import { hashPassword } from '../lib/echo/password.mjs';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const token = () => randomBytes(32).toString('base64url');
 
-export async function checkOnboardingRetirement(origin, sql) {
+export async function checkOnboardingRetirement(origin, sql, mailbox) {
   const workspace = randomUUID();
   const slug = 'retirement-' + workspace.slice(0, 8);
   const legacy = randomUUID();
@@ -47,6 +47,16 @@ export async function checkOnboardingRetirement(origin, sql) {
   const complete = (link, status, secret = replacementPassword) =>
     post('/api/onboarding/complete', { token: link, name: 'Verified member', password: secret }, status);
   const member = id => `/api/echo/${slug}/members/${id}`;
+  async function mailedToken(address, subject) {
+    let message;
+    await expect.poll(async () => {
+      const result=await fetch(mailbox+'/api/v1/messages?limit=200',{signal:AbortSignal.timeout(3000)});
+      message=(await result.json()).messages.find(item=>item.Subject===subject&&item.To.some(to=>to.Address===address));
+      return Boolean(message);
+    }).toBe(true);
+    const response=await fetch(mailbox+'/api/v1/message/'+message.ID,{signal:AbortSignal.timeout(3000)});
+    return (await response.json()).Text.match(/#token=([\w-]{43})/)[1];
+  }
 
   const unrelated = randomUUID();
   const unrelatedLink = token();
@@ -271,4 +281,26 @@ export async function checkOnboardingRetirement(origin, sql) {
   const legacyCustomer=await post(api+'/auth/login',{email:customerEmail,password},200);
   assert.equal(legacyCustomer.viewer.id,customer);
   assert.equal(legacyCustomer.viewer.role,'customer');
+
+  const elsewhere=randomUUID(), elsewhereEmail=elsewhere+'@example.test';
+  sql(`INSERT INTO accounts (id,email,name,password_hash) VALUES
+    ('${elsewhere}','${elsewhereEmail}','Existing unverified staff','${passwordHash}');
+    INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${unrelated}','${elsewhere}','manager')`);
+  await post(api+'/invitations',{email:elsewhereEmail,role:'contributor'},202,ownerSession);
+  const invited=await complete(await mailedToken(elsewhereEmail,'You’re invited to an Echo workspace'),200);
+  assert.notEqual(invited.viewer.id,elsewhere);
+  assert.equal(invited.viewer.role,'contributor');
+  assert.equal(sql(`SELECT role FROM memberships WHERE workspace_id='${unrelated}' AND account_id='${elsewhere}' AND active`),'manager');
+  assert.equal(sql(`SELECT count(*) FROM memberships WHERE workspace_id='${unrelated}' AND account_id='${invited.viewer.id}'`),'0');
+
+  await post('/api/onboarding/reset',{email:customerEmail,workspace:slug},202);
+  const reset=await mailedToken(customerEmail,'Reset your Echo password');
+  await complete(reset,400,password);
+  // Older data can already contain the same password on both account records.
+  sql(`UPDATE accounts SET password_hash='${passwordHash}' WHERE id='${separatedCustomer.viewer.id}'`);
+  await post(api+'/auth/login',{email:customerEmail,password},401);
+  await post(member(customer),{role:'customer',active:false,version:1},200,ownerSession);
+  await post(api+'/auth/login',{email:customerEmail,password},401);
+  await complete(reset,200,replacementPassword);
+  assert.equal((await post(api+'/auth/login',{email:customerEmail,password:replacementPassword},200)).viewer.role,'contributor');
 }
