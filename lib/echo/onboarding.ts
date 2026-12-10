@@ -372,7 +372,7 @@ export async function completeLink(req: Request, value: unknown) {
     const portal = '/w/' + link.workspace_slug;
     if (link.kind === 'reset') {
       const next=validate(newPassword,input.password);
-      // Reset changes the shared credential, so check each workspace where it is used.
+      // A suspended membership can be restored with this same shared credential.
       const { rows: otherCredentials } = await db.query<{password_hash:string}>(`
         SELECT candidate.password_hash FROM accounts candidate
         WHERE candidate.password_hash IS NOT NULL AND (
@@ -381,7 +381,7 @@ export async function completeLink(req: Request, value: unknown) {
             JOIN memberships own ON own.account_id=verified.id
             JOIN memberships scoped ON scoped.workspace_id=own.workspace_id AND scoped.account_id=candidate.id
             WHERE verified.email=$1 AND verified.email_verified_at IS NOT NULL
-              AND own.active AND own.onboarding_replaced_at IS NULL AND scoped.onboarding_replaced_at IS NULL
+              AND own.onboarding_replaced_at IS NULL AND scoped.onboarding_replaced_at IS NULL
               AND candidate.email='demo:' || own.workspace_id::text || ':' || $1
           )
         )

@@ -205,6 +205,12 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   sql(`UPDATE memberships SET active=false WHERE account_id='${scopedOriginal}' AND workspace_id='${workspace}'`);
   await complete(scopedReset,400,password);
   sql(`UPDATE memberships SET active=true WHERE account_id='${scopedOriginal}' AND workspace_id='${workspace}'`);
+  const staffVersion=()=>Number(sql(`SELECT version FROM memberships WHERE account_id='${scopedVerified}' AND workspace_id='${workspace}'`));
+  await post(member(scopedVerified),{role:'contributor',active:false,version:staffVersion()},200,ownerSession);
+  await complete(scopedReset,400,password);
+  await post(member(scopedVerified),{role:'contributor',active:true,version:staffVersion()},200,ownerSession);
+  assert.equal((await post(api+'/auth/login',{email:scopedAddress,password},200)).viewer.id,scopedOriginal);
+  assert.equal((await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},200)).viewer.id,scopedVerified);
   sql(`UPDATE accounts SET password_hash='${scopedVerifiedHash}' WHERE id='${scopedOriginal}'`);
   await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},401);
 
