@@ -200,6 +200,21 @@ export async function inspectLink(value: unknown) {
   });
 }
 
+async function requireAnotherAdministrator(db: PoolClient, accountId: string, workspaceId?: string) {
+  const soleAdmin = await one(db, `
+    SELECT 1 FROM memberships prior
+    WHERE prior.account_id=$1 AND prior.role='admin' AND prior.active
+      AND ($2::uuid IS NULL OR prior.workspace_id=$2)
+      AND NOT EXISTS (
+        SELECT 1 FROM memberships other JOIN accounts a ON a.id=other.account_id
+        WHERE other.workspace_id=prior.workspace_id AND other.account_id<>$1
+          AND other.role='admin' AND other.active AND a.password_hash IS NOT NULL
+      )
+    LIMIT 1
+  `, [accountId,workspaceId??null]);
+  if (soleAdmin) throw new Problem(409,'Assign another workspace administrator before verifying this address.');
+}
+
 async function accountFor(db: PoolClient, email: string, password: string, name?: string) {
   const old = await one<Account>(db,`
     SELECT id,name,password_hash,email_verified_at IS NOT NULL AS verified FROM accounts WHERE email=$1 FOR UPDATE
@@ -211,21 +226,11 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
   const label = validate(word('Name',80),name);
   const hash = await hashPassword(validate(newPassword,password));
   if (old && !old.verified) {
-    const soleAdmin = await one(db, `
-      SELECT 1 FROM memberships prior
-      WHERE prior.account_id=$1 AND prior.role='admin' AND prior.active
-        AND NOT EXISTS (
-          SELECT 1 FROM memberships other JOIN accounts a ON a.id=other.account_id
-          WHERE other.workspace_id=prior.workspace_id AND other.account_id<>$1
-            AND other.role='admin' AND other.active AND a.password_hash IS NOT NULL
-        )
-      LIMIT 1
-    `, [old.id]);
-    if (soleAdmin) throw new Problem(409,'Assign another workspace administrator before verifying this address.');
+    await requireAnotherAdministrator(db,old.id);
     // Keep prior contributions and memberships on the retired identity for workspace review.
     await db.query('UPDATE accounts SET email=$1,password_hash=NULL WHERE id=$2',[`retired:${old.id}:${email}`,old.id]);
     await db.query('DELETE FROM sessions WHERE account_id=$1',[old.id]);
-    await db.query('UPDATE memberships SET active=false,version=version+1 WHERE account_id=$1 AND active',[old.id]);
+    await db.query('UPDATE memberships SET active=false,onboarding_replaced_at=now(),version=version+1 WHERE account_id=$1 AND active',[old.id]);
   }
   const account = old?.verified ?
     await one<Account>(db,'UPDATE accounts SET name=$1,password_hash=$2,email_verified_at=now() WHERE id=$3 RETURNING id,name',[label,hash,old.id]) :
@@ -236,7 +241,8 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
 async function retireDemoMembership(db: PoolClient, workspaceId: string, email: string) {
   const demo = await one<{id:string}>(db, 'SELECT id FROM accounts WHERE email=$1', [demoAccountKey(workspaceId,email)]);
   if (!demo) return;
-  await db.query('UPDATE memberships SET active=false,version=version+1 WHERE workspace_id=$1 AND account_id=$2 AND active', [workspaceId,demo.id]);
+  await requireAnotherAdministrator(db,demo.id,workspaceId);
+  await db.query('UPDATE memberships SET active=false,onboarding_replaced_at=now(),version=version+1 WHERE workspace_id=$1 AND account_id=$2 AND active', [workspaceId,demo.id]);
   await db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2', [workspaceId,demo.id]);
 }
 
@@ -290,11 +296,15 @@ export async function completeLink(req: Request, value: unknown) {
       return startSession(db,workspace.id,req,{id,name,role:'admin'},{path:'/w/'+workspaceSlug+'/staff/boards'});
     }
     if (link.kind === 'customer') await eligibleBoard(db,link.workspace_id!,link.board_slug);
-    // Check access before replacing a legacy identity. Retired memberships remain subject to workspace review.
+    // Only actual suspensions should block fresh enrollment of a verified mailbox.
     const prior = await one<{active:boolean;role:Role}>(db, `
       SELECT m.active,m.role FROM memberships m JOIN accounts a ON a.id=m.account_id
       WHERE m.workspace_id=$1 AND (
-        a.email IN ($2,$3) OR (NOT m.active AND a.email='retired:' || a.id::text || ':' || $2)
+        a.email=$2 OR (
+          m.onboarding_replaced_at IS NULL AND (
+            a.email=$3 OR (NOT m.active AND a.email='retired:' || a.id::text || ':' || $2)
+          )
+        )
       )
       ORDER BY (a.email=$2) DESC,m.active ASC LIMIT 1
     `,[link.workspace_id,link.email,demoAccountKey(link.workspace_id!,link.email)]);

@@ -97,7 +97,7 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
       [ctx.workspace.id,memberId]);
     if(!alternative) throw new Problem(409,'Keep at least one active workspace administrator.');
   }
-  await ctx.db.query('UPDATE memberships SET role=$3,active=$4,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
+  await ctx.db.query('UPDATE memberships SET role=$3,active=$4,onboarding_replaced_at=NULL,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
     [ctx.workspace.id,memberId,input.role,input.active]);
   if(!input.active) await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
   await audit(ctx,input.active?'Updated member access':'Deactivated member',memberId);

@@ -170,7 +170,7 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
   soleAdminLink.begin();
   rows(/^SELECT id,name,password_hash/, () => [legacy]);
   rows(/^SELECT 1 FROM memberships prior/, args => {
-    assert.deepEqual(args, [legacy.id]);
+    assert.deepEqual(args, [legacy.id,null]);
     return [{}];
   });
   rows(/^ROLLBACK$/);
@@ -223,6 +223,17 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
   }
   assert.equal((await readLegacySession()).viewer, null);
   await assertSuspended();
+  const rejoinFormerWorkspace=customerLink(legacyEmail,source);
+  const verifiedLegacy=accounts.get(legacyEmail);
+  rejoinFormerWorkspace.begin();
+  rows(/^SELECT id,name,password_hash/,()=>[verifiedLegacy]);
+  rows(/^SELECT role,active FROM memberships/);
+  rows(/^INSERT INTO memberships/,args=>{assert.deepEqual(args,[source.id,verifiedLegacy.id]);});
+  rows(/^SELECT id FROM accounts WHERE email/);
+  rejoinFormerWorkspace.finish(verifiedLegacy.id);
+  const rejoined=await completeLink(request,{token:rejoinFormerWorkspace.token,password});
+  assert.equal((await rejoined.json()).viewer.role,'customer');
+
   assert.equal((await readDemoSession()).viewer.id, 'demo');
   const demoSignIn = await signIn(demoPassword, 'demo');
   assert.equal(demoSignIn.status, 200);
@@ -244,6 +255,19 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
   assert.equal(verifiedMember, undefined);
   assert.equal((await readDemoSession()).viewer.id, 'demo');
 
+  joinSource.begin({active:true,role:'admin'});
+  readVerifiedAccount();
+  rows(/^SELECT role,active FROM memberships/);
+  rows(/^INSERT INTO memberships/);
+  rows(/^SELECT id FROM accounts WHERE email/,()=>[accounts.get(demoKey)]);
+  rows(/^SELECT 1 FROM memberships prior/,args=>{
+    assert.deepEqual(args,['demo',source.id]);
+    return [{}];
+  });
+  rows(/^ROLLBACK$/);
+  await assert.rejects(completeLink(request,{token:joinSource.token,password}),{status:409});
+  assert.equal((await readDemoSession()).viewer.id,'demo');
+
   joinSource.begin();
   readVerifiedAccount();
   rows(/^SELECT role,active FROM memberships/, args => { assert.deepEqual(args, [source.id, verified.id]); });
@@ -255,6 +279,7 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
     assert.equal(key, demoKey);
     return [accounts.get(key)];
   });
+  rows(/^SELECT 1 FROM memberships prior/);
   rows(/^UPDATE memberships SET active=false/, args => {
     assert.deepEqual(args, [source.id, 'demo']);
     demoActive = false;
