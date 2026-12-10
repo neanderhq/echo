@@ -16,6 +16,17 @@ export const demoAccountKey = (workspaceId: string, email: string) => `demo:${wo
 export const legacyAccountKey = (email: string) => `legacy:${email}`;
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
+// The caller joins account a and its membership other. A second salted hash cannot
+// establish that its password differs, so only count a credential with no overlap.
+const workspaceMailbox = `regexp_replace(a.email,'^(legacy:|demo:' || other.workspace_id::text || ':)','')`;
+export const hasIndependentAdminPassword = `a.password_hash IS NOT NULL AND NOT EXISTS (
+  SELECT 1 FROM memberships competing JOIN accounts candidate ON candidate.id=competing.account_id
+  WHERE competing.workspace_id=other.workspace_id AND candidate.id<>a.id
+    AND competing.onboarding_replaced_at IS NULL AND candidate.password_hash IS NOT NULL
+    AND candidate.email IN (${workspaceMailbox},'legacy:' || ${workspaceMailbox},'demo:' || other.workspace_id::text || ':' || ${workspaceMailbox})
+    AND (competing.active OR candidate.email<>${workspaceMailbox})
+)`;
+
 export function sessionToken(req: Request) {
   const token = req.headers.get('cookie')?.split(';').map(cookie => cookie.trim()).find(x => x.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
   return token && /^[\w-]{43}$/.test(token) ? digest(token) : null;

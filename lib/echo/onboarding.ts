@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { context, demoAccountKey, digest, emailAddress, legacyAccountKey, startSession } from './auth';
+import { context, demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, legacyAccountKey, startSession } from './auth';
 import { absent, audit, insist, one, Problem, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
 import { deliverLink, mailConfig } from './mail';
 import { hashPassword, verifyPassword } from './password.mjs';
@@ -219,7 +219,7 @@ async function requireAnotherAdministrator(db: PoolClient, accountId: string, wo
         SELECT 1 FROM memberships other JOIN accounts a ON a.id=other.account_id
         WHERE other.workspace_id=prior.workspace_id AND other.account_id<>$1
           AND other.role='admin' AND other.active AND other.onboarding_replaced_at IS NULL
-          AND a.password_hash IS NOT NULL
+          AND ${hasIndependentAdminPassword}
       )
     LIMIT 1
   `, [accountId,workspaceId??null]);
@@ -372,17 +372,14 @@ export async function completeLink(req: Request, value: unknown) {
     const portal = '/w/' + link.workspace_slug;
     if (link.kind === 'reset') {
       const next=validate(newPassword,input.password);
-      // A suspended membership can be restored with this same shared credential.
+      // A workspace can later grant access to the verified account for this mailbox.
       const { rows: otherCredentials } = await db.query<{password_hash:string}>(`
         SELECT candidate.password_hash FROM accounts candidate
         WHERE candidate.password_hash IS NOT NULL AND (
           candidate.email=$2 OR EXISTS (
-            SELECT 1 FROM accounts verified
-            JOIN memberships own ON own.account_id=verified.id
-            JOIN memberships scoped ON scoped.workspace_id=own.workspace_id AND scoped.account_id=candidate.id
-            WHERE verified.email=$1 AND verified.email_verified_at IS NOT NULL
-              AND own.onboarding_replaced_at IS NULL AND scoped.onboarding_replaced_at IS NULL
-              AND candidate.email='demo:' || own.workspace_id::text || ':' || $1
+            SELECT 1 FROM memberships scoped
+            WHERE scoped.account_id=candidate.id AND scoped.onboarding_replaced_at IS NULL
+              AND candidate.email='demo:' || scoped.workspace_id::text || ':' || $1
           )
         )
       `,[link.email,legacyAccountKey(link.email)]);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { hasIndependentAdminPassword } from './auth';
 import { absent,audit,current,insist,one,Problem,requireUser,slug,uuid,validate,version,word,type Context } from './db';
 import { boardAccess,canonical,visibility } from './feedback-read';
 import { audiences,manager,staff,roles,raisesRole,releaseKinds,type Activity,type Board,type Member,type Notice,type Release,type Viewer } from './model';
@@ -113,10 +114,10 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
   current(found.version,input.version);
   if(found.replaced) throw new Problem(409,'This membership was replaced. Assign access to the verified account.');
   if(found.active && found.role==='admin' && (!input.active || input.role!=='admin')) {
-    const alternative=await one(ctx.db,`SELECT 1 FROM memberships m JOIN accounts a ON a.id=m.account_id
-      WHERE m.workspace_id=$1 AND m.account_id<>$2 AND m.role='admin' AND m.active
-        AND m.onboarding_replaced_at IS NULL AND a.password_hash IS NOT NULL LIMIT 1`,[ctx.workspace.id,memberId]);
-    if(!alternative) throw new Problem(409,'Keep at least one active workspace administrator.');
+    const alternative=await one(ctx.db,`SELECT 1 FROM memberships other JOIN accounts a ON a.id=other.account_id
+      WHERE other.workspace_id=$1 AND other.account_id<>$2 AND other.role='admin' AND other.active
+        AND other.onboarding_replaced_at IS NULL AND ${hasIndependentAdminPassword} LIMIT 1`,[ctx.workspace.id,memberId]);
+    if(!alternative) throw new Problem(409,'Keep an active workspace administrator with an independent sign-in address.');
   }
   const retiredPrefix='retired:'+memberId.toLowerCase()+':';
   const scopedPrefix='demo:'+ctx.workspace.id+':';
