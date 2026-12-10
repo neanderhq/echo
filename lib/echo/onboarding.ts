@@ -106,7 +106,7 @@ export async function requestLink(operation: 'company'|'customer'|'reset', value
     if (operation === 'reset') {
       if (!workspace || !await one(db, `
         SELECT 1 FROM accounts a JOIN memberships m ON m.account_id=a.id
-        WHERE m.workspace_id=$1 AND m.active AND a.email=$2 AND a.email_verified_at IS NOT NULL
+        WHERE m.workspace_id=$1 AND (m.active OR m.pending_signin) AND a.email=$2 AND a.email_verified_at IS NOT NULL
       `, [workspace.id,input.email])) {
         await limit(db, 'mail:' + input.email, 5);
         return null;
@@ -391,7 +391,7 @@ export async function completeLink(req: Request, value: unknown) {
       const pass = await hashPassword(next);
       const updated = await one<{id:string}>(db, `
         UPDATE accounts a SET password_hash=$2 WHERE a.email=$1 AND a.email_verified_at IS NOT NULL
-        AND EXISTS (SELECT 1 FROM memberships m WHERE m.account_id=a.id AND m.workspace_id=$3 AND m.active)
+        AND EXISTS (SELECT 1 FROM memberships m WHERE m.account_id=a.id AND m.workspace_id=$3 AND (m.active OR m.pending_signin))
         RETURNING a.id
       `,[link.email,pass,link.workspace_id]);
       if (!updated) throw usedLink();

@@ -84,6 +84,7 @@ export async function members(ctx:Context,params:URLSearchParams) {
   const total=await one<{total:number}>(ctx.db,'SELECT count(*)::int total '+from,args);
   const rows=(await ctx.db.query<Member>(`
     SELECT a.id,a.name,CASE WHEN a.email LIKE 'legacy:%' THEN substring(a.email from 8) ELSE a.email END AS email,m.role,m.active,m.version,
+      m.pending_signin AS "pendingSignIn",
       (a.email LIKE 'legacy:%') AS "legacyCustomer",
       (a.email LIKE ('demo:' || m.workspace_id::text || ':%')) AS "scopedCustomer",
       CASE WHEN m.onboarding_replaced_at IS NULL AND (
@@ -118,13 +119,12 @@ async function requireAdministratorSignIn(ctx:Context,password?:string) {
   if (account?.id!==admin.id) throw new Problem(409,'Echo could not confirm that you can sign in after this change. Check your password or reset it.');
 }
 
-async function requireSignInAfterAssignment(ctx:Context,assigned:string,email:string,password?:string) {
+async function needsUniquePassword(ctx:Context,email:string) {
   const workspaceId=ctx.workspace.id;
-  const overlapping=await one(ctx.db,`SELECT 1 FROM memberships m JOIN accounts a ON a.id=m.account_id
-    WHERE m.workspace_id=$1 AND m.account_id<>$2 AND m.role='admin' AND m.active
-      AND m.onboarding_replaced_at IS NULL AND a.email IN ($3,$4,$5) LIMIT 1`,
-    [workspaceId,assigned,email,demoAccountKey(workspaceId,email),legacyAccountKey(email)]);
-  if (overlapping) await requireAdministratorSignIn(ctx,password);
+  return Boolean(await one(ctx.db,`SELECT 1 FROM memberships m JOIN accounts a ON a.id=m.account_id
+    WHERE m.workspace_id=$1 AND m.onboarding_replaced_at IS NULL
+      AND a.email IN ($2,$3) AND a.password_hash IS NOT NULL LIMIT 1`,
+    [workspaceId,demoAccountKey(workspaceId,email),legacyAccountKey(email)]));
 }
 
 export async function changeMember(ctx:Context,id:string,value:unknown) {
@@ -153,11 +153,12 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
   if(input.active && (retired || staffForVerifiedAccount)) {
     if(!input.replacementAccount)throw new Problem(409,'Select the verified account that should receive this access.');
     const email=scoped ? scopedEmail : found.email.slice(retired ? retiredPrefix.length : 'legacy:'.length);
+    const pending=await needsUniquePassword(ctx,email);
     const restored=await one<{account_id:string}>(ctx.db,`
-      INSERT INTO memberships(workspace_id,account_id,role)
-      SELECT $1,id,$3 FROM accounts WHERE email=$2 AND id=$4 AND email_verified_at IS NOT NULL AND password_hash IS NOT NULL
+      INSERT INTO memberships(workspace_id,account_id,role,active,pending_signin)
+      SELECT $1,id,$3,NOT $5,$5 FROM accounts WHERE email=$2 AND id=$4 AND email_verified_at IS NOT NULL AND password_hash IS NOT NULL
       ON CONFLICT(workspace_id,account_id) DO NOTHING RETURNING account_id
-    `,[ctx.workspace.id,email,input.role,input.replacementAccount]);
+    `,[ctx.workspace.id,email,input.role,input.replacementAccount,pending]);
     if(!restored) throw new Problem(409,'Manage the verified account directly in People.');
     if(retired) {
       await ctx.db.query(`
@@ -165,7 +166,6 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
       `,[ctx.workspace.id,memberId]);
       await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
     }
-    await requireSignInAfterAssignment(ctx,restored.account_id,email,input.password);
     await ctx.db.query(`
       UPDATE onboarding_links SET revoked_at=now() WHERE workspace_id=$1 AND email=$2
         AND kind='staff' AND used_at IS NULL AND revoked_at IS NULL
@@ -174,10 +174,10 @@ export async function changeMember(ctx:Context,id:string,value:unknown) {
     return {id:restored.account_id};
   }
   if(input.replacementAccount)throw new Problem(400,'Choose a verified account when assigning separate staff access or restoring a retired membership.');
-  await ctx.db.query('UPDATE memberships SET role=$3,active=$4,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
-    [ctx.workspace.id,memberId,input.role,input.active]);
+  const pending=input.active&&!found.active&&found.email===mailboxAddress(ctx.workspace.id,found.email)&&await needsUniquePassword(ctx,found.email);
+  await ctx.db.query('UPDATE memberships SET role=$3,active=$4,pending_signin=$5,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
+    [ctx.workspace.id,memberId,input.role,input.active&&!pending,pending]);
   if (found.active&&found.role==='admin'&&(!input.active||input.role!=='admin')) await requireAdministratorSignIn(ctx,input.password);
-  if (!found.active&&input.active) await requireSignInAfterAssignment(ctx,memberId,mailboxAddress(ctx.workspace.id,found.email),input.password);
   if(!input.active) await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
   await audit(ctx,input.active?'Updated member access':'Deactivated member',memberId);
   return {id:memberId};

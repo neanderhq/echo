@@ -33,21 +33,25 @@ export function mailboxAddress(workspaceId: string, key: string) {
   return key.startsWith('legacy:') ? key.slice('legacy:'.length) : key;
 }
 
-export async function uniquePasswordAccount(db: PoolClient, workspaceId: string, email: string, password: string) {
-  const {rows:candidates} = await db.query<Viewer & {password_hash:string|null;active:boolean}>(`
-    SELECT a.id,a.name,a.password_hash,m.role,m.active
+export async function uniquePasswordAccount(db: PoolClient, workspaceId: string, email: string, password: string, includePending=false) {
+  const {rows:candidates} = await db.query<Viewer & {password_hash:string|null;active:boolean;pending_signin:boolean}>(`
+    SELECT a.id,a.name,a.password_hash,m.role,m.active,m.pending_signin
     FROM accounts a JOIN memberships m ON m.account_id=a.id
     WHERE a.email IN ($1,$3,$4) AND m.workspace_id=$2 AND m.onboarding_replaced_at IS NULL
-      AND (m.active OR a.email IN ($3,$4))
+      AND (m.active OR a.email IN ($3,$4) OR ($5 AND m.pending_signin AND a.email=$1 AND a.email_verified_at IS NOT NULL))
     ORDER BY a.id FOR UPDATE OF a
-  `,[email,workspaceId,demoAccountKey(workspaceId,email),legacyAccountKey(email)]);
+  `,[email,workspaceId,demoAccountKey(workspaceId,email),legacyAccountKey(email),includePending]);
   if (!candidates.length) await verifyPassword(password,undefined);
   const matches:typeof candidates=[];
   for (const candidate of candidates) {
     if (await verifyPassword(password,candidate.password_hash)) matches.push(candidate);
   }
-  // A suspended legacy credential still prevents ambiguous sign-in.
-  return matches.length===1&&matches[0].active ? matches[0] : undefined;
+  // An unproven membership cannot block an existing login. To activate it,
+  // the password must match no other candidate, including suspended legacy accounts.
+  const existing=matches.filter(candidate=>!candidate.pending_signin);
+  if (existing.length===1&&existing[0].active) return existing[0];
+  if (matches.length===1&&matches[0].pending_signin) return matches[0];
+  return undefined;
 }
 
 export function sessionToken(req: Request) {
@@ -94,9 +98,13 @@ export async function authenticate(ctx: Context, req: Request, operation: string
       RETURNING attempts
     `, [workspace.id, key]);
     if (attempt && attempt.attempts > 8) return Response.json({ error: 'Sign-in is temporarily limited. Try again in 15 minutes.' }, { status: 429 });
-    const account=await uniquePasswordAccount(db,workspace.id,input.email,input.password);
+    const account=await uniquePasswordAccount(db,workspace.id,input.email,input.password,true);
     if (!account) {
       return Response.json({ error: 'The email or password did not match an active account.' }, { status: 401 });
+    }
+    if (account.pending_signin) {
+      await db.query('UPDATE memberships SET active=true,pending_signin=false,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
+        [workspace.id,account.id]);
     }
     await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND key=$2', [workspace.id,key]);
     viewer = { id: account.id, name: account.name, role: account.role };

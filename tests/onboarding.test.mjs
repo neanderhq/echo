@@ -309,7 +309,7 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
     rows(/^DELETE FROM login_attempts WHERE expires_at/);
     rows(/^INSERT INTO login_attempts/, () => [{ attempts: 1 }]);
     rows(/^SELECT a.id,a.name,a.password_hash,m.role/, args => {
-      assert.deepEqual(args, [demoEmail,source.id,demoKey,'legacy:'+demoEmail]);
+      assert.deepEqual(args, [demoEmail,source.id,demoKey,'legacy:'+demoEmail,true]);
       if (verifiedMember) return [{ ...verifiedMember, email: demoEmail, password_hash: accounts.get(demoEmail).password_hash, active: true }];
       return demoActive ? [{ ...accounts.get(demoKey), email: demoKey, role: 'customer', active: true }] : [];
     });

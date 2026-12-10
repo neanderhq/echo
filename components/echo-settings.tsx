@@ -119,7 +119,7 @@ export function BoardsSettings({base,href,boards,revision,refresh}:{base:string;
 }
 function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>void;close:()=>void}){
   const [role,setRole]=useState<Role>(m.role);
-  const [active,set]=useState(m.active);
+  const [active,set]=useState(m.active||Boolean(m.pendingSignIn));
   const [confirmVerified,setConfirmVerified]=useState(false);
   const [confirmSignIn,setConfirmSignIn]=useState(false);
   const [password,setPassword]=useState('');
@@ -152,7 +152,8 @@ function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>v
       {requiresVerified&&m.replacement&&<Label className="check-label"><Checkbox checked={confirmVerified} onCheckedChange={checked=>setConfirmVerified(checked===true)}/><span className="break-all">{assignStaff?'Assign staff access to ':'Restore access to '}{m.replacement.email}</span></Label>}
       {requiresVerified&&!m.replacement&&<p className="field-help">A verified account is required to assign staff access.</p>}
       {inactiveStaff&&<p className="field-help">Keep an inactive legacy membership as a customer.</p>}
-      {!active&&<p className="field-help">Existing sessions lose access when this change is saved.</p>}
+      {active&&m.pendingSignIn&&<p className="field-help">This member gets access after signing in with their own password.</p>}
+      {!active&&m.active&&<p className="field-help">Existing sessions lose access when this change is saved.</p>}
       {confirmSignIn&&<Label>Your current password<Input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} autoFocus required maxLength={128}/></Label>}
       <NoticeBox error={action.error}/>
       <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||inactiveStaff||(confirmSignIn&&!password)||Boolean(requiresVerified&&(!m.replacement||!confirmVerified))}>Save member</Button></div>
@@ -176,7 +177,7 @@ export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:
     </form>
     {error?<NoticeBox error={error}/>:!data?<Loading/>:<>
      <p className="result-meta" aria-live="polite">{data.total} {data.total===1?'member':'members'}</p>
-     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><span className="avatar" aria-hidden>{initials(m.name)}</span><div className="grow"><h2>{m.name}</h2><p>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:'Inactive'}</Badge>
+     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><span className="avatar" aria-hidden>{initials(m.name)}</span><div className="grow"><h2>{m.name}</h2><p>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:m.pendingSignIn?'Pending sign-in':'Inactive'}</Badge>
       <Button variant="outline" aria-label={'Edit '+m.name} onClick={()=>setSelected(m)}>Edit</Button></article>)}</div>:<Empty title="No matching members"/>}
      <PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage}/>
     </>}
