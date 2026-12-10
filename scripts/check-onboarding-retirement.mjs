@@ -129,6 +129,61 @@ export async function checkOnboardingRetirement(origin, sql) {
   assert.equal(sql(`SELECT count(*) FROM accounts WHERE email='${demoEmail}'`),'0');
   assert.equal((await complete(demoLink,200,password)).viewer.id,demo);
 
+  const replaceable=randomUUID();
+  const replaceableEmail=replaceable+'@example.test';
+  const replaceableStaff=token(), replaceablePortal=token();
+  sql(`INSERT INTO accounts (id,email,name,password_hash) VALUES
+      ('${replaceable}','${replaceableEmail}','Legacy customer','${passwordHash}');
+    INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${workspace}','${replaceable}','customer');
+    INSERT INTO onboarding_links (token_hash,kind,email,workspace_id,staff_role,board_slug,expires_at) VALUES
+      ('${digest(replaceableStaff)}','staff','${replaceableEmail}','${workspace}','manager',NULL,now()+interval '1 hour'),
+      ('${digest(replaceablePortal)}','customer','${replaceableEmail}','${unrelated}',NULL,'feedback',now()+interval '1 hour');`);
+  await complete(replaceableStaff,409);
+  assert.notEqual((await complete(replaceablePortal,200)).viewer.id,replaceable);
+  assert.equal(sql(`SELECT (revoked_at IS NOT NULL)::text FROM onboarding_links WHERE token_hash='${digest(replaceableStaff)}'`),'true');
+  await complete(replaceableStaff,410);
+
+  const linkedScoped=randomUUID();
+  const linkedEmail=linkedScoped+'@example.test';
+  const companyLink=token(), linkWorkspace=token();
+  sql(`INSERT INTO accounts (id,email,name,password_hash) VALUES
+      ('${linkedScoped}','demo:${workspace}:${linkedEmail}','Existing workspace customer','${passwordHash}');
+    INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${workspace}','${linkedScoped}','customer');
+    INSERT INTO board_grants (workspace_id,board_id,account_id) VALUES ('${workspace}','${privateBoard}','${linkedScoped}');
+    INSERT INTO onboarding_links (token_hash,kind,email,workspace_id,board_slug,expires_at) VALUES
+      ('${digest(companyLink)}','company','${linkedEmail}',NULL,NULL,now()+interval '1 hour'),
+      ('${digest(linkWorkspace)}','customer','${linkedEmail}','${workspace}','feedback',now()+interval '1 hour');`);
+  const linkedAccount=await post('/api/onboarding/complete',{
+    token:companyLink,password:replacementPassword,name:'Verified workspace owner',workspaceName:'Linked company',
+    slug:'linked-'+linkedScoped.slice(0,8),
+  },200);
+  assert.notEqual(linkedAccount.viewer.id,linkedScoped);
+  const details=await post('/api/onboarding/inspect',{token:linkWorkspace},200);
+  assert.equal(details.requiresWorkspacePassword,true);
+  await complete(linkWorkspace,409);
+  const linkingBrowser=await chromium.launch();
+  let attached;
+  try {
+    const page=await linkingBrowser.newPage({viewport:{width:390,height:844}});
+    await page.goto(origin+'/join#token='+linkWorkspace);
+    await page.getByLabel('Your Echo password',{exact:true}).fill(replacementPassword);
+    await page.getByLabel('Your existing workspace password',{exact:true}).fill(password);
+    const pending=page.waitForResponse(response=>response.url().endsWith('/api/onboarding/complete'));
+    await page.getByRole('button',{name:'Join feedback portal',exact:true}).click();
+    const response=await pending;
+    assert.equal(response.status(),200);
+    await page.waitForURL(origin+'/w/'+slug+'/board/feedback');
+    const workspaceView=await page.request.get(origin+api);
+    assert.equal(workspaceView.status(),200);
+    attached=await workspaceView.json();
+  } finally {
+    await linkingBrowser.close();
+  }
+  assert.equal(attached.viewer.id,linkedAccount.viewer.id);
+  assert.equal(attached.viewer.role,'customer');
+  assert.equal(sql(`SELECT account_id::text FROM board_grants WHERE board_id='${privateBoard}'
+    AND account_id IN ('${linkedScoped}','${linkedAccount.viewer.id}')`),linkedAccount.viewer.id);
+
   const former = randomUUID();
   const verified = randomUUID();
   const approvedEmail = verified+'@example.test';

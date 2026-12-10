@@ -20,6 +20,7 @@ const workspaceEmailInput = emailInput.extend({workspace: slug, board: slug.opti
 const tokenInput = z.string().regex(/^[\w-]{43}$/);
 const confirmInput = z.object({
   token: tokenInput, password: z.string().min(1).max(128), name: word('Name', 80).optional(),
+  workspacePassword: z.string().min(1).max(128).optional(),
   workspaceName: word('Company name', 80, 2).optional(), slug: slug.optional(),
 }).strict();
 const messages: Record<Kind, {subject:string;label:string}> = {
@@ -195,8 +196,10 @@ export async function inspectLink(value: unknown) {
       SELECT password_hash IS NOT NULL AND email_verified_at IS NOT NULL AS has_password
       FROM accounts WHERE email=$1
     `,[link.email]);
+    const requiresWorkspacePassword = link.kind==='customer' && Boolean(account?.has_password) &&
+      Boolean(await grantedWorkspaceCustomer(db,link.workspace_id!,link.email));
     return {kind:link.kind,email:link.email,workspace:link.workspace_name,workspaceSlug:link.workspace_slug,
-      role:link.staff_role,hasPassword:Boolean(account?.has_password)};
+      role:link.staff_role,hasPassword:Boolean(account?.has_password),requiresWorkspacePassword};
   });
 }
 
@@ -220,7 +223,7 @@ async function revokeBlockedInvitations(db: PoolClient, accountId: string, email
   await db.query(`
     UPDATE onboarding_links link SET revoked_at=now()
     FROM memberships prior
-    WHERE prior.account_id=$1 AND prior.active AND prior.role<>'customer'
+    WHERE prior.account_id=$1 AND prior.active
       AND link.workspace_id=prior.workspace_id AND ($3::uuid IS NULL OR prior.workspace_id=$3)
       AND link.email=$2 AND link.kind='staff' AND link.used_at IS NULL AND link.revoked_at IS NULL
   `,[accountId,email,workspaceId??null]);
@@ -230,7 +233,35 @@ const hasBoardGrant = `EXISTS (
   SELECT 1 FROM board_grants g WHERE g.workspace_id=m.workspace_id AND g.account_id=m.account_id
 )`;
 
-async function accountFor(db: PoolClient, email: string, password: string, name?: string, workspaceId?: string | null) {
+function grantedWorkspaceCustomer(db: PoolClient, workspaceId: string, email: string, lock = false) {
+  return one<{id:string;password_hash:string}>(db,`
+    SELECT a.id,a.password_hash FROM accounts a
+    JOIN memberships m ON m.account_id=a.id AND m.workspace_id=$1
+    WHERE a.email=$2 AND a.password_hash IS NOT NULL AND m.active AND m.role='customer' AND ${hasBoardGrant}
+  `+(lock?' FOR UPDATE OF a':''),[workspaceId,demoAccountKey(workspaceId,email)]);
+}
+
+async function linkGrantedWorkspaceCustomer(db: PoolClient, workspaceId: string, email: string, password: string, workspacePassword: string) {
+  const account = await one<Account>(db,`SELECT id,name,password_hash FROM accounts
+    WHERE email=$1 AND email_verified_at IS NOT NULL FOR UPDATE`,[email]);
+  const scoped = await grantedWorkspaceCustomer(db,workspaceId,email,true);
+  if (!account || !scoped || !await verifyPassword(password,account.password_hash) ||
+      !await verifyPassword(workspacePassword,scoped.password_hash)) {
+    throw new Problem(401,'Enter the passwords for your Echo account and this workspace.');
+  }
+  await db.query("INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,'customer') ON CONFLICT DO NOTHING",[workspaceId,account.id]);
+  const member = await one<{role:Role;active:boolean}>(db,
+    'SELECT role,active FROM memberships WHERE workspace_id=$1 AND account_id=$2',[workspaceId,account.id]);
+  if (!member?.active) throw usedLink();
+  await db.query(`INSERT INTO board_grants(workspace_id,board_id,account_id)
+    SELECT workspace_id,board_id,$3 FROM board_grants WHERE workspace_id=$1 AND account_id=$2
+    ON CONFLICT DO NOTHING`,[workspaceId,scoped.id,account.id]);
+  await db.query('DELETE FROM board_grants WHERE workspace_id=$1 AND account_id=$2',[workspaceId,scoped.id]);
+  await retireDemoMembership(db,workspaceId,email);
+  return {id:account.id,name:account.name,role:member.role};
+}
+
+async function accountFor(db: PoolClient, email: string, password: string, name?: string, workspaceId?: string | null, staffEnrollment = false) {
   const old = await one<Account>(db,`
     SELECT id,name,password_hash,email_verified_at IS NOT NULL AS verified FROM accounts WHERE email=$1 FOR UPDATE
   `,[email]);
@@ -244,6 +275,7 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
   const label = validate(word('Name',80),name);
   const hash = await hashPassword(validate(newPassword,password));
   if (old && !old.verified) {
+    if (staffEnrollment) throw new Problem(409,'Use your existing Echo password or ask an administrator for a new invitation.');
     const protectedAccess = await one(db, `SELECT 1 FROM memberships m
       WHERE m.account_id=$1 AND (m.role<>'customer' OR ${hasBoardGrant})
       LIMIT 1`,[old.id]);
@@ -269,9 +301,12 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
   return account!;
 }
 
-async function retireDemoMembership(db: PoolClient, workspaceId: string, email: string) {
+async function retireDemoMembership(db: PoolClient, workspaceId: string, email: string, staffEnrollment = false) {
   const demo = await one<{id:string}>(db, 'SELECT id FROM accounts WHERE email=$1', [demoAccountKey(workspaceId,email)]);
   if (!demo) return;
+  if (staffEnrollment && await one(db,'SELECT 1 FROM memberships WHERE workspace_id=$1 AND account_id=$2 AND active',[workspaceId,demo.id])) {
+    throw new Problem(409,'Use your existing Echo password or ask an administrator for a new invitation.');
+  }
   if (await one(db, `SELECT 1 FROM memberships m WHERE m.account_id=$1 AND m.workspace_id=$2
     AND (m.role<>'customer' OR ${hasBoardGrant})`,
     [demo.id,workspaceId])) {
@@ -346,7 +381,12 @@ export async function completeLink(req: Request, value: unknown) {
       ORDER BY (a.email=$2) DESC,m.active ASC LIMIT 1
     `,[link.workspace_id,link.email,demoAccountKey(link.workspace_id!,link.email)]);
     if (prior && (!prior.active || (link.kind === 'staff' && prior.role !== 'customer'))) throw usedLink();
-    const {id,name} = await accountFor(db,link.email,input.password,input.name,link.workspace_id);
+    if (link.kind==='customer' && input.workspacePassword) {
+      const viewer = await linkGrantedWorkspaceCustomer(db,link.workspace_id!,link.email,input.password,input.workspacePassword);
+      await used();
+      return startSession(db,link.workspace_id!,req,viewer,{path:portal+(link.board_slug?'/board/'+link.board_slug:'')});
+    }
+    const {id,name} = await accountFor(db,link.email,input.password,input.name,link.workspace_id,link.kind==='staff');
     const member = await one<{role:Role;active:boolean}>(db,
       'SELECT role,active FROM memberships WHERE workspace_id=$1 AND account_id=$2',[link.workspace_id,id]);
     if (member && (!member.active || (link.kind === 'staff' && member.role !== 'customer'))) throw usedLink();
@@ -354,7 +394,7 @@ export async function completeLink(req: Request, value: unknown) {
       const role = link.staff_role!;
       if (member) await db.query('UPDATE memberships SET role=$3,version=version+1 WHERE workspace_id=$1 AND account_id=$2',[link.workspace_id,id,role]);
       else await db.query('INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,$3)',[link.workspace_id,id,role]);
-      await retireDemoMembership(db,link.workspace_id!,link.email);
+      await retireDemoMembership(db,link.workspace_id!,link.email,true);
       await used();
       return startSession(db,link.workspace_id!,req,{id,name,role},{path:portal+'/staff'});
     }
