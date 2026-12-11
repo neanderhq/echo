@@ -6,9 +6,9 @@ import { Label } from './ui/label';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Mail, Radio } from 'lucide-react';
+import { Mail } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Loading, NoticeBox, RequestProblem, send, useAction } from './echo-ui';
+import { AuthBrand, authTagline, Loading, NoticeBox, RequestProblem, send, useAction } from './echo-ui';
 
 type LinkDetails = {
   kind:'company'|'customer'|'staff'|'reset';
@@ -22,12 +22,11 @@ type LinkDetails = {
 
 export function SetupFrame({children}:{children:ReactNode}) {
   return <div className="setup-page">
-    <header className="site-header"><div className="header-inner">
-      <Link className="brand" href="/" aria-label="Echo home">
-        <span className="brand-mark"><Radio size={21}/></span><span><strong>Echo</strong></span>
-      </Link>
-    </div></header>
-    <main className="setup-main" id="main-content">{children}</main>
+    <main className="setup-main" id="main-content">
+      <AuthBrand href="/"/>
+      {children}
+      <p className="auth-footer">{authTagline}</p>
+    </main>
   </div>;
 }
 
@@ -48,17 +47,17 @@ export function EmailLinkForm({mode,workspace,board,initialEmail='',back}:{
     <p role="status">{mode==='reset'?
       'If this address belongs to a verified account in this workspace, you’ll receive a password reset link.':
       <>We sent a link to <strong>{email}</strong>. Open it to continue.</>}</p>
-    <div className="inline">
-      <Button type="button" variant="outline" onClick={()=>setSent(false)}>Change email or resend</Button>
-      {back&&<Button type="button" variant="link" className="inline-action" onClick={back}>Back to sign in</Button>}
+    <div className="auth-alt">
+      <Button type="button" variant="secondary" onClick={()=>setSent(false)}>Change email or resend</Button>
+      {back&&<Button type="button" variant="ghost" onClick={back}>Back to sign in</Button>}
     </div>
   </div>;
   return <form className="form-stack" onSubmit={submit}>
     <Label>{mode==='company'?'Work email':'Email'}<Input type="email" autoComplete="email" required maxLength={254}
       value={email} onChange={e=>setEmail(e.target.value)} placeholder={mode==='company'?'you@company.com':undefined}/></Label>
     <NoticeBox error={action.error}/>
-    <Button disabled={action.pending}>{action.pending?'Sending…':mode==='reset'?'Send reset link':'Email me a link'} <ArrowRight size={16}/></Button>
-    {back&&<Button type="button" variant="link" className="inline-action" onClick={back}>Back to sign in</Button>}
+    <Button className="auth-submit" disabled={action.pending}>{action.pending?'Sending…':mode==='reset'?'Send reset link':'Email me a link'}</Button>
+    {back&&<div className="auth-alt"><Button type="button" variant="ghost" onClick={back}>Back to sign in</Button></div>}
   </form>;
 }
 
@@ -70,19 +69,15 @@ function OpenWorkspace() {
     <form className="form-stack" onSubmit={e=>{e.preventDefault();router.push('/w/'+encodeURIComponent(slug));}}>
       <Label>Workspace slug<Input value={slug} onChange={e=>setSlug(e.target.value.toLowerCase().trim())}
         pattern={'[a-z0-9][a-z0-9\\-]{1,45}'} required maxLength={46} placeholder="your-company"/></Label>
-      <Button variant="outline">Open workspace</Button>
+      <Button variant="secondary">Open workspace</Button>
     </form>
   </details>;
 }
 
 export function CompanyStart({available}:{available:boolean}) {
   return <SetupFrame>
-    <section className="setup-intro">
-      <h1>Give customer feedback a home.</h1>
-      <p>Create an Echo workspace to collect ideas, prioritize requests, and share what’s changing.</p>
-    </section>
     <Card className="setup-card">
-      <h2>Create a workspace</h2>
+      <h1>Create a workspace</h1>
       <p>Verify your work email to set up your company and become its first administrator.</p>
       {available?<EmailLinkForm mode="company"/>:<NoticeBox error="Workspace sign-up is unavailable. Ask your Echo administrator for access."/>}
       <OpenWorkspace/>
@@ -141,7 +136,7 @@ export function CompleteSetup() {
   return <SetupFrame>
     <Card className="setup-card setup-complete">
       <h1>{resetPath?'Password updated':details?headings[details.kind]:'Complete setup'}</h1>
-      {resetPath?<><NoticeBox message="You can sign in with your new password."/><Button asChild><Link href={resetPath}>Return to your workspace</Link></Button></>:
+      {resetPath?<><NoticeBox message="You can sign in with your new password."/><Button asChild className="auth-submit"><Link href={resetPath}>Return to your workspace</Link></Button></>:
       !state?<Loading/>:state.error?<><NoticeBox error={state.error}/><Button asChild variant="outline"><Link href="/start">Go to Echo</Link></Button></>:
       details&&<>
         <p>{details.kind==='staff'?<>Join <strong>{details.workspace}</strong> as <strong>{details.role}</strong>.</>:
@@ -165,9 +160,8 @@ export function CompleteSetup() {
           </Label>}
           {(newAccount||reset)&&<p className="field-help">Use at least 12 characters.</p>}
           <NoticeBox error={action.error}/>
-          <Button disabled={action.pending}>
+          <Button className="auth-submit" disabled={action.pending}>
             {action.pending?'Saving…':company?'Create workspace':reset?'Update password':details.kind==='staff'?'Join workspace':details.hasPassword?'Join feedback portal':'Create account'}
-            <ArrowRight size={16}/>
           </Button>
         </form>
       </>}
