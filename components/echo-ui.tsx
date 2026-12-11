@@ -2,10 +2,12 @@
 import { Alert, AlertDescription } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
+import { Card } from './ui/card';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { Skeleton } from './ui/skeleton';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, Radio, X } from 'lucide-react';
+import Link from 'next/link';
 import { statusNames, type Status } from '../lib/echo/model';
 
 export class RequestProblem extends Error {
@@ -61,6 +63,31 @@ export function Loading(){
 }
 export function Empty({title,description,action}:{title:string;description?:string;action?:ReactNode}){
   return <div className="empty"><span className="empty-mark" aria-hidden>◇</span><h2>{title}</h2>{description&&<p>{description}</p>}{action}</div>;
+}
+export const authTagline='Give customer feedback a home.';
+export function AuthBrand({href}:{href?:string}){
+  const content=<><span className="brand-mark" aria-hidden><Radio size={22}/></span><span>Echo</span></>;
+  return href?<Link className="auth-brand" href={href} aria-label="Echo home">{content}</Link>:<div className="auth-brand">{content}</div>;
+}
+/** Sign-in, sign-up and reset: a full-screen dialog in the shared auth layout (brand, card, tagline). */
+export function AuthDialog({title,description,children,close}:{title:string;description:string;children:ReactNode;close:()=>void}){
+  const origin=useRef<HTMLElement|null>(null);
+  return <Dialog open onOpenChange={open=>{if(!open)close();}}>
+    <DialogContent showCloseButton={false} className="auth-dialog"
+      onOpenAutoFocus={()=>{if(document.activeElement instanceof HTMLElement)origin.current=document.activeElement;}}
+      onCloseAutoFocus={e=>{e.preventDefault();if(origin.current?.isConnected)origin.current.focus();}}>
+      <DialogClose asChild><Button className="auth-close" variant="ghost" size="icon" aria-label="Close dialog"><X/></Button></DialogClose>
+      <div className="auth-column">
+        <AuthBrand/>
+        <Card className="setup-card">
+          <DialogHeader className="auth-head"><DialogTitle asChild><h1>{title}</h1></DialogTitle>
+            <DialogDescription>{description}</DialogDescription></DialogHeader>
+          {children}
+        </Card>
+        <p className="auth-footer">{authTagline}</p>
+      </div>
+    </DialogContent>
+  </Dialog>;
 }
 export function Modal({title,description,children,close}:{title:string;description?:string;children:ReactNode;close:()=>void}){
   const origin=useRef<HTMLElement|null>(null);

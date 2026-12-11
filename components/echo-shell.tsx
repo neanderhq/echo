@@ -4,10 +4,10 @@ import { Input } from './ui/input';
 import { Label } from './ui/label';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState,type FormEvent } from 'react';
+import { useId,useState,type FormEvent } from 'react';
 import { Activity, ArrowUpRight, Bell, BookOpen, Compass, LayoutGrid, LogIn, LogOut, MessageCircle, Radio, Shield, Users } from 'lucide-react';
 import { manager,staff,type Board,type Notice,type Viewer } from '../lib/echo/model';
-import {day,Empty,initials,Loading,Modal,NoticeBox,send,useAction,useData} from './echo-ui';
+import {AuthDialog,day,Empty,initials,Loading,Modal,NoticeBox,send,useAction,useData} from './echo-ui';
 import {PostList,Roadmap} from './echo-lists';
 import {PostDetail} from './echo-post';
 import {ActivityPage,BoardsSettings,PeopleSettings} from './echo-settings';
@@ -32,20 +32,24 @@ function Authentication({base,close,refresh,workspace,board,verified,allowSignup
     if(data){refresh();close();}
   };
   function switchMode(next:typeof mode){action.setError('');setPassword('');setMode(next);}
-  return <Modal title={mode==='reset'?'Reset your password':signup?'Create an account':'Sign in to Echo'}
+  const passwordId=useId();
+  return <AuthDialog title={mode==='reset'?'Reset your password':signup?'Create an account':'Welcome back'}
     description={mode==='reset'?'We’ll send a link to reset your password.':signup?'Create a customer account to share feedback and vote.':'Sign in to vote, comment and follow updates.'} close={close}>
     {emailMode?<EmailLinkForm mode={emailMode} workspace={workspace} board={emailMode==='customer'?board:undefined}
       initialEmail={email} back={()=>switchMode('signin')}/>:<form className="form-stack" onSubmit={save}>
       {signup&&<Label>Full name<Input autoComplete="name" value={name} onChange={e=>setName(e.target.value)} maxLength={80} required/></Label>}
       <Label>Email<Input autoComplete="email" type="email" value={email} onChange={e=>setEmail(e.target.value)} required maxLength={254}/></Label>
-      <Label>Password<Input type="password" autoComplete={signup?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} minLength={signup?12:undefined} maxLength={128} required/></Label>
+      <div className="auth-field">
+        <div className="auth-label-row"><Label htmlFor={passwordId}>Password</Label>
+          {verified&&!signup&&<button className="auth-link" type="button" onClick={()=>switchMode('reset')}>Forgot your password?</button>}</div>
+        <Input id={passwordId} type="password" autoComplete={signup?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} minLength={signup?12:undefined} maxLength={128} required/>
+      </div>
       <NoticeBox error={action.error}/>
-      <Button disabled={action.pending}>{signup?'Create customer account':'Sign in'}</Button>
-      {verified&&!signup&&<Button variant="link" className="inline-action" type="button" onClick={()=>switchMode('reset')}>Forgot your password?</Button>}
-      {(allowSignup||signup)&&<Button variant="link" className="inline-action" type="button" onClick={()=>switchMode(signup?'signin':'signup')}>
-        {signup?'Already have an account? Sign in':'New to Echo? Create an account'}</Button>}
+      <Button className="auth-submit" disabled={action.pending}>{signup?'Create customer account':'Sign in'}</Button>
+      {(allowSignup||signup)&&<div className="auth-alt"><Button variant="secondary" type="button" onClick={()=>switchMode(signup?'signin':'signup')}>
+        {signup?'Already have an account? Sign in':'New to Echo? Create an account'}</Button></div>}
     </form>}
-  </Modal>;
+  </AuthDialog>;
 }
 function Brand({href,name}:{href:string;name?:string}){
   return <Link className="brand" href={href}><span className="brand-mark" aria-hidden><Radio size={20}/></span><span><strong>Echo</strong>{name&&<small>{name}</small>}<span className="sr-only"> feedback home</span></span></Link>;
