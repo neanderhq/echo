@@ -1,0 +1,14 @@
+name: Clone runtime pull request
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  packaging:
+    name: Pre-merge container
+    uses: neanderhq/starter-nextjs/.github/workflows/clone-runtime-pr.yml@84bc19eef1ac908d1ada44f58dc124a24f8e0ef0
+    with:
+      app_prefix: ECHO
+      migration_script: scripts/migrate.mjs
