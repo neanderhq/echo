@@ -157,7 +157,7 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await admin.page.keyboard.press('Escape');
     await guest.page.goto(origin+boardPath);
     await expect(guest.page.getByRole('heading',{name:'Feature requests'})).toBeVisible();
-    assert.match(await guest.page.locator('body').evaluate(el=>getComputedStyle(el).fontFamily),/^ui-sans-serif, system-ui/);
+    assert.match(await guest.page.locator('body').evaluate(el=>getComputedStyle(el).fontFamily),/^Inter, ui-sans-serif, system-ui/);
     await expect(guest.page.getByText('Share product ideas for Harbor Studio.')).toBeVisible();
     const oldSignup={name:'Unverified',email:'fake@customer.example',password};
     await api(guest.ctx,base+'/auth/signup',oldSignup,403);
