@@ -76,7 +76,7 @@ export async function checkBrowser(origin) {
     await expect(portal.getByRole('link',{name:'A calmer notifications inbox'})).toBeVisible();
     await capture(portal,'portal-desktop');
     await portal.getByRole('button',{name:'New post'}).click();
-    await expect(dialog(portal).getByRole('heading',{name:'Sign in to Echo'})).toBeVisible();
+    await expect(dialog(portal).getByRole('heading',{name:'Welcome back'})).toBeVisible();
     await portal.keyboard.press('Escape');
     await expect(portal.getByRole('button',{name:'New post'})).toBeFocused();
     await portal.getByRole('link',{name:'Roadmap',exact:true}).click();
