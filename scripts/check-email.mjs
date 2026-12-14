@@ -434,7 +434,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
         AND e.customer_reply=false
     `));
     const remaining=30-priorAdmissions;
-    assert.ok(remaining>1);
+    assert.ok(remaining>2);
     for(let i=1;i<remaining;i++){
       assert.equal((await status(admin,budgetPost,i%2?'review':'planned')).emailQueued,1);
     }
@@ -442,10 +442,22 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.equal((await addComment(admin,budgetPost,'The team is reviewing the feedback.')).emailQueued,1);
     assert.deepEqual(states(budgetPost),{queued:remaining});
 
+    const disabledAtCapacity=await mode('disable-schedule');
+    assert.equal(disabledAtCapacity.schedule.State,'DISABLED');
+    await mode('schedule-unavailable');
+    await restart();
+    await mode('normal');
+    assert.equal((await api(admin,'/email-delivery')).scheduled,false);
     const before=new Set((await api(author,'/notices')).map(notice=>notice.id));
     const body='The team will share the next update here.';
     const saved=await addComment(admin,budgetPost,body);
-    assert.equal(saved.emailQueued,0);
+    assert.ok(saved.id);
+    assert.deepEqual(saved,{id:saved.id,emailQueued:0});
+    await expect.poll(async()=>(await api(admin,'/email-delivery')).scheduled).toBe(true);
+    assert.equal((await mode('normal')).scheduleWrites,disabledAtCapacity.scheduleWrites+1);
+    assert.deepEqual(states(budgetPost),{queued:remaining});
+    check('a capped published update restores the schedule without admitting email');
+
     assert.equal((await status(admin,budgetPost,'complete')).emailQueued,0);
     const updated=await api(author,'/posts/'+budgetPost);
     assert.equal(updated.post.status,'complete');
@@ -473,6 +485,32 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.equal((await addComment(admin,budgetPost,'Here is the latest update from the team.')).emailQueued,1);
     assert.deepEqual(states(budgetPost),{queued:remaining,uncertain:1});
     check('older queued and sending staff email count until they reach a terminal state');
+
+    sql(`
+      WITH recent_jobs AS (
+        SELECT id,row_number() OVER (ORDER BY id) AS position FROM feedback_emails
+        WHERE post_id='${budgetPost}' AND state='queued' AND created_at>now()-interval '1 hour'
+        ORDER BY id LIMIT 2
+      )
+      UPDATE feedback_emails e SET state='failed',attempts=5,
+        created_at=CASE WHEN recent_jobs.position=1 THEN now()-interval '2 hours' ELSE e.created_at END
+      FROM recent_jobs WHERE e.id=recent_jobs.id;
+      INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,status,
+        preference_revision,customer_reply,state,attempts,created_at)
+      SELECT workspace_id,recipient_id,post_id,actor_id,event,'older-staff-failure',status,
+        preference_revision,false,'failed',5,now()-interval '3 hours'
+      FROM feedback_emails WHERE post_id='${budgetPost}' AND event='status' LIMIT 1;
+    `);
+    assert.deepEqual(states(budgetPost),{queued:remaining-2,uncertain:1,failed:3});
+    await api(admin,'/email-delivery',{});
+    assert.deepEqual(states(budgetPost),{queued:remaining,uncertain:1,failed:1});
+    assert.equal(sql(`
+      SELECT count(*) FROM feedback_emails
+      WHERE post_id='${budgetPost}' AND state='failed' AND created_at<now()-interval '1 hour'
+    `),'1');
+    await api(admin,'/email-delivery',{});
+    assert.deepEqual(states(budgetPost),{queued:remaining,uncertain:1,failed:1});
+    check('delivery retries use remaining staff capacity and preserve retries already counted');
 
     const foreignPost=(await foreignApi(voterElsewhere,'/posts',{
       board:foreignBoard,title:'Feedback from another workspace',body:'An update for the other workspace.',category:null,key:randomUUID(),

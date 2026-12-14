@@ -106,15 +106,14 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       if(uploadId) return upload(ctx,uploadId,body);
       return mutate?write(ctx,req,parts,body):read(ctx,parts,new URL(req.url).searchParams);
     });
-    if(result && 'emailQueued' in result) {
+    if(result && 'emailQueued' in result && 'staffEmailCapped' in result) {
       const {staffEmailCapped,...response}=result;
-      const queued=Number(response.emailQueued)>0;
-      const published=publishedEmailRuntime();
-      if(published && queued) after(async()=>{
-        if(!await ensureEmailSchedule()) console.error('Echo feedback email is queued while scheduling is unavailable.');
-      });
-      if(!published && (queued || staffEmailCapped) && mailEnabled()) after(async()=>{
-        await drainFeedbackEmail().catch(()=>console.error('Echo could not drain preview feedback email.'));
+      if(Number(response.emailQueued)>0 || staffEmailCapped===true) after(async()=>{
+        if(publishedEmailRuntime()) {
+          if(!await ensureEmailSchedule()) console.error('Echo feedback email is queued while scheduling is unavailable.');
+        } else if(mailEnabled()) {
+          await drainFeedbackEmail().catch(()=>console.error('Echo could not drain preview feedback email.'));
+        }
       });
       return Response.json(response,{headers});
     }

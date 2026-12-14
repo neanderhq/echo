@@ -201,6 +201,7 @@ try {
   await checkReplyBudget(selfServe,sql);
   await checkLegacyReplyBudget(selfServe,sql,legacyReply);
   check('customer reply email limits hold across senders, recipients, role changes, and concurrent comments');
+  check('legacy pending replies reserve staff capacity after upgrading');
   await startDatabase(previewDb);
   migrate(previewDb);
   const previewHost='127.0.0.1:'+await freePort();

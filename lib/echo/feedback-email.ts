@@ -55,12 +55,17 @@ const customerReplyBudget = `
       AND jobs.created_at>statement_timestamp()-interval '1 hour'
   )`;
 
-// Recent admissions and older pending jobs share the workspace budget.
+const staffEmail = "(jobs.event<>'reply' OR jobs.customer_reply IS FALSE)";
+const possibleStaffEmail = "(jobs.event<>'reply' OR jobs.customer_reply IS DISTINCT FROM true)";
+const recentEmail = "jobs.created_at>statement_timestamp()-interval '1 hour'";
+
+// Unclassified replies reserve capacity while pending, regardless of when they were admitted.
 const staffEmailBudget = `
     SELECT greatest(30-count(*),0) AS remaining
     FROM feedback_emails jobs
-    WHERE jobs.workspace_id=$1 AND (jobs.event<>'reply' OR jobs.customer_reply=false)
-      AND (jobs.created_at>statement_timestamp()-interval '1 hour' OR jobs.state IN ('queued','sending'))`;
+    WHERE jobs.workspace_id=$1
+      AND ((${staffEmail} AND ${recentEmail})
+        OR (${possibleStaffEmail} AND jobs.state IN ('queued','sending')))`;
 
 export async function enqueueFeedbackEmail(ctx: Context, post: string, event: Event, key: string,
   details: { comment?: string; status?: Status }) {
@@ -128,9 +133,19 @@ export async function unsubscribeFeedbackEmail(db:PoolClient, value:unknown) {
 
 export async function emailCounts(ctx: Context, retry = false) {
   insist(manager(requireUser(ctx).role));
+  // The retry request holds the workspace lock used for new admissions.
   if (retry) await ctx.db.query(`
+    WITH staff_budget AS (${staffEmailBudget}), failed AS (
+      SELECT jobs.id,jobs.created_at,
+        ${possibleStaffEmail} AND NOT (${staffEmail} AND ${recentEmail}) AS needs_capacity
+      FROM feedback_emails jobs WHERE jobs.workspace_id=$1 AND jobs.state='failed'
+    ), limited_retries AS (
+      SELECT id FROM failed WHERE needs_capacity
+      ORDER BY created_at,id LIMIT (SELECT remaining FROM staff_budget)
+    )
     UPDATE feedback_emails SET state='queued',attempts=0,due_at=now()
     WHERE workspace_id=$1 AND state='failed'
+      AND id IN (SELECT id FROM failed WHERE NOT needs_capacity UNION ALL SELECT id FROM limited_retries)
   `, [ctx.workspace.id]);
   return (await ctx.db.query<{state:string;count:number}>(`
     SELECT state,count(*)::int FROM feedback_emails WHERE workspace_id=$1 GROUP BY state
