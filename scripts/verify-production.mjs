@@ -165,7 +165,8 @@ try {
   assert.equal((await fetch(selfServe+'/api/ready')).status,503);
   await assertStartupReadiness(selfServe, 503);
   docker('rm','--force',onboardingApp);
-  const sql=statement=>docker('exec',onboardingDb,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
+  const databaseSql=(database,statement)=>docker('exec',database,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
+  const sql=statement=>databaseSql(onboardingDb,statement);
   const priorJournal=join(legacyMigrations,'prior-feedback-journal.json');
   const roleMigration=journal.entries.findIndex(entry=>entry.tag==='0003_feedback_reply_role');
   assert.ok(roleMigration>0);
@@ -200,6 +201,7 @@ try {
   await checkReplyBudget(selfServe,sql);
   await checkLegacyReplyBudget(selfServe,sql,legacyReply);
   check('customer reply email limits hold across senders, recipients, role changes, and concurrent comments');
+  check('legacy pending replies reserve staff capacity after upgrading');
   await startDatabase(previewDb);
   migrate(previewDb);
   const previewHost='127.0.0.1:'+await freePort();
@@ -208,7 +210,7 @@ try {
   docker('run','--detach','--name',previewApp,'--network',network,'--publish',previewHost+':8080',
     ...credentialsFor(previewDb),'--env','ECHO_APP_ORIGIN='+previewOrigin,...previewEnv,image);
   await waitReady(previewOrigin);
-  await checkPreviewEmail(previewOrigin,'http://'+mailboxHost,awsFixture,check);
+  await checkPreviewEmail(previewOrigin,'http://'+mailboxHost,awsFixture,check,statement=>databaseSql(previewDb,statement));
 
   const dbPort=await freePort(), devPort=await freePort();
   await startDatabase(bootstrapDb,dbPort);

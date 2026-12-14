@@ -108,11 +108,11 @@ export async function comment(ctx:Context,id:string,commentId:string|undefined,v
   `,[discussionPost,user.id,input.parent,input.body,input.internal,input.key??null,input.key?fingerprint:null]);
   if(!saved) throw new Error('Comment insert returned no record.');
   const event=input.parent?'reply':staff(user.role)?'announcement':null;
-  const emailQueued=!input.internal && event ?
-    await enqueueFeedbackEmail(ctx,post.id,event,saved.id,{comment:saved.id}) : 0;
+  const email=!input.internal && event ?
+    await enqueueFeedbackEmail(ctx,post.id,event,saved.id,{comment:saved.id}) : {emailQueued:0};
   if(!input.internal) await notify(ctx,post.id,'comment');
   if(staff(user.role)) await audit(ctx,input.internal?'Added internal note':'Added public comment',post.id);
-  return {...saved,emailQueued};
+  return {...saved,...email};
 }
 const triageInput=z.object({
   version,status:z.enum(statuses),priority:z.enum(priorities),owner:uuid.nullable(),category:uuid.nullable(),
@@ -138,11 +138,11 @@ export async function triage(ctx:Context,id:string,value:unknown) {
   `,[post.id,input.status,input.priority,input.owner,input.category,tags]);
   const statusChanged=post.status!==input.status;
   if(statusChanged) await notify(ctx,post.id,'status');
-  const emailQueued=statusChanged && input.notifyCustomers ?
-    await enqueueFeedbackEmail(ctx,post.id,'status',String(post.version+1),{status:input.status}) : 0;
+  const email=statusChanged && input.notifyCustomers ?
+    await enqueueFeedbackEmail(ctx,post.id,'status',String(post.version+1),{status:input.status}) : {emailQueued:0};
   if(input.owner && post.owner_id!==input.owner) await notify(ctx,post.id,'assignment',input.owner);
   await audit(ctx,'Updated feedback triage',post.id);
-  return {id:post.id,emailQueued};
+  return {id:post.id,...email};
 }
 
 const mergeInput=z.object({target:uuid,version,targetVersion:version}).strict();
