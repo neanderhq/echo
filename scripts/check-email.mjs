@@ -448,7 +448,10 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await restart();
     await mode('normal');
     assert.equal((await api(admin,'/email-delivery')).scheduled,false);
-    const before=new Set((await api(author,'/notices')).map(notice=>notice.id));
+    const before=(await api(author,'/notices')).filter(row=>row.post_id===budgetPost);
+    const beforeIds=new Set(before.map(notice=>notice.id));
+    const commentNotice=before.find(row=>row.event==='comment'&&!row.read_at);
+    assert.ok(commentNotice);
     const body='The team will share the next update here.';
     const saved=await addComment(admin,budgetPost,body);
     assert.ok(saved.id);
@@ -463,8 +466,8 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.equal(updated.post.status,'complete');
     assert.equal(updated.discussion.find(row=>row.id===saved.id)?.body,body);
     const notices=await api(author,'/notices');
-    assert.deepEqual(notices.filter(row=>row.post_id===budgetPost&&!before.has(row.id)).map(row=>row.event).sort(),
-      ['comment','status']);
+    assert.deepEqual(notices.filter(row=>row.post_id===budgetPost&&!beforeIds.has(row.id)).map(row=>row.event),['status']);
+    assert.deepEqual(notices.filter(row=>row.post_id===budgetPost&&row.event==='comment'),[commentNotice]);
     assert.deepEqual(states(budgetPost),{queued:remaining});
 
     sql(`

@@ -12,6 +12,7 @@ async function categoryOn(ctx: Context, board: string, category: string | null) 
 }
 type Event = 'status'|'comment'|'assignment';
 async function notify(ctx: Context, post: string, event: Event, recipient: string | null = null) {
+  // Write contexts hold the workspace row lock through commit, serializing the unread check and insert.
   await ctx.db.query(`
     INSERT INTO notifications(workspace_id,account_id,post_id,event)
     SELECT $1,m.account_id,p.id,$4
@@ -23,6 +24,11 @@ async function notify(ctx: Context, post: string, event: Event, recipient: strin
       AND CASE WHEN $4='assignment' THEN m.account_id=$5
         ELSE EXISTS(SELECT 1 FROM follows f JOIN posts related ON related.id=f.post_id
           WHERE (related.id=p.id OR related.merged_into=p.id) AND f.account_id=m.account_id) END
+      AND ($4<>'comment' OR NOT EXISTS(
+        SELECT 1 FROM notifications n JOIN posts related ON related.id=n.post_id
+        WHERE n.workspace_id=$1 AND n.account_id=m.account_id AND n.event='comment' AND n.read_at IS NULL
+          AND (related.id=p.id OR related.merged_into=p.id)
+      ))
   `,[ctx.workspace.id,post,requireUser(ctx).id,event,recipient]);
 }
 const createPostInput = z.object({

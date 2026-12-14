@@ -276,7 +276,15 @@ export async function checkFeedback(origin, onCase) {
   const follower=await c.get('notices');
   assert.equal(follower.filter(n=>n.post_id===id&&n.event==='comment').length,1);
   assert.equal(follower.filter(n=>n.post_id===id&&n.event==='status').length,5);
-  assert.equal((await m.get('notices')).filter(n=>n.post_id===id&&n.event==='assignment').length,1);
+  const followed=await create(m,b.id,'Discussion updates '+suffix);
+  const bodies=['The layout works for our team.','A short label would help.','Please include this in the release notes.'];
+  const saved=await Promise.all(bodies.map(body=>newcomer.post(`posts/${followed.id}/comments`,{body,parent:null,internal:false,key:randomUUID()})));
+  const {discussion}=await m.get('posts/'+followed.id);
+  assert.equal(discussion.length,bodies.length);
+  assert.deepEqual(saved.map(({id})=>discussion.find(row=>row.id===id)?.body),bodies);
+  const staffNotices=await m.get('notices');
+  assert.deepEqual(staffNotices.filter(n=>n.post_id===followed.id&&n.event==='comment').map(n=>n.read_at),[null]);
+  assert.equal(staffNotices.filter(n=>n.post_id===id&&n.event==='assignment').length,1);
   assert(!(await a.get('notices')).some(n=>n.post_id===id));
   const notice=follower.find(n=>n.post_id===id);
   await c.post('notices/'+notice.id,{});
