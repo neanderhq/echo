@@ -57,27 +57,36 @@ const customerReplyBudget = `
 
 // Recent admissions and older pending jobs share the workspace budget.
 const staffEmailBudget = `
-  ORDER BY account_id
-  LIMIT (
-    SELECT greatest(30-count(*),0)
+    SELECT greatest(30-count(*),0) AS remaining
     FROM feedback_emails jobs
     WHERE jobs.workspace_id=$1 AND (jobs.event<>'reply' OR jobs.customer_reply=false)
-      AND (jobs.created_at>statement_timestamp()-interval '1 hour' OR jobs.state IN ('queued','sending'))
-  )`;
+      AND (jobs.created_at>statement_timestamp()-interval '1 hour' OR jobs.state IN ('queued','sending'))`;
 
 export async function enqueueFeedbackEmail(ctx: Context, post: string, event: Event, key: string,
   details: { comment?: string; status?: Status }) {
   const actor = requireUser(ctx);
   const customerReply = actor.role==='customer' && event==='reply';
-  // The write transaction holds the workspace lock across the budget check and insert.
-  const result = await ctx.db.query(`
+  const parameters = [ctx.workspace.id,post,event,actor.id,details.comment??null,key,details.status??null,customerReply];
+  const recipients = recipientQuery('');
+  const insert = `
     INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,comment_id,status,preference_revision,customer_reply,created_at)
     SELECT $1,account_id,$2,$4,$3,$6,$5,$7,revision,$8::boolean,statement_timestamp()
-    FROM (${recipientQuery('')}) eligible
-    ${customerReply?customerReplyBudget:staffEmailBudget}
-    ON CONFLICT (post_id,event,event_key,recipient_id) DO NOTHING
-  `, [ctx.workspace.id,post,event,actor.id,details.comment??null,key,details.status??null,customerReply]);
-  return result.rowCount ?? 0;
+    FROM ${customerReply?`(${recipients}) eligible ${customerReplyBudget}`:
+      'eligible ORDER BY account_id LIMIT (SELECT remaining FROM staff_budget)'}
+    ON CONFLICT (post_id,event,event_key,recipient_id) DO NOTHING`;
+  // The write transaction holds the workspace lock across the budget check and insert.
+  if (customerReply) {
+    const result = await ctx.db.query(insert, parameters);
+    return {emailQueued:result.rowCount??0,staffEmailCapped:false};
+  }
+  const result = await one<{emailQueued:number;staffEmailCapped:boolean}>(ctx.db, `
+    WITH eligible AS (${recipients}), staff_budget AS (${staffEmailBudget}), admitted AS (${insert} RETURNING 1)
+    SELECT count(*)::int AS "emailQueued",
+      (SELECT remaining=0 FROM staff_budget) AND EXISTS (SELECT 1 FROM eligible) AS "staffEmailCapped"
+    FROM admitted
+  `, parameters);
+  if (!result) throw new Error('Feedback email admission returned no result.');
+  return result;
 }
 
 function available() {

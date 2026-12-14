@@ -455,6 +455,25 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
       ['comment','status']);
     assert.deepEqual(states(budgetPost),{queued:remaining});
 
+    sql(`
+      WITH older_jobs AS (
+        SELECT id,row_number() OVER (ORDER BY id) AS position FROM feedback_emails
+        WHERE post_id='${budgetPost}' ORDER BY id LIMIT 2
+      )
+      UPDATE feedback_emails e SET created_at=now()-interval '2 hours',
+        state=CASE WHEN older_jobs.position=1 THEN 'queued' ELSE 'sending' END,
+        claimed_at=CASE WHEN older_jobs.position=2 THEN now() END
+      FROM older_jobs WHERE e.id=older_jobs.id
+    `);
+    assert.deepEqual(states(budgetPost),{queued:remaining-1,sending:1});
+    assert.equal((await addComment(admin,budgetPost,'The team is still working on this.')).emailQueued,0);
+    assert.deepEqual(states(budgetPost),{queued:remaining-1,sending:1});
+
+    sql(`UPDATE feedback_emails SET state='uncertain' WHERE post_id='${budgetPost}' AND state='sending'`);
+    assert.equal((await addComment(admin,budgetPost,'Here is the latest update from the team.')).emailQueued,1);
+    assert.deepEqual(states(budgetPost),{queued:remaining,uncertain:1});
+    check('older queued and sending staff email count until they reach a terminal state');
+
     const foreignPost=(await foreignApi(voterElsewhere,'/posts',{
       board:foreignBoard,title:'Feedback from another workspace',body:'An update for the other workspace.',category:null,key:randomUUID(),
     })).id;
