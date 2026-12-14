@@ -249,10 +249,44 @@ export async function checkFeedback(origin, onCase) {
     await setTriage(a,id,{status});
     const cards=(await anon.get('roadmap?board='+b.id)).posts;
     assert.equal(cards.find(p=>p.id===id).status,status);
-    assert(cards.every(p=>p.board_id===b.id));
+    assert(cards.every(p=>p.board===b.name));
   }
   assert(!(await anon.get('roadmap')).posts.some(p=>[privatePost.id,unengaged.id].includes(p.id)));
   assert.equal((await anon.get('roadmap?board='+b.id+'&status=closed')).posts.length,0);
+
+  const roadmapTitle='Roadmap sample '+suffix;
+  const restrictedCard=await create(a,restricted.id,roadmapTitle+' partner');
+  await setTriage(a,restrictedCard.id,{status:'review'});
+  const roadmapCapacity=12;
+  const expectedCards={review:[],progress:[]};
+  for(const [status,ids] of Object.entries(expectedCards)){
+    for(let i=0;i<=roadmapCapacity;i++){
+      const post=await create(a,b.id,`${roadmapTitle} ${status} ${i}`);
+      await setTriage(a,post.id,{status});
+      ids.push(post.id);
+    }
+  }
+  const roadmapQuery='roadmap?'+new URLSearchParams({q:roadmapTitle});
+  const firstRoadmap=await anon.get(roadmapQuery);
+  const nextRoadmap=await anon.get(roadmapQuery+'&page=2');
+  assert.equal(firstRoadmap.pageSize,roadmapCapacity);
+  assert.equal(firstRoadmap.total,2*(roadmapCapacity+1));
+  assert.equal(firstRoadmap.posts.length,2*roadmapCapacity);
+  assert.equal(nextRoadmap.page,2);
+  assert.equal(nextRoadmap.posts.length,2);
+  const pagedCards=[...firstRoadmap.posts,...nextRoadmap.posts];
+  assert(!pagedCards.some(p=>p.id===restrictedCard.id));
+  for(const card of pagedCards){
+    assert.deepEqual(Object.keys(card).sort(),['board','id','status','title','voted','votes']);
+  }
+  for(const [status,ids] of Object.entries(expectedCards)){
+    const first=firstRoadmap.posts.filter(p=>p.status===status);
+    const next=nextRoadmap.posts.filter(p=>p.status===status);
+    assert.equal(first.length,roadmapCapacity);
+    assert.equal(next.length,1);
+    assert.deepEqual([...first,...next].map(p=>p.id).sort(),ids.sort());
+  }
+  await anon.get(`roadmap?board=${restricted.id}&page=2`,404);
   done('roadmap');
 
   const notes={title:'Shipping updates '+suffix,body:'**Shipping improvements**\n\n- A new tracking option is available.',kind:'new',labels:['Shipping'],posts:[id]};
