@@ -114,8 +114,9 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     const other=(await messages()).find(m=>m.To.some(a=>a.Address===email('outsider')));
     const otherToken=(await readMessage(other.ID)).Text.match(/#token=([\w-]{43})/)[1];
     await request(outsider.ctx,'/api/onboarding/complete',{token:otherToken,workspaceName:'Outside Mail',slug:foreignWorkspace,name:'Outside Member',password});
-    await request(outsider.ctx,'/api/echo/'+foreignWorkspace+'/boards',
-      {name:'Feature requests',slug:'feature-requests',audience:'public',description:''});
+    const foreignApi=(person,path,data)=>request(person.ctx,'/api/echo/'+foreignWorkspace+path,data);
+    const foreignBoard=(await foreignApi(outsider,'/boards',
+      {name:'Feature requests',slug:'feature-requests',audience:'public',description:''})).id;
     const voterElsewhere=await actor();
     const existingMailIds=new Set((await messages()).map(row=>row.ID));
     await request(voterElsewhere.ctx,'/api/onboarding/customer',{workspace:foreignWorkspace,board:'feature-requests',email:email('voter')},202);
@@ -425,6 +426,45 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await desktop.page.setViewportSize(size);
     await expect(emailFrame.getByRole('link',{name:'Unsubscribe from feedback emails'})).toBeVisible();
     await desktop.page.screenshot({path:resultDir+'feedback-email-mailbox-phone.png',animations:'disabled'});
+
+    const budgetPost=(await addPost(author,board,'Feedback update budget')).id;
+    const priorAdmissions=Number(sql(`
+      SELECT count(*) FROM feedback_emails e JOIN workspaces w ON w.id=e.workspace_id
+      WHERE w.slug='${workspace}' AND e.created_at>now()-interval '1 hour'
+        AND e.customer_reply=false
+    `));
+    const remaining=30-priorAdmissions;
+    assert.ok(remaining>1);
+    for(let i=1;i<remaining;i++){
+      assert.equal((await status(admin,budgetPost,i%2?'review':'planned')).emailQueued,1);
+    }
+    await interact(follower,budgetPost,'vote');
+    assert.equal((await addComment(admin,budgetPost,'The team is reviewing the feedback.')).emailQueued,1);
+    assert.deepEqual(states(budgetPost),{queued:remaining});
+
+    const before=new Set((await api(author,'/notices')).map(notice=>notice.id));
+    const body='The team will share the next update here.';
+    const saved=await addComment(admin,budgetPost,body);
+    assert.equal(saved.emailQueued,0);
+    assert.equal((await status(admin,budgetPost,'complete')).emailQueued,0);
+    const updated=await api(author,'/posts/'+budgetPost);
+    assert.equal(updated.post.status,'complete');
+    assert.equal(updated.discussion.find(row=>row.id===saved.id)?.body,body);
+    const notices=await api(author,'/notices');
+    assert.deepEqual(notices.filter(row=>row.post_id===budgetPost&&!before.has(row.id)).map(row=>row.event).sort(),
+      ['comment','status']);
+    assert.deepEqual(states(budgetPost),{queued:remaining});
+
+    const foreignPost=(await foreignApi(voterElsewhere,'/posts',{
+      board:foreignBoard,title:'Feedback from another workspace',body:'An update for the other workspace.',category:null,key:randomUUID(),
+    })).id;
+    assert.equal((await foreignApi(outsider,'/posts/'+foreignPost+'/comments',{
+      body:'The team has an update.',parent:null,internal:false,key:randomUUID(),
+    })).emailQueued,1);
+    assert.deepEqual(states(foreignPost),{queued:1});
+    for(let i=0;i<4&&states(foreignPost).queued;i++) await runSchedule();
+    assert.deepEqual(states(foreignPost),{accepted:1});
+    check('staff feedback email admissions stay bounded per workspace while product updates save');
     assert.deepEqual(errors,[]);
   } finally {
     await browser.close();

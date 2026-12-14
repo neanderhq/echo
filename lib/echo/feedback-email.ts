@@ -55,6 +55,16 @@ const customerReplyBudget = `
       AND jobs.created_at>statement_timestamp()-interval '1 hour'
   )`;
 
+// Recent admissions and older pending jobs share the workspace budget.
+const staffEmailBudget = `
+  ORDER BY account_id
+  LIMIT (
+    SELECT greatest(30-count(*),0)
+    FROM feedback_emails jobs
+    WHERE jobs.workspace_id=$1 AND (jobs.event<>'reply' OR jobs.customer_reply=false)
+      AND (jobs.created_at>statement_timestamp()-interval '1 hour' OR jobs.state IN ('queued','sending'))
+  )`;
+
 export async function enqueueFeedbackEmail(ctx: Context, post: string, event: Event, key: string,
   details: { comment?: string; status?: Status }) {
   const actor = requireUser(ctx);
@@ -64,7 +74,7 @@ export async function enqueueFeedbackEmail(ctx: Context, post: string, event: Ev
     INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,comment_id,status,preference_revision,customer_reply,created_at)
     SELECT $1,account_id,$2,$4,$3,$6,$5,$7,revision,$8::boolean,statement_timestamp()
     FROM (${recipientQuery('')}) eligible
-    ${customerReply?customerReplyBudget:''}
+    ${customerReply?customerReplyBudget:staffEmailBudget}
     ON CONFLICT (post_id,event,event_key,recipient_id) DO NOTHING
   `, [ctx.workspace.id,post,event,actor.id,details.comment??null,key,details.status??null,customerReply]);
   return result.rowCount ?? 0;
