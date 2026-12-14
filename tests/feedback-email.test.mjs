@@ -31,7 +31,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
     CREATE TABLE follows (post_id, account_id);
     CREATE TABLE comments (id DEFAULT (gen_random_uuid()), post_id, author_id, parent_id, body, internal,
       request_key, request_fingerprint);
-    CREATE TABLE notifications (workspace_id, account_id, post_id, event, read_at);
+    CREATE TABLE notifications (id PRIMARY KEY, workspace_id, account_id, post_id, event, read_at, created_at);
     CREATE TABLE feedback_emails (workspace_id, recipient_id, post_id, actor_id, event, event_key, comment_id,
       status, preference_revision, customer_reply, created_at, UNIQUE(post_id,event,event_key,recipient_id));
   `);

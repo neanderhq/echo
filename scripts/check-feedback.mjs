@@ -26,7 +26,7 @@ function client(origin, workspace='lumen') {
   };
 }
 
-export async function checkFeedback(origin, onCase) {
+export async function checkFeedback(origin, onCase, sql) {
   const a=client(origin), m=client(origin), c=client(origin), anon=client(origin), outside=client(origin,'northstar'), newcomer=client(origin);
   const suffix=randomUUID().slice(0,8);
   const create=(actor,board,title,extra={})=>actor.post('posts',{board,title,body:'Use this fictional feedback to verify product behavior and recovery.',category:null,key:randomUUID(),...extra});
@@ -277,14 +277,56 @@ export async function checkFeedback(origin, onCase) {
   assert.equal(follower.filter(n=>n.post_id===id&&n.event==='comment').length,1);
   assert.equal(follower.filter(n=>n.post_id===id&&n.event==='status').length,5);
   const followed=await create(m,b.id,'Discussion updates '+suffix);
+  const duplicate=await create(m,b.id,'Discussion duplicate '+suffix);
+  const addDiscussionComment=(post,body)=>newcomer.post(`posts/${post}/comments`,{body,parent:null,internal:false,key:randomUUID()});
+  await addDiscussionComment(duplicate.id,'This feedback concerns the duplicate.');
+  const commentNotices=async post=>(await m.get('notices')).filter(n=>n.post_id===post&&n.event==='comment');
+  const sourceNotices=await commentNotices(duplicate.id);
+  assert.deepEqual(sourceNotices.map(n=>n.read_at),[null]);
+  const [sourceNotice]=sourceNotices;
+  await a.post(`posts/${duplicate.id}/merge`,{
+    target:followed.id,version:await getVersion(duplicate.id),targetVersion:await getVersion(followed.id),
+  });
+  assert.deepEqual((await commentNotices(followed.id)).map(n=>n.id),[sourceNotice.id]);
   const bodies=['The layout works for our team.','A short label would help.','Please include this in the release notes.'];
-  const saved=await Promise.all(bodies.map(body=>newcomer.post(`posts/${followed.id}/comments`,{body,parent:null,internal:false,key:randomUUID()})));
+  const saved=await Promise.all(bodies.map(body=>addDiscussionComment(followed.id,body)));
+  const mergedDiscussion=await a.get('posts/'+followed.id+'?staff=1');
+  await a.post(`posts/${duplicate.id}/unmerge`,{
+    target:followed.id,version:mergedDiscussion.merged[0].version,targetVersion:mergedDiscussion.post.version,
+  });
   const {discussion}=await m.get('posts/'+followed.id);
   assert.equal(discussion.length,bodies.length);
   assert.deepEqual(saved.map(({id})=>discussion.find(row=>row.id===id)?.body),bodies);
   const staffNotices=await m.get('notices');
-  assert.deepEqual(staffNotices.filter(n=>n.post_id===followed.id&&n.event==='comment').map(n=>n.read_at),[null]);
+  const discussionNotices=staffNotices.filter(n=>n.post_id===followed.id&&n.event==='comment');
+  assert.deepEqual(discussionNotices.map(n=>n.read_at),[null]);
+  assert.deepEqual(await commentNotices(duplicate.id),[sourceNotice]);
   assert.equal(staffNotices.filter(n=>n.post_id===id&&n.event==='assignment').length,1);
+  const [discussionNotice]=discussionNotices;
+  sql(`
+    WITH older_notice AS (
+      UPDATE notifications SET created_at=now()-interval '2 days' WHERE id='${discussionNotice.id}'
+      RETURNING workspace_id,account_id,post_id
+    )
+    INSERT INTO notifications(workspace_id,account_id,post_id,event,created_at)
+    SELECT workspace_id,account_id,post_id,'status',now()-interval '1 day'
+    FROM older_notice CROSS JOIN generate_series(1,100)
+  `);
+  const fullInbox=await m.get('notices');
+  assert.equal(fullInbox.length,100);
+  assert(!fullInbox.some(n=>n.id===discussionNotice.id));
+  await addDiscussionComment(followed.id,'The latest update belongs in the inbox.');
+  const resurfacedInbox=await m.get('notices');
+  assert.equal(resurfacedInbox[0].id,discussionNotice.id);
+  assert.deepEqual(resurfacedInbox.filter(n=>n.post_id===followed.id&&n.event==='comment').map(n=>n.read_at),[null]);
+  sql(`DELETE FROM notifications WHERE post_id='${followed.id}' AND event='status'`);
+  await m.post('notices/'+discussionNotice.id,{});
+  assert((await commentNotices(followed.id)).find(n=>n.id===discussionNotice.id)?.read_at);
+  await addDiscussionComment(followed.id,'This update arrived after marking the notice read.');
+  const afterRead=await commentNotices(followed.id);
+  assert.equal(afterRead.length,2);
+  assert(afterRead.find(n=>n.id===discussionNotice.id)?.read_at);
+  assert.deepEqual(afterRead.filter(n=>n.id!==discussionNotice.id).map(n=>n.read_at),[null]);
   assert(!(await a.get('notices')).some(n=>n.post_id===id));
   const notice=follower.find(n=>n.post_id===id);
   await c.post('notices/'+notice.id,{});

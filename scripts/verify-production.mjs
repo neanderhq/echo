@@ -27,6 +27,7 @@ const credentialsFor=(database)=>['--env',`DATABASE_URL=postgresql://echo@${data
 const credentials=credentialsFor(db);
 const checks={};
 const docker=(...args)=>execFileSync('docker',args,{stdio:'pipe',encoding:'utf8'});
+const databaseSql=(database,statement)=>docker('exec',database,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
 const seed=()=>docker('run','--rm','--network',network,...credentials,'--env','ECHO_DEMO_PASSWORD='+demoPassword,'--entrypoint','node',image,'scripts/seed.mjs','--demo');
 // Match Publish: migrations run separately from the web image, with locked source.
 const migrate=(database=db,journalPath)=>docker('run','--rm','--network',network,...credentialsFor(database),
@@ -90,7 +91,7 @@ try {
   const homepage=await fetch(origin+'/');
   assert.equal(new URL(homepage.url).pathname,'/w/lumen');
   assert((await homepage.text()).includes('/_next/static/'));
-  const fixture=await checkFeedback(origin,check);
+  const fixture=await checkFeedback(origin,check,statement=>databaseSql(db,statement));
   const browser=await checkBrowser(origin);
   for(const test of ['public-phone','keyboard-public','staff-phone','keyboard-staff'])checks[test]='passed';
   assert.match(seed(),/Existing records preserved/);
@@ -165,7 +166,6 @@ try {
   assert.equal((await fetch(selfServe+'/api/ready')).status,503);
   await assertStartupReadiness(selfServe, 503);
   docker('rm','--force',onboardingApp);
-  const databaseSql=(database,statement)=>docker('exec',database,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
   const sql=statement=>databaseSql(onboardingDb,statement);
   const priorJournal=join(legacyMigrations,'prior-feedback-journal.json');
   const roleMigration=journal.entries.findIndex(entry=>entry.tag==='0003_feedback_reply_role');

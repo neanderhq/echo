@@ -467,7 +467,11 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.equal(updated.discussion.find(row=>row.id===saved.id)?.body,body);
     const notices=await api(author,'/notices');
     assert.deepEqual(notices.filter(row=>row.post_id===budgetPost&&!beforeIds.has(row.id)).map(row=>row.event),['status']);
-    assert.deepEqual(notices.filter(row=>row.post_id===budgetPost&&row.event==='comment'),[commentNotice]);
+    const commentNotices=notices.filter(row=>row.post_id===budgetPost&&row.event==='comment');
+    assert.equal(commentNotices.length,1);
+    assert.equal(commentNotices[0].id,commentNotice.id);
+    assert.equal(commentNotices[0].read_at,null);
+    assert(Date.parse(commentNotices[0].created_at)>Date.parse(commentNotice.created_at));
     assert.deepEqual(states(budgetPost),{queued:remaining});
 
     sql(`
