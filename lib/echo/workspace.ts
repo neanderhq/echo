@@ -253,10 +253,10 @@ export async function publishRelease(ctx:Context,id:string,value:unknown) {
   await audit(ctx,input.published?'Published release notes':'Returned release notes to draft',id);
   return {id};
 }
-export async function notices(ctx:Context,id?:string) {
+export async function notices(ctx:Context,id?:string,value?:unknown) {
   const viewer=requireUser(ctx);
   const rows=(await ctx.db.query<Notice>(`
-    SELECT n.id,p.id post_id,p.title,n.event,n.created_at,n.read_at FROM notifications n
+    SELECT n.id,p.id post_id,p.title,n.event,n.created_at,n.read_at,n.revision FROM notifications n
     JOIN posts original ON original.id=n.post_id JOIN posts p ON p.id=coalesce(original.merged_into,original.id)
     JOIN boards b ON b.id=p.board_id
     WHERE n.workspace_id=$1 AND n.account_id=$2 AND ${boardAccess} AND NOT p.archived
@@ -266,7 +266,11 @@ export async function notices(ctx:Context,id?:string) {
   if(!id) return rows;
   if(!rows.length) throw absent();
   await canonical(ctx,rows[0].post_id);
-  await ctx.db.query('UPDATE notifications SET read_at=coalesce(read_at,now()) WHERE id=$1 AND account_id=$2',[id,viewer.id]);
+  const {revision}=validate(z.object({revision:uuid}).strict(),value);
+  await ctx.db.query(`
+    UPDATE notifications SET read_at=coalesce(read_at,now())
+    WHERE id=$1 AND account_id=$2 AND workspace_id=$3 AND revision=$4
+  `,[id,viewer.id,ctx.workspace.id,revision]);
   return {id};
 }
 export async function activity(ctx:Context,params:URLSearchParams) {

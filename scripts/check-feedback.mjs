@@ -317,10 +317,15 @@ export async function checkFeedback(origin, onCase, sql) {
   assert(!fullInbox.some(n=>n.id===discussionNotice.id));
   await addDiscussionComment(followed.id,'The latest update belongs in the inbox.');
   const resurfacedInbox=await m.get('notices');
-  assert.equal(resurfacedInbox[0].id,discussionNotice.id);
+  const [resurfacedNotice]=resurfacedInbox;
+  assert.equal(resurfacedNotice.id,discussionNotice.id);
+  assert.notEqual(resurfacedNotice.revision,discussionNotice.revision);
   assert.deepEqual(resurfacedInbox.filter(n=>n.post_id===followed.id&&n.event==='comment').map(n=>n.read_at),[null]);
   sql(`DELETE FROM notifications WHERE post_id='${followed.id}' AND event='status'`);
-  await m.post('notices/'+discussionNotice.id,{});
+  await m.post('notices/'+discussionNotice.id,{},400);
+  await m.post('notices/'+discussionNotice.id,{revision:discussionNotice.revision});
+  assert.deepEqual(await commentNotices(followed.id),[resurfacedNotice]);
+  await m.post('notices/'+resurfacedNotice.id,{revision:resurfacedNotice.revision});
   assert((await commentNotices(followed.id)).find(n=>n.id===discussionNotice.id)?.read_at);
   await addDiscussionComment(followed.id,'This update arrived after marking the notice read.');
   const afterRead=await commentNotices(followed.id);
@@ -329,7 +334,7 @@ export async function checkFeedback(origin, onCase, sql) {
   assert.deepEqual(afterRead.filter(n=>n.id!==discussionNotice.id).map(n=>n.read_at),[null]);
   assert(!(await a.get('notices')).some(n=>n.post_id===id));
   const notice=follower.find(n=>n.post_id===id);
-  await c.post('notices/'+notice.id,{});
+  await c.post('notices/'+notice.id,{revision:notice.revision});
   assert((await c.get('notices')).find(n=>n.id===notice.id).read_at);
   await newcomer.post(`posts/${privatePost.id}/follow`,{active:true});
   await setTriage(m,privatePost.id,{status:'progress'});
@@ -338,7 +343,7 @@ export async function checkFeedback(origin, onCase, sql) {
   rb=(await a.get('')).boards.find(x=>x.id===restricted.id);
   await a.post(`boards/${rb.id}/grants`,{account:signed.viewer.id,active:false,version:rb.version});
   assert(!(await newcomer.get('notices')).some(n=>n.id===hidden.id));
-  await newcomer.post('notices/'+hidden.id,{},404);
+  await newcomer.post('notices/'+hidden.id,{revision:hidden.revision},404);
   await newcomer.get('files/'+secretFile.id,404);
   done('notifications');
 

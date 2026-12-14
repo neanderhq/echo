@@ -63,7 +63,9 @@ function Inbox({base,href,close,revision,refresh,viewer}:{base:string;href:strin
     <NoticeBox error={state?.error||action.error}/>
     {!state?<Loading/>:state.data?.length?<ul className="notifications">{state.data.map(n=><li key={n.id} className={n.read_at?'':'unread'}>
       <div><Link href={href+'/post/'+n.post_id} onClick={close}>{n.title}</Link><p>{n.event==='status'?'Status changed':n.event==='comment'?'New comment':'Assigned to you'} · {day(n.created_at)}</p></div>
-      {!n.read_at&&<Button variant="link" className="inline-action" disabled={action.pending} onClick={async()=>{if(await action.run(()=>send(base+'/notices/'+n.id)))refresh();}}>Mark read</Button>}
+      {!n.read_at&&<Button variant="link" className="inline-action" disabled={action.pending} onClick={async()=>{
+        if(await action.run(()=>send(base+'/notices/'+n.id,{revision:n.revision})))refresh();
+      }}>Mark read</Button>}
     </li>)}</ul>:!state.error&&<Empty title="You’re all caught up" description="Updates you can access will appear here."/>}
     {viewer.role==='customer'&&<FeedbackEmailPreference base={base}/>}
     {manager(viewer.role)&&<>

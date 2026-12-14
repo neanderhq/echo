@@ -72,7 +72,7 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
     if(id && action==='publication') return publishRelease(ctx,id,value);
   }
   if(resource==='invitations' && req.method==='POST' && id && action==='cancel' && !child) return cancelInvitation(ctx,id);
-  if(resource==='notices' && req.method==='POST' && id && !action) return notices(ctx,id);
+  if(resource==='notices' && req.method==='POST' && id && !action) return notices(ctx,id,value);
   if(resource==='files' && req.method==='DELETE' && id && !action) return file(ctx,id,true);
   throw absent();
 }

@@ -37,7 +37,7 @@ export type Release = {
   version: number; links: { id: string; title: string }[];
 };
 export type Member = Viewer & { email: string; active: boolean; version: number; pendingSignIn?: boolean; legacyCustomer?: boolean; scopedCustomer?: boolean; replacement?: {id:string;email:string}|null };
-export type Notice = { id: string; post_id: string; title: string; event: 'status' | 'comment' | 'assignment'; created_at: string; read_at: string | null };
+export type Notice = { id: string; post_id: string; title: string; event: 'status' | 'comment' | 'assignment'; created_at: string; read_at: string | null; revision: string };
 export type Activity = { id: string; actor: string; action: string; at: string; subject_id: string };
 export const staff = (role?: Role) => role === 'admin' || role === 'manager' || role === 'contributor';
 export const manager = (role?: Role) => role === 'admin' || role === 'manager';

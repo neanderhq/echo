@@ -15,6 +15,9 @@ export async function dependenciesReady() {
           ) AND EXISTS (
             SELECT 1 FROM pg_attribute
             WHERE attrelid=to_regclass('memberships') AND attname='pending_signin' AND NOT attisdropped
+          ) AND EXISTS (
+            SELECT 1 FROM pg_attribute
+            WHERE attrelid=to_regclass('notifications') AND attname='revision' AND NOT attisdropped
           )
       `));
     return Boolean(configured);

@@ -30,7 +30,7 @@ async function notify(ctx: Context, post: string, event: Event, recipient: strin
       AND CASE WHEN $4='assignment' THEN m.account_id=$5
         ELSE EXISTS(SELECT 1 FROM follows f JOIN posts related ON related.id=f.post_id
           WHERE (related.id=p.id OR related.merged_into=p.id) AND f.account_id=m.account_id) END
-    ON CONFLICT(id) DO UPDATE SET created_at=statement_timestamp()
+    ON CONFLICT(id) DO UPDATE SET created_at=statement_timestamp(),revision=gen_random_uuid()
   `,[ctx.workspace.id,post,requireUser(ctx).id,event,recipient]);
 }
 const createPostInput = z.object({
