@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { absent, one, Problem, validate, uuid, type Context } from './db';
-import { manager, pageSize, staff, statuses, type Board, type Post, type Comment, type Attachment } from './model';
+import { manager, pageSize, roadmapStatuses, staff, statuses, type Board, type Post, type Comment, type Attachment, type RoadmapCard, type RoadmapPage, type Status } from './model';
 
 export const boardAccess = `(b.audience='public' OR $3::boolean OR
   (b.audience='custom' AND EXISTS(SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=$2)))`;
@@ -45,22 +45,27 @@ const projection = `
   SELECT p.id,p.board_id,b.name AS board,b.slug AS board_slug,p.title,p.body,p.category_id,c.name AS category,
   p.status,p.created_at,p.status_at,a.name AS author,p.author_id,p.version,vote_info.votes,vote_info.voted,
   discussion.comments,EXISTS(SELECT 1 FROM follows f WHERE f.post_id=p.id AND f.account_id=$2) AS following`;
-const joins = `
-  FROM posts p JOIN boards b ON b.id=p.board_id JOIN accounts a ON a.id=p.author_id
-  LEFT JOIN accounts owner ON owner.id=p.owner_id LEFT JOIN categories c ON c.id=p.category_id
+const voteJoin = `
   CROSS JOIN LATERAL (
     WITH effective_votes AS (
       ${effectiveVotes}
     )
     SELECT count(*)::int votes, coalesce(bool_or(account_id=$2),false) voted FROM effective_votes
-  ) vote_info
+  ) vote_info`;
+const joins = `
+  FROM posts p JOIN boards b ON b.id=p.board_id JOIN accounts a ON a.id=p.author_id
+  LEFT JOIN accounts owner ON owner.id=p.owner_id LEFT JOIN categories c ON c.id=p.category_id
+  ${voteJoin}
   CROSS JOIN LATERAL (
     SELECT count(*)::int comments FROM comments co JOIN posts related ON co.post_id=related.id
     WHERE (related.id=p.id OR related.merged_into=p.id) AND NOT co.internal
   ) discussion`;
 const privateFields = ', p.archived,p.owner_id,owner.name AS owner,p.priority,p.tags';
 
-export async function listPosts(ctx: Context, params: URLSearchParams, mode: 'portal' | 'staff' | 'roadmap' | 'export' | 'release-options' = 'portal') {
+type PostListMode = 'portal' | 'staff' | 'export' | 'release-options';
+export function listPosts(ctx: Context, params: URLSearchParams, mode: 'roadmap'): Promise<RoadmapPage>;
+export function listPosts(ctx: Context, params: URLSearchParams, mode?: PostListMode): Promise<{posts:Post[];total:number;page:number;pageSize:number}>;
+export async function listPosts(ctx: Context, params: URLSearchParams, mode: PostListMode | 'roadmap' = 'portal') {
   const input = validate(search,Object.fromEntries(params));
   const staffView = mode === 'staff' || mode === 'export';
   if (staffView && !staff(ctx.viewer?.role)) throw new Problem(403,'Staff access is required.');
@@ -77,16 +82,34 @@ export async function listPosts(ctx: Context, params: URLSearchParams, mode: 'po
     AND ($5::uuid IS NULL OR p.board_id=$5) AND ($6::uuid IS NULL OR p.category_id=$6)
     AND ($7::text IS NULL OR p.status=$7)
     AND ($8='' OR strpos(lower(p.title),lower($8))>0 OR strpos(lower(p.body),lower($8))>0)` +
-    (mode === 'roadmap' ? " AND p.status IN ('review','planned','progress','complete')" : '') +
     (mode === 'release-options' ? " AND b.audience='public'" : '');
   const args = [...visibility(ctx),input.archived==='1',input.board??null,input.category??null,input.status??null,input.q];
+  if (mode === 'roadmap') {
+    const roadmapArgs = [...args,roadmapStatuses];
+    const totals = (await ctx.db.query<{status:Status;total:number}>(`
+      SELECT p.status,count(*)::int total FROM posts p JOIN boards b ON b.id=p.board_id
+      ${where} AND p.status=ANY($9::text[]) GROUP BY p.status
+    `, roadmapArgs)).rows;
+    const posts = (await ctx.db.query<RoadmapCard>(`
+      SELECT p.id,p.title,p.board,p.status,vote_info.votes,vote_info.voted
+      FROM unnest($9::text[]) AS column_status(status)
+      CROSS JOIN LATERAL (
+        SELECT p.id,p.title,b.name AS board,p.status,p.status_at FROM posts p JOIN boards b ON b.id=p.board_id
+        ${where} AND p.status=column_status.status
+        ORDER BY p.status_at DESC,p.id LIMIT $10 OFFSET $11
+      ) p
+      ${voteJoin}
+      ORDER BY p.status_at DESC,p.id
+    `, [...roadmapArgs,pageSize,(input.page-1)*pageSize])).rows;
+    return { posts,total:totals.reduce((sum,row)=>sum+row.total,0),page:input.page,pageSize,
+      statusTotals:Object.fromEntries(totals.map(row=>[row.status,row.total])) };
+  }
   const total = await one<{ total: number }>(ctx.db, `
     SELECT count(*)::int total FROM posts p JOIN boards b ON b.id=p.board_id ${where}
   `, args);
   if (mode === 'export' && (total?.total ?? 0) > 25000) throw new Problem(422,'Narrow your filters to 25,000 rows or fewer before exporting.');
-  const page = mode === 'portal' || mode === 'staff' || mode === 'release-options';
-  const rows = (await ctx.db.query<Post>(projection+(staffView?privateFields:'')+joins+where+
-    (mode==='roadmap'?' ORDER BY p.status_at DESC,p.id':` ORDER BY ${orderBy[input.sort]}`)+
+  const page = mode !== 'export';
+  const rows = (await ctx.db.query<Post>(projection+(staffView?privateFields:'')+joins+where+` ORDER BY ${orderBy[input.sort]}`+
     (page?' LIMIT $9 OFFSET $10':''),
     page?[...args,pageSize,(input.page-1)*pageSize]:args)).rows;
   return { posts:rows,total:total?.total??0,page:input.page,pageSize };
