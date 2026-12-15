@@ -14,7 +14,7 @@ import { api,day,initials,Loading,Modal,NoticeBox,RequestProblem,send,splitWords
 import { Vote } from './echo-lists';
 
 type DetailPages={discussion:Comment[];attachments:Attachment[];discussionAfter:string|null;attachmentsAfter:string|null};
-type Detail=DetailPages&{post:Post;merged:{id:string;title:string;version:number}[];canArchive:boolean;canManage:boolean};
+export type Detail=DetailPages&{post:Post;merged:{id:string;title:string;version:number}[];canArchive:boolean;canManage:boolean};
 type Shared={base:string;href:string;boards:Board[];viewer:Viewer|null;revision:number;refresh:()=>void;signIn:()=>void};
 
 type EmailResult = {id:string;emailQueued?:number};
@@ -209,9 +209,9 @@ function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:
     <NoticeBox error={action.error} message={action.message}/>
   </section>;
 }
-export function PostDetail({id,staffView,base,href,boards,viewer,revision,refresh,signIn,openPost}:Shared&{id:string;staffView:boolean;openPost:(id:string)=>void}){
+export function PostDetail({id,staffView,base,href,boards,viewer,detail,refresh,signIn,openPost}:Shared&{detail?:{data?:Detail;error?:string};id:string;staffView:boolean;openPost:(id:string)=>void}){
   const url=base+'/posts/'+id;
-  const {data,error}=useData<Detail>(url+(staffView?'?staff=1':''),revision)??{};
+  const {data,error}=detail??{};
   const [dialog,setDialog]=useState<'triage'|'merge'|'archive'|null>(null);
   const [undo,setUndo]=useState<{id:string;title:string;version:number}>();
   const [triageMessage,setTriageMessage]=useState('');

@@ -6,7 +6,7 @@ import { Label } from './ui/label';
 import { Choice, ChoiceGroup, ChoiceItem } from './echo-choice';
 import Link from 'next/link';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowUpRight, ChevronUp, Download, Filter, Globe, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronUp, Download, Filter, Globe, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck } from 'lucide-react';
 import { roadmapStatuses,statuses,statusNames, type Board, type Post, type RoadmapPage, type Viewer } from '../lib/echo/model';
 import { day,Empty,Loading,Modal,NoticeBox,PageNav,send,StatusPill,useAction,useData } from './echo-ui';
 
@@ -56,7 +56,7 @@ export function Vote({post,base,viewer,signIn,refresh}:{post:Pick<Post,'id'|'tit
   return <div className="vote-wrap"><Button variant="outline" className={`vote ${post.voted?'voted':''}`} type="button" disabled={action.pending}
     aria-pressed={post.voted} aria-label={`${post.voted?'Remove vote':'Vote'} for ${post.title}, ${post.votes} votes`}
     onClick={async()=>{if(!viewer){signIn();return;}const result=await action.run(()=>send(base+'/posts/'+post.id+'/vote',{active:!post.voted}));if(result)refresh();}}>
-    <ChevronUp size={17}/><span>{post.votes}</span></Button>
+    {post.voted?<Check aria-hidden size={17}/>:<ChevronUp aria-hidden size={17}/>}<span>{post.votes}</span></Button>
     {action.error&&<span className="vote-error" role="alert">{action.error}</span>}</div>;
 }
 export function PostList({base,href,boards,viewer,staffView,revision,refresh,signIn,openPost,initialBoard,navigateBoard}:{
