@@ -12,17 +12,28 @@ async function categoryOn(ctx: Context, board: string, category: string | null) 
 }
 type Event = 'status'|'comment'|'assignment';
 async function notify(ctx: Context, post: string, event: Event, recipient: string | null = null) {
+  // Workspace writes serialize this replacement with merges and Mark read.
+  // A fresh ID keeps acknowledgments for the superseded notice harmless.
   await ctx.db.query(`
-    INSERT INTO notifications(workspace_id,account_id,post_id,event)
-    SELECT $1,m.account_id,p.id,$4
-    FROM posts p JOIN boards b ON b.id=p.board_id
-    JOIN memberships m ON m.workspace_id=p.workspace_id
-    WHERE p.id=$2 AND p.workspace_id=$1 AND m.active AND m.account_id<>$3
-      AND (b.audience='public' OR m.role<>'customer' OR
-          (b.audience='custom' AND EXISTS(SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=m.account_id)))
-      AND CASE WHEN $4='assignment' THEN m.account_id=$5
-        ELSE EXISTS(SELECT 1 FROM follows f JOIN posts related ON related.id=f.post_id
-          WHERE (related.id=p.id OR related.merged_into=p.id) AND f.account_id=m.account_id) END
+    WITH recipients AS (
+      SELECT m.account_id,p.id AS post_id
+      FROM posts p JOIN boards b ON b.id=p.board_id
+      JOIN memberships m ON m.workspace_id=p.workspace_id
+      WHERE p.id=$2 AND p.workspace_id=$1 AND m.active AND m.account_id<>$3
+        AND (b.audience='public' OR m.role<>'customer' OR
+            (b.audience='custom' AND EXISTS(SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=m.account_id)))
+        AND CASE WHEN $4='assignment' THEN m.account_id=$5
+          ELSE EXISTS(SELECT 1 FROM follows f JOIN posts related ON related.id=f.post_id
+            WHERE (related.id=p.id OR related.merged_into=p.id) AND f.account_id=m.account_id) END
+    ), superseded AS (
+      DELETE FROM notifications n USING recipients r, posts original
+      WHERE $4='comment' AND n.event='comment' AND n.read_at IS NULL
+        AND n.workspace_id=$1 AND n.account_id=r.account_id AND n.post_id=original.id
+        AND (original.id=r.post_id OR original.merged_into=r.post_id)
+    )
+    INSERT INTO notifications(workspace_id,account_id,post_id,event,created_at)
+    SELECT $1,account_id,post_id,$4,CASE WHEN $4='comment' THEN statement_timestamp() ELSE now() END
+    FROM recipients
   `,[ctx.workspace.id,post,requireUser(ctx).id,event,recipient]);
 }
 const createPostInput = z.object({
@@ -159,6 +170,17 @@ export async function merge(ctx:Context,id:string,value:unknown,undo=false) {
   }
   await ctx.db.query('UPDATE posts SET merged_into=$2,version=version+1 WHERE id=$1',[source.id,undo?null:target.id]);
   await ctx.db.query('UPDATE posts SET version=version+1 WHERE id=$1',[target.id]);
+  if (!undo) {
+    await ctx.db.query(`
+      WITH ranked AS (
+        SELECT n.id, row_number() OVER (PARTITION BY n.account_id ORDER BY n.created_at DESC,n.id) AS position
+        FROM notifications n JOIN posts p ON p.id=n.post_id
+        WHERE n.workspace_id=$1 AND n.event='comment' AND n.read_at IS NULL
+          AND (p.id=$2 OR p.merged_into=$2)
+      )
+      DELETE FROM notifications n USING ranked r WHERE n.id=r.id AND r.position>1
+    `,[ctx.workspace.id,target.id]);
+  }
   if (undo && !await one(ctx.db,'SELECT 1 FROM posts WHERE merged_into=$1 LIMIT 1',[target.id])) {
     await ctx.db.query('DELETE FROM merge_ballots WHERE post_id=$1',[target.id]);
   }
