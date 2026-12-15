@@ -5,10 +5,14 @@ import { test } from 'node:test';
 import { SESv2Client } from '@aws-sdk/client-sesv2';
 
 const echo = new URL('../lib/echo/', import.meta.url).href;
+const onboardingRoute = new URL('../app/api/onboarding/[operation]/route.ts', import.meta.url).href;
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
     // Echo's relative TypeScript imports are resolved by Next.js in production.
     if (context.parentURL?.startsWith(echo) && /^\.\/[\w-]+$/.test(specifier)) {
+      return nextResolve(specifier + '.ts', context);
+    }
+    if (context.parentURL === onboardingRoute && specifier.startsWith('../../../../lib/echo/')) {
       return nextResolve(specifier + '.ts', context);
     }
     return nextResolve(specifier, context);
@@ -23,10 +27,12 @@ const hooks = registerHooks({
 });
 const { invite, requestLink } = await import('../lib/echo/onboarding.ts');
 const { digest } = await import('../lib/echo/auth.ts');
+const { POST } = await import(onboardingRoute);
 hooks.deregister();
 
 function setup(t) {
   const sessions = new Map();
+  const verifiedMembers = new Map();
   const env = {
     DATABASE_URL: 'postgresql://fixture.invalid/echo',
     ECHO_APP_ORIGIN: 'https://echo.example',
@@ -52,7 +58,7 @@ function setup(t) {
   let linkInsertAttempts = 0;
   const tokens = [];
   const sent = [];
-  t.mock.method(SESv2Client.prototype, 'send', async command => {
+  const sendEmail = t.mock.method(SESv2Client.prototype, 'send', async command => {
     sent.push(...command.input.Destination.ToAddresses);
     return { MessageId: 'fixture' };
   });
@@ -90,6 +96,11 @@ function setup(t) {
             const account = sessions.get(args.find(arg => sessions.has(arg)));
             assert.ok(account, 'Expected a fixture admin session');
             return { rows: [{ id: account, role: 'admin' }] };
+          } else if (statement.startsWith('SELECT w.id FROM workspaces w JOIN memberships')) {
+            assert.match(statement, /a.email_verified_at IS NOT NULL/);
+            assert.match(statement, /m.active OR m.pending_signin/);
+            const [workspace, email] = args;
+            return { rows: verifiedMembers.get(email) === workspace ? [{ id: workspace }] : [] };
           } else if (statement.startsWith('INSERT INTO onboarding_attempts')) {
             const [key, max] = args;
             assert.match(statement, /ON CONFLICT\(key\) DO UPDATE SET/);
@@ -192,7 +203,11 @@ function setup(t) {
     return counters.get(digest(key))?.count;
   }
 
-  return { submit, verify, fill, assertBlocked, assertIssued, overlapAtRollover, count };
+  function seedQuota(key, count) {
+    counters.set(digest(key), { count, expiresAt: clock + windowMs });
+  }
+
+  return { submit, verify, fill, assertBlocked, assertIssued, overlapAtRollover, count, seedQuota, verifiedMembers, tokens, sent, sendEmail };
 }
 
 test('concurrent invitations roll over exhausted budgets and each issue once', { timeout: 5000 }, async t => {
@@ -266,4 +281,53 @@ test('invitations and public verification each have a recipient budget', async t
   await assertBlocked(() => verify(verifiedFirst));
   await submit('harbor', verifiedFirst);
   assertIssued();
+});
+
+test('recovery delivers from the same source after signup and rejected resets reach their quotas', async t => {
+  const { count, seedQuota, verifiedMembers, tokens, sent, sendEmail } = setup(t);
+  const email = 'member@example.com';
+  const workspace = 'harbor';
+  verifiedMembers.set(email, workspace);
+  seedQuota('public-mail', 300);
+  seedQuota('mail:' + email, 5);
+  seedQuota('reset-rejected', 299);
+
+  const origin = process.env.ECHO_APP_ORIGIN;
+  const headers = { 'content-type': 'application/json', origin, 'x-forwarded-for': '192.0.2.10' };
+  async function post(operation, body) {
+    const request = new Request(`${origin}/api/onboarding/${operation}`, {
+      method: 'POST', headers, body: JSON.stringify(body),
+    });
+    return POST(request, { params: Promise.resolve({ operation }) });
+  }
+  async function assertAccepted(workspace, address = email) {
+    const response = await post('reset', { workspace, email: address });
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json(), { accepted: true });
+  }
+
+  assert.equal((await post('company', { email })).status, 429);
+  assert.equal((await post('customer', { workspace, email })).status, 429);
+  await assertAccepted('other-workspace');
+  await assertAccepted(workspace, 'unknown@example.com');
+  assert.equal(count('reset-rejected'), 300);
+  assert.equal(count('reset-mail'), undefined);
+  assert.equal(count('reset-recipient:' + email), undefined);
+  assert.deepEqual(tokens, []);
+  assert.deepEqual(sent, []);
+
+  await assertAccepted(workspace);
+  assert.deepEqual(tokens, [email]);
+  assert.deepEqual(sent, [email]);
+  const message = sendEmail.mock.calls[0].arguments[0].input.Content.Simple;
+  assert.equal(message.Subject.Data, 'Reset your Echo password');
+  assert.match(message.Body.Text.Data, /\/join#token=[\w-]{43}\n/);
+  assert.equal(count('reset-mail'), 1);
+  assert.equal(count('reset-recipient:' + email), 1);
+
+  seedQuota('reset-recipient:' + email, 5);
+  await assertAccepted(workspace);
+  assert.deepEqual(tokens, [email]);
+  assert.deepEqual(sent, [email]);
+  assert.equal(count('reset-mail'), 1);
 });
