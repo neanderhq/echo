@@ -19,6 +19,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
   using database = new DatabaseSync(':memory:');
   database.function('gen_random_uuid', () => randomUUID());
   database.function('statement_timestamp', () => 7200);
+  database.function('now', () => 7200);
   database.exec(`
     CREATE TABLE boards (id, workspace_id, audience);
     CREATE TABLE board_grants (board_id, account_id);
@@ -31,7 +32,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
     CREATE TABLE follows (post_id, account_id);
     CREATE TABLE comments (id DEFAULT (gen_random_uuid()), post_id, author_id, parent_id, body, internal,
       request_key, request_fingerprint);
-    CREATE TABLE notifications (workspace_id, account_id, post_id, event);
+    CREATE TABLE notifications (id DEFAULT (gen_random_uuid()), workspace_id, account_id, post_id, event, created_at, read_at);
     CREATE TABLE feedback_emails (workspace_id, recipient_id, post_id, actor_id, event, event_key, comment_id,
       status, preference_revision, customer_reply, created_at, UNIQUE(post_id,event,event_key,recipient_id));
   `);
@@ -83,17 +84,21 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
   const primary = addWorkspace(), other = addWorkspace();
   const first = addDiscussion(primary);
   assert.equal((await reply(primary, first, 'First reply')).emailQueued, 1);
+  const unread = database.prepare("SELECT id FROM notifications WHERE post_id=? AND event='comment' AND read_at IS NULL");
+  const initialNotice = unread.get(first.post).id;
   assert.equal((await reply(primary, first, 'Follow-up reply')).emailQueued, 0);
+  assert.equal(unread.all(first.post).length, 1);
+  assert.notEqual(unread.get(first.post).id, initialNotice);
   for (const expected of [1, 1, 0]) {
     assert.equal((await reply(primary, addDiscussion(primary), 'Reply in another discussion')).emailQueued, expected);
   }
   assert.equal((await reply(other, addDiscussion(other), 'Reply in another workspace')).emailQueued, 1);
-  for (const [fixture, emails, replies] of [[primary, 3, 5], [other, 1, 1]]) {
+  for (const [fixture, emails, replies, discussions] of [[primary, 3, 5, 4], [other, 1, 1, 1]]) {
     const id = fixture.ctx.workspace.id;
     assert.equal(database.prepare('SELECT count(*) AS total FROM feedback_emails WHERE workspace_id=?').get(id).total, emails);
     assert.equal(database.prepare(`SELECT count(*) AS total FROM comments c JOIN posts p ON p.id=c.post_id
       WHERE p.workspace_id=? AND c.author_id=? AND c.parent_id IS NOT NULL`).get(id, viewer.id).total, replies);
-    assert.equal(database.prepare("SELECT count(*) AS total FROM notifications WHERE workspace_id=? AND account_id=? AND event='comment'")
-      .get(id, recipient).total, replies);
+    assert.equal(database.prepare(`SELECT count(*) AS total FROM notifications
+      WHERE workspace_id=? AND account_id=? AND event='comment' AND read_at IS NULL`).get(id, recipient).total, discussions);
   }
 });

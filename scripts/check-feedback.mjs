@@ -332,7 +332,7 @@ export async function checkFeedback(origin, onCase, sql) {
   assert.ok(assignment);
   const discussionPost=await create(m,b.id,'Discussion notifications '+suffix);
   const duplicate=await create(m,b.id,'Duplicate discussion notifications '+suffix);
-  const addDiscussionComment=(post,body)=>newcomer.post(`posts/${post}/comments`,{body,parent:null,internal:false,key:randomUUID()});
+  const addDiscussionComment=(post,body,parent=null)=>newcomer.post(`posts/${post}/comments`,{body,parent,internal:false,key:randomUUID()});
   const original=await addDiscussionComment(discussionPost.id,'The main discussion has a new update.');
   const duplicateComment=await addDiscussionComment(duplicate.id,'The duplicate has a related update.');
   const unread=(inbox,post)=>inbox.filter(n=>n.post_id===post&&n.event==='comment'&&!n.read_at);
@@ -355,35 +355,49 @@ export async function checkFeedback(origin, onCase, sql) {
 
   const bodies=['The layout works for our team.','A short label would help.','Please include this in the release notes.'];
   const saved=await Promise.all(bodies.map(body=>addDiscussionComment(discussionPost.id,body)));
+  const duplicateReply=await addDiscussionComment(discussionPost.id,'A reply to the original duplicate.',duplicateComment.id);
   const mergedDiscussion=await m.get(`posts/${discussionPost.id}?staff=1`);
   assert.deepEqual(new Set(mergedDiscussion.discussion.map(row=>row.id)),
-    new Set([original.id,duplicateComment.id,...saved.map(row=>row.id)]));
+    new Set([original.id,duplicateComment.id,duplicateReply.id,...saved.map(row=>row.id)]));
   assert.deepEqual(saved.map(row=>mergedDiscussion.discussion.find(comment=>comment.id===row.id)?.body),bodies);
   const refreshed=await m.get('notices');
   assert(refreshed.some(n=>n.id===assignment.id));
   const refreshedNotices=unread(refreshed,discussionPost.id);
   assert.equal(refreshedNotices.length,1);
   const [currentNotice]=refreshedNotices;
-  assert.equal(sql(`SELECT count(*) FROM notifications n JOIN notifications a ON a.id='${assignment.id}'
+  assert.deepEqual(sql(`SELECT n.post_id FROM notifications n JOIN notifications a ON a.id='${assignment.id}'
     WHERE n.workspace_id=a.workspace_id AND n.account_id=a.account_id AND n.event='comment'
-      AND n.read_at IS NULL AND n.post_id IN ('${discussionPost.id}','${duplicate.id}')`).trim(),'1');
+      AND n.read_at IS NULL AND n.post_id IN ('${discussionPost.id}','${duplicate.id}')`).trim().split('\n').sort(),
+    [discussionPost.id,duplicate.id].sort());
   assert.notEqual(currentNotice.id,oldNotice.id);
   await m.post(`notices/${oldNotice.id}`,{},404);
+  assert.deepEqual(unread(await m.get('notices'),discussionPost.id),[currentNotice]);
+  sql(`DELETE FROM notifications WHERE post_id='${assigned.id}' AND event='status'`);
+  const unmerge=async()=>a.post(`posts/${duplicate.id}/unmerge`,await mergeVersions());
+  await unmerge();
+  const split=await m.get('notices');
+  assert.equal(unread(split,discussionPost.id).length,1);
+  assert.deepEqual(unread(split,duplicate.id).map(n=>n.id),[currentNotice.id]);
+  assert.deepEqual(new Set((await m.get(`posts/${duplicate.id}`)).discussion.map(row=>row.id)),
+    new Set([duplicateComment.id,duplicateReply.id]));
+  assert.deepEqual(new Set((await m.get(`posts/${discussionPost.id}`)).discussion.map(row=>row.id)),
+    new Set([original.id,...saved.map(row=>row.id)]));
+  await a.post(`posts/${duplicate.id}/merge`,await mergeVersions());
+  assert.deepEqual(unread(await m.get('notices'),discussionPost.id),[currentNotice]);
+  await m.post(`notices/${unread(split,discussionPost.id)[0].id}`,{},404);
   assert.deepEqual(unread(await m.get('notices'),discussionPost.id),[currentNotice]);
   await m.post(`notices/${currentNotice.id}`,{});
   const acknowledged=await m.get('notices');
   assert(acknowledged.find(n=>n.id===currentNotice.id)?.read_at);
   assert.equal(unread(acknowledged,discussionPost.id).length,0);
-  sql(`DELETE FROM notifications WHERE post_id='${assigned.id}' AND event='status'`);
   await addDiscussionComment(discussionPost.id,'An update after reading the discussion.');
   const afterRead=await m.get('notices');
   assert(afterRead.find(n=>n.id===currentNotice.id)?.read_at);
   assert.equal(unread(afterRead,discussionPost.id).length,1);
-  await a.post(`posts/${duplicate.id}/unmerge`,{
-    target:discussionPost.id,version:mergedDiscussion.merged[0].version,targetVersion:mergedDiscussion.post.version,
-  });
-  assert.deepEqual((await m.get(`posts/${duplicate.id}`)).discussion.map(row=>row.id),[duplicateComment.id]);
-  assert(!(await m.get(`posts/${discussionPost.id}`)).discussion.some(row=>row.id===duplicateComment.id));
+  await unmerge();
+  const splitAfterRead=await m.get('notices');
+  assert.equal(unread(splitAfterRead,discussionPost.id).length,1);
+  assert.equal(unread(splitAfterRead,duplicate.id).length,0);
   done('merged comment notices stay bounded and preserve assignment visibility');
 
   assert.equal((await a.get('members')).total,200);

@@ -94,6 +94,7 @@ try {
     docker('exec',db,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement));
   const browser=await checkBrowser(origin);
   for(const test of ['public-phone','keyboard-public','staff-phone','keyboard-staff'])checks[test]='passed';
+  checks['inbox refreshes after a stale acknowledgment']='passed';
   assert.match(seed(),/Existing records preserved/);
   docker('restart',app);
   await waitReady(origin);

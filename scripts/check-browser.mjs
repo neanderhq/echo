@@ -123,7 +123,6 @@ export async function checkBrowser(origin) {
     await capture(customer,'phone-feedback');
     console.log('PASS public-phone');
     const phonePostURL=customer.url();
-    await customerContext.close();
 
     const kbPublic=await browser.newContext({viewport:desktop});
     const keyboard=await kbPublic.newPage();
@@ -167,6 +166,50 @@ export async function checkBrowser(origin) {
     await expect(staff.getByRole('heading',{name:'Feedback inbox'})).toBeVisible();
     await checkWidth(staff);
     const postId=phonePostURL.split('/').at(-1);
+    const noticesURL=origin+'/api/echo/lumen/notices';
+    const commentOnPhonePost=async body=>{
+      const response=await staff.request.post(origin+`/api/echo/lumen/posts/${postId}/comments`,{
+        headers:{Origin:origin},data:{body,parent:null,internal:false},
+      });
+      await expect(response).toBeOK();
+    };
+    const isInboxResponse=response=>response.url()===noticesURL&&response.request().method()==='GET';
+    const unreadComment=notices=>notices.find(n=>n.post_id===postId&&n.event==='comment'&&!n.read_at);
+    await commentOnPhonePost('The team has an update on this feedback.');
+    const [openedInbox]=await Promise.all([
+      customer.waitForResponse(isInboxResponse),
+      customer.getByRole('button',{name:'Notifications',exact:true}).click(),
+    ]);
+    const staleNotice=unreadComment(await openedInbox.json());
+    assert.ok(staleNotice);
+    const noticeRow=dialog(customer).getByRole('listitem').filter({hasText:title});
+    const markRead=noticeRow.getByRole('button',{name:'Mark read'});
+    await expect(markRead).toBeVisible();
+    const staleButton=await markRead.elementHandle();
+    await commentOnPhonePost('The team has a newer update on this feedback.');
+    const [staleAck,refreshedInbox]=await Promise.all([
+      customer.waitForResponse(response=>response.url()===noticesURL+'/'+staleNotice.id&&response.request().method()==='POST'),
+      customer.waitForResponse(isInboxResponse),
+      markRead.click(),
+    ]);
+    assert.equal(staleAck.status(),404);
+    const replacement=unreadComment(await refreshedInbox.json());
+    assert.ok(replacement);
+    assert.notEqual(replacement.id,staleNotice.id);
+    await staleButton.waitForElementState('hidden');
+    await expect(noticeRow).toHaveClass('unread');
+    await expect(markRead).toBeEnabled();
+    await expect(dialog(customer).getByRole('alert')).toHaveCount(0);
+    const [replacementAck]=await Promise.all([
+      customer.waitForResponse(response=>response.url().startsWith(noticesURL+'/')&&response.request().method()==='POST'),
+      markRead.click(),
+    ]);
+    assert.equal(replacementAck.url(),noticesURL+'/'+replacement.id);
+    assert.equal(replacementAck.status(),200);
+    await expect(markRead).toHaveCount(0);
+    console.log('PASS inbox refreshes after a stale acknowledgment');
+    await customerContext.close();
+
     await goto(staff,origin,'/staff/post/'+postId);
     await staff.getByRole('button',{name:'Edit triage'}).click();
     modal=dialog(staff);
