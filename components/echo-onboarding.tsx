@@ -6,7 +6,7 @@ import { Label } from './ui/label';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Mail } from 'lucide-react';
+import { Mail, LoaderCircle } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { AuthBrand, authTagline, Loading, NoticeBox, RequestProblem, send, useAction } from './echo-ui';
 
@@ -56,19 +56,38 @@ export function EmailLinkForm({mode,workspace,board,initialEmail='',back}:{
     <Label>{mode==='company'?'Work email':'Email'}<Input type="email" autoComplete="email" required maxLength={254}
       value={email} onChange={e=>setEmail(e.target.value)} placeholder={mode==='company'?'you@company.com':undefined}/></Label>
     <NoticeBox error={action.error}/>
-    <Button className="auth-submit" disabled={action.pending}>{action.pending?'Sending…':mode==='reset'?'Send reset link':'Email me a link'}</Button>
+    <Button className="auth-submit" disabled={action.pending} aria-busy={action.pending}>{action.pending&&<LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none"/>}{action.pending?'Sending…':mode==='reset'?'Send reset link':'Email me a link'}</Button>
     {back&&<div className="auth-alt"><Button type="button" variant="ghost" onClick={back}>Back to sign in</Button></div>}
   </form>;
 }
 
 function OpenWorkspace() {
   const router=useRouter();
-  const [slug,setSlug]=useState('');
+  const [address,setAddress]=useState('');
+  const [error,setError]=useState('');
+  function open(e:FormEvent){
+    e.preventDefault();
+    const input=address.trim();
+    let slug=input;
+    if(input.includes('/')){
+      try {
+        const url=new URL(input,location.origin);
+        slug=url.origin===location.origin ? url.pathname.match(/^\/w\/([^/]+)/)?.[1]??'' : '';
+      } catch {slug='';}
+    }
+    if(!/^[a-z0-9][a-z0-9-]{1,45}$/i.test(slug)){
+      setError('Enter a workspace name such as lumen or paste a workspace link from this Echo site.');
+      return;
+    }
+    router.push('/w/'+slug.toLowerCase());
+  }
   return <details className="setup-existing">
     <summary>Already have a workspace?</summary>
-    <form className="form-stack" onSubmit={e=>{e.preventDefault();router.push('/w/'+encodeURIComponent(slug));}}>
-      <Label>Workspace slug<Input value={slug} onChange={e=>setSlug(e.target.value.toLowerCase().trim())}
-        pattern={'[a-z0-9][a-z0-9\\-]{1,45}'} required maxLength={46} placeholder="your-company"/></Label>
+    <form className="form-stack" onSubmit={open}>
+      <Label>Workspace name or URL<Input value={address} onChange={e=>{setAddress(e.target.value);setError('');}}
+        aria-describedby="workspace-help" aria-invalid={Boolean(error)} required placeholder="lumen or /w/lumen"/></Label>
+      <p className="field-help" id="workspace-help">Use 2–46 letters, numbers or hyphens. Start with a letter or number.</p>
+      <NoticeBox error={error}/>
       <Button variant="secondary">Open workspace</Button>
     </form>
   </details>;
@@ -94,7 +113,8 @@ function suggestedSlug(name:string) {
 
 export function CompleteSetup() {
   const token=useRef('');
-  const [state,setState]=useState<{details?:LinkDetails;error?:string}>();
+  const [retry,setRetry]=useState(0);
+  const [state,setState]=useState<{details?:LinkDetails;error?:string;canRetry?:boolean}>();
   const [name,setName]=useState('');
   const [password,setPassword]=useState('');
   const [workspacePassword,setWorkspacePassword]=useState('');
@@ -110,9 +130,9 @@ export function CompleteSetup() {
     if(location.hash)history.replaceState(history.state,'',location.pathname);
     const request=token.current?send<LinkDetails>('/api/onboarding/inspect',{token:token.current}):
       Promise.reject(new Error('Open the complete link from your Echo email.'));
-    request.then(details=>{if(alive)setState({details});},error=>{if(alive)setState({error:error.message});});
+    request.then(details=>{if(alive)setState({details});},error=>{if(alive)setState({error:error.message,canRetry:Boolean(token.current)&&!(error instanceof RequestProblem&&error.status<500)});});
     return ()=>{alive=false;};
-  },[]);
+  },[retry]);
 
   const details=state?.details;
   const company=details?.kind==='company', reset=details?.kind==='reset';
@@ -137,7 +157,9 @@ export function CompleteSetup() {
     <Card className="setup-card setup-complete">
       <h1>{resetPath?'Password updated':details?headings[details.kind]:'Complete setup'}</h1>
       {resetPath?<><NoticeBox message="You can sign in with your new password."/><Button asChild className="auth-submit"><Link href={resetPath}>Return to your workspace</Link></Button></>:
-      !state?<Loading/>:state.error?<><NoticeBox error={state.error}/><Button asChild variant="outline"><Link href="/start">Go to Echo</Link></Button></>:
+      !state?<Loading/>:state.error?<><NoticeBox error={state.error}/><p>Reopen the latest link from your email. For an expired invitation, ask the sender for a new one. For a password reset, open your workspace and choose Sign in → Forgot your password?</p>
+        {state.canRetry&&<Button onClick={()=>{setState(undefined);setRetry(n=>n+1);}}>Retry link</Button>}
+        <OpenWorkspace/><Button asChild variant="outline"><Link href="/start">Start again</Link></Button></>:
       details&&<>
         <p>{details.kind==='staff'?<>Join <strong>{details.workspace}</strong> as <strong>{details.role}</strong>.</>:
           details.kind==='customer'?<>Join the <strong>{details.workspace}</strong> feedback portal.</>:
@@ -149,7 +171,8 @@ export function CompleteSetup() {
               autoComplete="organization" minLength={2} maxLength={80} required/></Label>
             <Label>Workspace URL<div className="slug-input"><span aria-hidden>/w/</span><Input value={slug}
               onChange={e=>{setSlug(e.target.value.toLowerCase().trim());setEditedSlug(true);}} maxLength={46}
-              pattern={'[a-z0-9][a-z0-9\\-]{1,45}'} autoCapitalize="none" spellCheck={false} required/></div></Label>
+              pattern={'[a-z0-9][a-z0-9\\-]{1,45}'} autoCapitalize="none" spellCheck={false} required aria-describedby="url-help"/></div></Label>
+            <p id="url-help" className="field-help">{!slug&&workspaceName?'Choose a short URL for this company. ':''}Use 2–46 lowercase English letters, numbers or hyphens. Start with a letter or number.</p>
           </>}
           {newAccount&&<Label>Full name<Input value={name} onChange={e=>setName(e.target.value)} required maxLength={80} autoComplete="name"/></Label>}
           <Label>{reset?'New password':details.hasPassword?'Your Echo password':'Password'}
@@ -160,7 +183,7 @@ export function CompleteSetup() {
           </Label>}
           {(newAccount||reset)&&<p className="field-help">Use at least 12 characters.</p>}
           <NoticeBox error={action.error}/>
-          <Button className="auth-submit" disabled={action.pending}>
+          <Button className="auth-submit" disabled={action.pending} aria-busy={action.pending}>{action.pending&&<LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none"/>}
             {action.pending?'Saving…':company?'Create workspace':reset?'Update password':details.kind==='staff'?'Join workspace':details.hasPassword?'Join feedback portal':'Create account'}
           </Button>
         </form>

@@ -87,7 +87,9 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await form.getByLabel('Email').fill(email);
     await form.getByLabel('Password',{exact:true}).fill(secret);
     await form.getByRole('button',{name:'Sign in',exact:true}).click();
-    await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();
+    await page.getByRole('button',{name:/Account menu for/}).click();
+    await expect(page.getByRole('menuitem',{name:'Sign out'})).toBeVisible();
+    await page.keyboard.press('Escape');
   }
   async function createBoard(page) {
     await page.getByRole('button',{name:'New board'}).click();

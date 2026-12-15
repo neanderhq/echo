@@ -65,8 +65,11 @@ export function Empty({title,description,action}:{title:string;description?:stri
   return <div className="empty"><span className="empty-mark" aria-hidden>◇</span><h2>{title}</h2>{description&&<p>{description}</p>}{action}</div>;
 }
 export const authTagline='Give customer feedback a home.';
+export function EchoMark({auth=false}:{auth?:boolean}){
+  return <span data-ui="brand-mark" className="brand-mark" aria-hidden><Radio size={auth?24:16}/></span>;
+}
 export function AuthBrand({href}:{href?:string}){
-  const content=<><span className="brand-mark" aria-hidden><Radio size={22}/></span><span>Echo</span></>;
+  const content=<><EchoMark auth/><span data-ui="brand-name">Echo</span></>;
   return href?<Link className="auth-brand" href={href} aria-label="Echo home">{content}</Link>:<div className="auth-brand">{content}</div>;
 }
 /** Sign-in, sign-up and reset: a full-screen dialog in the shared auth layout (brand, card, tagline). */
