@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { extname } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { SESv2Client } from '@aws-sdk/client-sesv2';
 
 const echo = new URL('../lib/echo/', import.meta.url).href;
 const onboardingRoute = new URL('../app/api/onboarding/[operation]/route.ts', import.meta.url).href;
+const onboardingRoutePath = fileURLToPath(onboardingRoute);
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
     // Echo's relative TypeScript imports are resolved by Next.js in production.
     if (context.parentURL?.startsWith(echo) && /^\.\/[\w-]+$/.test(specifier)) {
       return nextResolve(specifier + '.ts', context);
     }
-    if (context.parentURL === onboardingRoute && specifier.startsWith('../../../../lib/echo/')) {
+    if (specifier.startsWith('../../../../lib/echo/') && !extname(specifier)
+      && context.parentURL?.startsWith('file:') && fileURLToPath(context.parentURL) === onboardingRoutePath) {
       return nextResolve(specifier + '.ts', context);
     }
     return nextResolve(specifier, context);
