@@ -176,6 +176,14 @@ export async function merge(ctx:Context,id:string,value:unknown,undo=false) {
   }
   await ctx.db.query('UPDATE posts SET merged_into=$2,version=version+1 WHERE id=$1',[source.id,undo?null:target.id]);
   await ctx.db.query('UPDATE posts SET version=version+1 WHERE id=$1',[target.id]);
+  if (!undo) {
+    // Acknowledgments from before the merge covered a smaller discussion.
+    await ctx.db.query(`
+      UPDATE notifications SET id=gen_random_uuid()
+      WHERE workspace_id=$1 AND event='comment' AND read_at IS NULL
+        AND post_id IN (SELECT id FROM posts WHERE workspace_id=$1 AND (id=$2 OR merged_into=$2))
+    `,[ctx.workspace.id,target.id]);
+  }
   if (undo && !await one(ctx.db,'SELECT 1 FROM posts WHERE merged_into=$1 LIMIT 1',[target.id])) {
     await ctx.db.query('DELETE FROM merge_ballots WHERE post_id=$1',[target.id]);
   }

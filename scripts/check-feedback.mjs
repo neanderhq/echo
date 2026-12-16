@@ -342,7 +342,20 @@ export async function checkFeedback(origin, onCase, sql) {
   const mergeVersions=async()=>({
     target:discussionPost.id,version:await getVersion(duplicate.id),targetVersion:await getVersion(discussionPost.id),
   });
-  await a.post(`posts/${duplicate.id}/merge`,await mergeVersions());
+  const merge=async()=>a.post(`posts/${duplicate.id}/merge`,await mergeVersions());
+  const unmerge=async()=>a.post(`posts/${duplicate.id}/unmerge`,await mergeVersions());
+  await merge();
+  const mergedInbox=await m.get('notices');
+  assert.equal(unread(mergedInbox,discussionPost.id).length,1);
+  for(const post of [discussionPost,duplicate]) {
+    const [notice]=unread(beforeMerge,post.id);
+    await m.post(`notices/${notice.id}`,{},404);
+  }
+  await unmerge();
+  const restored=await m.get('notices');
+  assert.equal(unread(restored,discussionPost.id).length,1);
+  assert.equal(unread(restored,duplicate.id).length,1);
+  await merge();
   sql(`INSERT INTO notifications(workspace_id,account_id,post_id,event,created_at)
     SELECT n.workspace_id,n.account_id,n.post_id,'status',n.created_at+fixture.i*interval '1 microsecond'
     FROM notifications n CROSS JOIN generate_series(1,98) fixture(i) WHERE n.id='${assignment.id}'`);
@@ -373,7 +386,6 @@ export async function checkFeedback(origin, onCase, sql) {
   await m.post(`notices/${oldNotice.id}`,{},404);
   assert.deepEqual(unread(await m.get('notices'),discussionPost.id),[currentNotice]);
   sql(`DELETE FROM notifications WHERE post_id='${assigned.id}' AND event='status'`);
-  const unmerge=async()=>a.post(`posts/${duplicate.id}/unmerge`,await mergeVersions());
   await unmerge();
   const split=await m.get('notices');
   assert.equal(unread(split,discussionPost.id).length,1);
@@ -382,17 +394,22 @@ export async function checkFeedback(origin, onCase, sql) {
     new Set([duplicateComment.id,duplicateReply.id]));
   assert.deepEqual(new Set((await m.get(`posts/${discussionPost.id}`)).discussion.map(row=>row.id)),
     new Set([original.id,...saved.map(row=>row.id)]));
-  await a.post(`posts/${duplicate.id}/merge`,await mergeVersions());
-  assert.deepEqual(unread(await m.get('notices'),discussionPost.id),[currentNotice]);
-  await m.post(`notices/${unread(split,discussionPost.id)[0].id}`,{},404);
-  assert.deepEqual(unread(await m.get('notices'),discussionPost.id),[currentNotice]);
-  await m.post(`notices/${currentNotice.id}`,{});
+  await merge();
+  const remerged=unread(await m.get('notices'),discussionPost.id);
+  assert.equal(remerged.length,1);
+  const [remergedNotice]=remerged;
+  for(const post of [discussionPost,duplicate]) {
+    const [notice]=unread(split,post.id);
+    await m.post(`notices/${notice.id}`,{},404);
+  }
+  assert.deepEqual(unread(await m.get('notices'),discussionPost.id),[remergedNotice]);
+  await m.post(`notices/${remergedNotice.id}`,{});
   const acknowledged=await m.get('notices');
-  assert(acknowledged.find(n=>n.id===currentNotice.id)?.read_at);
+  assert(acknowledged.find(n=>n.id===remergedNotice.id)?.read_at);
   assert.equal(unread(acknowledged,discussionPost.id).length,0);
   await addDiscussionComment(discussionPost.id,'An update after reading the discussion.');
   const afterRead=await m.get('notices');
-  assert(afterRead.find(n=>n.id===currentNotice.id)?.read_at);
+  assert(afterRead.find(n=>n.id===remergedNotice.id)?.read_at);
   assert.equal(unread(afterRead,discussionPost.id).length,1);
   await unmerge();
   const splitAfterRead=await m.get('notices');
