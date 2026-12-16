@@ -7,9 +7,10 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useContext,useId,useState,type FormEvent } from 'react';
-import { Activity, ArrowUpRight, Bell, BookOpen, Compass, ChevronDown, LayoutGrid, LogIn, LogOut, MessageCircle, Menu, PanelLeftClose, PanelLeftOpen, LoaderCircle, Users } from 'lucide-react';
+import { Activity, ArrowDownWideNarrow, ArrowUpRight, Bell, BookOpen, Compass, ChevronDown, LayoutGrid, LogIn, LogOut, MessageCircle, Menu, PanelLeftClose, PanelLeftOpen, LoaderCircle, Users } from 'lucide-react';
 import { manager,staff,type Board,type Notice,type Viewer } from '../lib/echo/model';
 import {AuthDialog,EchoMark,day,Empty,initials,Loading,Modal,NoticeBox,RequestProblem,send,useAction,useData} from './echo-ui';
+import {Prioritization} from './echo-prioritization';
 import {PostList,Roadmap} from './echo-lists';
 import {PostDetail,type Detail} from './echo-post';
 import {ActivityPage,BoardsSettings,PeopleSettings} from './echo-settings';
@@ -115,6 +116,7 @@ export function EchoShell({slug,view}:{slug:string;view:string[]}){
   ];
   const staffTabs=[
     {name:'Feedback',suffix:'',match:!sub||sub==='post',icon:MessageCircle,enabled:true},
+    {name:'Prioritization',suffix:'/prioritization',match:sub==='prioritization',icon:ArrowDownWideNarrow,enabled:true},
     {name:'Releases',suffix:'/releases',match:sub==='releases',icon:BookOpen,enabled:manager(viewer?.role)},
     {name:'Boards',suffix:'/boards',match:sub==='boards',icon:LayoutGrid,enabled:viewer?.role==='admin'},
     {name:'People',suffix:'/people',match:sub==='people',icon:Users,enabled:viewer?.role==='admin'},
@@ -140,6 +142,7 @@ export function EchoShell({slug,view}:{slug:string;view:string[]}){
   else if(staffView){
     if(sub==='post'&&id)content=<PostDetail detail={detail} key={id} id={id} staffView {...common} openPost={openPost}/>;
     else if(!sub)content=<PostList staffView {...common} openPost={openPost}/>;
+    else if(sub==='prioritization')content=<Prioritization base={base} href={href} canWrite={manager(viewer?.role)}/>;
     else if(sub==='releases'&&manager(viewer?.role))content=<StaffReleases {...common}/>;
     else if(sub==='boards'&&viewer?.role==='admin')content=<BoardsSettings {...common}/>;
     else if(sub==='people'&&viewer?.role==='admin')content=<PeopleSettings {...common} invitationsEnabled={verified}/>;

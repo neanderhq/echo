@@ -243,7 +243,10 @@ dd { font-weight: 500; }
 .staff-side a { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 8px 10px; border-radius: 8px; text-decoration: none; color: var(--sidebar-foreground); font-size: .875rem; font-weight: 500; }
 .staff-side a:hover, .staff-side a[aria-current] { background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); }
 .staff-portal { margin-top: auto; }
-.staff-main { padding: 24px 24px 48px; width: 100%; max-width: 1510px; }
+.staff-main { container: staff-content / inline-size; padding: 24px 24px 48px; width: 100%; max-width: 1510px; }
+@container staff-content (max-width: 640px) {
+  .detail-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
 .staff-main:only-child { grid-column: 1/-1; }
 .workspace-list { grid-template-columns: minmax(140px,180px) minmax(0,1fr); gap: 24px; }
 .setting-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px 24px; border-top: 1px solid var(--border); }

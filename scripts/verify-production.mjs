@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
+import { checkCandidateReviewLocally } from './check-candidate-review.mjs';
 import { checkFeedback, demoPassword } from './check-feedback.mjs';
 import { checkBrowser } from './check-browser.mjs';
 import { checkPreviewEmail } from './check-preview-email.mjs';
@@ -213,6 +214,9 @@ try {
     ...credentialsFor(previewDb),'--env','ECHO_APP_ORIGIN='+previewOrigin,...previewEnv,image);
   await waitReady(previewOrigin);
   await checkPreviewEmail(previewOrigin,'http://'+mailboxHost,awsFixture,check,statement=>databaseSql(previewDb,statement));
+
+  await checkCandidateReviewLocally(origin);
+  check('candidate evidence and ranking through the staff browser, with role and workspace boundaries');
 
   const dbPort=await freePort(), devPort=await freePort();
   await startDatabase(bootstrapDb,dbPort);

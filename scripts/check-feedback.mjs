@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 export const demoPassword = 'echo-fixture-password-only';
 const password = demoPassword;
 
-function client(origin, workspace='lumen') {
+export function client(origin, workspace='lumen') {
   let cookie = '';
   const request = async (path='', { method='GET', value, status=200, cookieOverride, originOverride }={}) => {
     const response=await fetch(origin+'/api/echo/'+workspace+(path?'/'+path:''),{

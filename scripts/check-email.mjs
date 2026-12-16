@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
 import { handler } from '../functions/feedback-email/dispatch.mjs';
+import { checkReviewerNotifications, reviewPostActions } from '../.neander/certify.mjs';
 import { checkEmailFormat } from './check-email-format.mjs';
 
 const workspace='mail-workshop';
@@ -50,16 +51,16 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     const response=await fetch(mailbox+'/api/v1/message/'+id,{signal:AbortSignal.timeout(3000)});
     return response.json();
   }
-  async function signup(person,handle,kind='customer'){
+  async function signup(person,handle,kind='customer',targetWorkspace=workspace){
     await request(person.ctx,'/api/onboarding/'+kind,kind==='company'?{email:email(handle)}:
-      {email:email(handle),workspace, ...(kind==='customer'?{board:'feature-requests'}:{})},202);
+      {email:email(handle),workspace:targetWorkspace, ...(kind==='customer'?{board:'feature-requests'}:{})},202);
     const mail=(await messages()).find(row=>row.To.some(a=>a.Address===email(handle))&&
       row.Subject.includes(kind==='company'?'create an Echo workspace':'join an Echo feedback portal'));
     assert(mail,'missing verification email for '+handle);
     const text=(await readMessage(mail.ID)).Text;
     const link=new URL(text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)[0]);
     const data={token:new URLSearchParams(link.hash.slice(1)).get('token'),name:handle,password};
-    const joined=await request(person.ctx,'/api/onboarding/complete',kind==='company'?{...data,workspaceName:longWorkspaceName,slug:workspace}:data);
+    const joined=await request(person.ctx,'/api/onboarding/complete',kind==='company'?{...data,workspaceName:longWorkspaceName,slug:targetWorkspace}:data);
     accountIds[handle]=joined.viewer.id;
   }
   const api=(person,path,data,status)=>request(person.ctx,apiRoot+path,data,status);
@@ -522,6 +523,49 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     for(let i=0;i<4&&states(foreignPost).queued;i++) await runSchedule();
     assert.deepEqual(states(foreignPost),{accepted:1});
     check('staff feedback email admissions stay bounded per workspace while product updates save');
+    const reviewWorkspace = 'fictional-reviewer-notifications';
+    const productLead = await actor(), firstSubmitter = await actor(), secondSubmitter = await actor();
+    await signup(productLead, 'review-lead', 'company', reviewWorkspace);
+    const reviewApi = async (path, person, value, expected) => {
+      const result = await request(person.ctx, '/api/echo/' + reviewWorkspace + path, value, expected);
+      return { json: async () => result };
+    };
+    const reviewBoard = await (await reviewApi('/boards', productLead, {
+      name: 'Reviewer feedback', slug: 'feature-requests', audience: 'public', description: 'Fictional submissions only.',
+    })).json();
+    await signup(firstSubmitter, 'review-first', 'customer', reviewWorkspace);
+    await signup(secondSubmitter, 'review-second', 'customer', reviewWorkspace);
+    const review = reviewPostActions(reviewApi, productLead, reviewBoard, 'Fictional reviewer');
+    review.first = await review.makePost(firstSubmitter, 'Independent submission');
+    review.candidate = await review.makePost(productLead, 'Feature candidate');
+    await reviewApi(review.first.path + '/vote', secondSubmitter, { active: true });
+    review.observation = { id: randomUUID(), channel: 'Support', summary: 'Private reviewer observation', sourceReference: 'Fictional private reference' };
+    await reviewApi(review.candidate.path + '/evidence/capture', productLead, review.observation);
+    const statusReceipt = await checkReviewerNotifications({
+      api: reviewApi, review, manager: productLead, customer: firstSubmitter, second: secondSubmitter,
+      customerBox: email('review-first'), secondBox: email('review-second'),
+      existing: async () => new Set((await messages()).map(row => row.ID)),
+      received: async (address, subject, previous, link) => {
+        const find = async () => {
+          for (const row of await messages()) {
+            if (previous.has(row.ID) || row.Subject !== subject || !row.To.some(recipient => recipient.Address === address)) continue;
+            const mail = await readMessage(row.ID);
+            if (mail.Text.includes(link)) return { id: row.ID, text: mail.Text, html: [mail.HTML] };
+          }
+        };
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const receipt = await find();
+          if (receipt) return receipt;
+          await runSchedule();
+        }
+        const receipt = await find();
+        assert(receipt, 'Expected a new inbox receipt for the fictional canonical or independent request');
+        return receipt;
+      },
+      portal: origin + '/w/' + reviewWorkspace,
+    });
+    assert.equal(statusReceipt.mergeMail.length, 2);
+    check('two opted-in submitters receive canonical merge and independent request status emails');
     assert.deepEqual(errors,[]);
   } finally {
     await browser.close();

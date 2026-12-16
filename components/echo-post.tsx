@@ -1,4 +1,5 @@
 'use client';
+import { CandidateEvidence } from './echo-evidence';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -237,6 +238,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,refresh,
           </div>
           {!dialog&&!undo&&<NoticeBox error={action.error} message={action.message||triageMessage}/>}
         </section>
+        {staffView&&<CandidateEvidence key={p.id} post={p} base={base} href={href} canWrite={data.canManage&&!p.archived}/>}
         <Discussion data={data} base={base} url={url} refresh={refresh} viewer={viewer} staffView={staffView} signIn={signIn}/>
       </div>
       <aside className="detail-aside">
