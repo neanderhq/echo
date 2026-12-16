@@ -97,7 +97,7 @@ export function CandidateEvidence({ base, href, post, canWrite }: { base: string
   return <section className="content-panel p-4 min-[701px]:p-6">
     <h2 className="font-semibold">Linked evidence</h2>
     {state?.data && <p className="mt-1 text-sm text-muted-foreground">{sources.length} distinct {sources.length === 1 ? 'source' : 'sources'} · Staff only</p>}
-    <div className="mt-3 grid gap-3">
+    <div className="mt-3 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       <NoticeBox error={state?.error || action.error} message={message || action.message}/>
       {!state ? <Loading/> : sources.length > 0 ? <ul className="divide-y">
         {sources.map(source => <li key={source.kind + source.id} className="flex items-start justify-between gap-3 py-3">
@@ -115,7 +115,7 @@ export function CandidateEvidence({ base, href, post, canWrite }: { base: string
             }}><Unlink size={16}/></Button>}
         </li>)}
       </ul> : !state.error && <p className="muted">No evidence linked to this candidate.</p>}
-      {canWrite && state?.data && <div className="flex flex-wrap gap-2">
+      {canWrite && state?.data && <div className="flex min-w-0 flex-wrap gap-2 [&_button]:h-auto [&_button]:min-h-9 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:wrap-anywhere">
         <Button variant="outline" onClick={() => setPicker('submission')}><Link2 size={16}/> Link submission</Button>
         <Button variant="outline" onClick={() => setPicker('support')}>Link support observation</Button>
         <Button variant="outline" onClick={() => setPicker('capture')}><Plus size={16}/> Record support observation</Button>
