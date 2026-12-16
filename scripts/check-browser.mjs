@@ -23,9 +23,12 @@ async function signIn(page,email){
   await modal.getByLabel('Email').fill(email);
   await modal.getByLabel('Password').fill(demoPassword);
   await modal.getByRole('button',{name:'Sign in',exact:true}).click();
-  await page.getByRole('button',{name:/Account menu for/}).click();
-  await expect(page.getByRole('menuitem',{name:'Sign out'})).toBeVisible();
-  await page.keyboard.press('Escape');
+  const account=page.getByRole('button',{name:/Account menu for/});
+  await account.click();
+  const menu=page.getByRole('menu');
+  await expect(menu.getByRole('menuitem',{name:'Sign out'})).toBeVisible();
+  await menu.press('Escape');
+  await expect(menu).toBeHidden();
 }
 async function capture(page,name) {
   await checkWidth(page);

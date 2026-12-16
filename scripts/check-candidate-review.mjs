@@ -14,6 +14,14 @@ export async function checkCandidateReviewLocally(origin) {
     manager.logIn('admin@lumen.example'), contributor.logIn('sam@lumen.example'),
     customer.logIn('alex@customer.example'), outsider.logIn('outsider@northstar.example'),
   ]);
+  const { members } = await manager.get('members?q=sam%40lumen.example');
+  const sam = members[0];
+  assert(sam?.active, 'Expected the active fictional contributor account');
+  if (sam.role !== 'contributor') {
+    await manager.post('members/' + sam.id, { version: sam.version, role: 'contributor', active: true });
+    await contributor.logIn('sam@lumen.example');
+  }
+  assert.equal((await contributor.get('')).viewer.role, 'contributor');
   const prefix = 'Review ' + randomUUID().slice(0, 8);
   await second.post('auth/signup', { name: 'Fictional reviewer', email: randomUUID() + '@reviewer.example', password: 'fictional-reviewer-password' });
   const board = (await manager.get('')).boards.find(item => item.slug === 'features');

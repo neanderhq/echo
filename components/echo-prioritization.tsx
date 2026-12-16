@@ -166,12 +166,12 @@ export function Prioritization({ base, href, canWrite }: { base: string; href: s
                 <Link className="break-words font-semibold underline-offset-4 hover:underline" href={href + '/staff/post/' + candidate.id}>{candidate.title}</Link>
               </div>
               <p className="text-sm text-muted-foreground">{candidate.board}</p>
-              {score ? <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-3">
+              {score ? <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
                 <div><dt className="text-muted-foreground">Impact</dt><dd>{impactName(score)} ({score.impact})</dd></div>
                 <div><dt className="text-muted-foreground">Effort</dt><dd>{score.effort} {score.settings.effortUnit}</dd></div>
                 <div className="min-w-0"><dt className="text-muted-foreground">RICE {candidate.rank === null && '· earlier settings'}</dt>
                   <dd className="break-all font-medium">{printedScore(score.rice)}</dd></div>
-                <div className="sm:col-span-3"><dt className="sr-only">Calculation</dt>
+                <div className="col-span-2 sm:col-span-3"><dt className="sr-only">Calculation</dt>
                   <dd className="text-muted-foreground">{score.reach} × {score.impact} × {score.confidence}% ÷ {score.effort}
                     <span className="ml-2">· Reach {score.settings.period}</span>
                   </dd></div>

@@ -94,7 +94,7 @@ export function CandidateEvidence({ base, href, post, canWrite }: { base: string
   const close = () => setPicker(undefined);
   const changed = () => setRevision(value => value + 1);
 
-  return <section className="content-panel p-4">
+  return <section className="content-panel p-4 min-[701px]:p-6">
     <h2 className="font-semibold">Linked evidence</h2>
     {state?.data && <p className="mt-1 text-sm text-muted-foreground">{sources.length} distinct {sources.length === 1 ? 'source' : 'sources'} · Staff only</p>}
     <div className="mt-3 grid gap-3">
