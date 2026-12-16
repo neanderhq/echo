@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 
 // The runner supplies one disposable customer inbox. The second, temporary
 // mailbox keeps the workspace administrator and customer as distinct accounts.
-export async function certify({ origin: address, inbox, mailToken }, request = fetch, wait = pause) {
+export async function certify({ origin: address, inbox, mailToken, reviewBrowser }, request = fetch, wait = pause) {
   const origin = new URL(address);
   assert.equal(origin.protocol, 'https:');
   assert.equal(origin.href, origin.origin + '/');
@@ -53,13 +53,14 @@ export async function certify({ origin: address, inbox, mailToken }, request = f
     assert.equal(response.status, expected, `${body === undefined ? 'GET' : 'POST'} ${path}`);
     return response;
   }
-  async function join(kind, box, actor, details) {
+  async function join(kind, box, actor, details, staffRole) {
     const before = await existing(box);
-    await app('/api/onboarding/' + kind, null,
+    if (staffRole) await app(base + '/invitations', admin, { email: box.address, role: staffRole }, 202);
+    else await app('/api/onboarding/' + kind, null,
       kind === 'company' ? { email: box.address } : { email: box.address, workspace, board: 'requests' }, 202);
-    const message = await received(box, kind === 'company'
-      ? 'Verify your email to create an Echo workspace'
-      : 'Verify your email to join an Echo feedback portal', before, origin.origin + '/join#token=');
+    const subject = staffRole ? 'You’re invited to an Echo workspace' : kind === 'company'
+      ? 'Verify your email to create an Echo workspace' : 'Verify your email to join an Echo feedback portal';
+    const message = await received(box, subject, before, origin.origin + '/join#token=');
     const link = new URL(message.text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)?.[0]);
     assert.equal(link.origin, origin.origin);
     assert.equal(link.pathname, '/join');
@@ -76,17 +77,21 @@ export async function certify({ origin: address, inbox, mailToken }, request = f
   const password = 'Echo-certification-' + randomUUID();
   const domain = (await mail('/domains'))['hydra:member'].find(row => row.isActive && !row.isPrivate)?.domain;
   assert.ok(domain, 'Require an available Mail.tm test domain');
-  const ownerCredentials = { address: `echo-cert-${run}@${domain}`, password: randomUUID() };
-  let ownerId;
-  let ownerToken;
+  const temporaryMailboxes = [];
+  const sessions = [[customer, base], [admin, base]];
+  async function mailbox(label) {
+    const credentials = { address: `echo-cert-${label}-${run}@${domain}`, password: randomUUID() };
+    const record = await mail('/accounts', null, credentials, 201);
+    const box = { address: credentials.address, id: record.id, credentials, token: null };
+    temporaryMailboxes.push(box);
+    box.token = (await mail('/token', null, credentials)).token;
+    assert.ok(box.token);
+    return box;
+  }
   try {
     const ready = await (await app('/api/ready')).json();
     assert.equal(ready.status, 'ready');
-    const owner = await mail('/accounts', null, ownerCredentials, 201);
-    ownerId = owner.id;
-    ownerToken = (await mail('/token', null, ownerCredentials)).token;
-    assert.ok(ownerId && ownerToken);
-    const ownerBox = { address: ownerCredentials.address, token: ownerToken };
+    const ownerBox = await mailbox('owner');
     await join('company', ownerBox, admin, { workspaceName: 'Fictional Echo certification', slug: workspace });
     assert.equal((await (await app(base, admin)).json()).viewer.role, 'admin');
     const board = await (await app(base + '/boards', admin, {
@@ -119,26 +124,220 @@ export async function certify({ origin: address, inbox, mailToken }, request = f
     assert.equal(delivery.scheduled, true);
     assert.deepEqual(delivery.counts, [{ state: 'accepted', count: 1 }]);
     assert.equal((await (await app(postPath, customer)).json()).post.status, 'planned');
+    let databaseReference = `post:${post.id}`;
+    if (reviewBrowser) {
+      const secondBox = await mailbox('customer');
+      const managerBox = await mailbox('manager');
+      const contributorBox = await mailbox('contributor');
+      const second = { cookie: '' }, reviewer = { cookie: '' }, contributor = { cookie: '' }, outsider = { cookie: '' };
+      const outside = 'isolation-' + run;
+      const outsiderBase = '/api/echo/' + outside;
+      sessions.push([second, base], [reviewer, base], [contributor, base], [outsider, outsiderBase]);
+      await join('customer', secondBox, second);
+      await join('staff', managerBox, reviewer, {}, 'manager');
+      await join('staff', contributorBox, contributor, {}, 'contributor');
+      await join('company', ownerBox, outsider, { workspaceName: 'Fictional isolation workspace', slug: outside });
+      const api = (path, actor, body, expected) => app(path.startsWith('/api/') ? path : base + path, actor, body, expected);
+      const prefix = 'Reviewer ' + run.slice(0, 8);
+      const review = await checkCandidateReview({ api, admin, manager: reviewer, contributor, customer, second, outsider, outsiderBase, board, prefix });
+      const mailResult = await checkReviewerNotifications({
+        api, review, manager: reviewer, customer, second, customerBox, secondBox,
+        existing, received, portal: origin.origin + '/w/' + workspace,
+      });
+      await reviewBrowser({ origin: origin.origin, cookie: reviewer.cookie, workspace, prefix, review });
+      databaseReference = `candidate:${review.candidate.id}; release:${review.release.id}; canonical:${mailResult.canonical.id}; messages:${mailResult.mergeMail.map(row => row.id).join(',')}`;
+    }
     return {
-      database: { status: 'passed', reference: `post:${post.id}` },
+      database: { status: 'passed', reference: databaseReference },
       email: { status: 'passed', reference: `message:${message.id}` },
       scheduling: { status: 'passed', reference: `scheduled-status:${post.id}` },
       functions: { status: 'passed', reference: `scheduled-message:${message.id}` },
     };
   } finally {
-    try {
-      for (const actor of [customer, admin]) if (actor.cookie) await app(base + '/auth/logout', actor, {});
-    } finally {
-      if (ownerId) {
-        ownerToken ??= (await mail('/token', null, ownerCredentials)).token;
-        await mail('/accounts/' + encodeURIComponent(ownerId), ownerToken, undefined, 204, 'DELETE');
-      }
-    }
+    const logouts = await Promise.allSettled(sessions.map(([actor, path]) =>
+      actor.cookie ? app(path + '/auth/logout', actor, {}) : undefined));
+    const deletions = await Promise.allSettled(temporaryMailboxes.map(async box => {
+      box.token ??= (await mail('/token', null, box.credentials)).token;
+      await mail('/accounts/' + encodeURIComponent(box.id), box.token, undefined, 204, 'DELETE');
+    }));
+    if ([...logouts, ...deletions].some(result => result.status === 'rejected')) throw new Error('Disposable Echo sessions or mailboxes could not be cleaned up');
+
   }
 }
 
+export function reviewPostActions(api, manager, board, prefix) {
+  const makePost = async (actor, title, boardId = board.id) => {
+    const name = prefix + ' ' + title;
+    const post = await (await api('/posts', actor, {
+      board: boardId, title: name, body: 'Fictional feedback for the reviewer workflow.', category: null, key: randomUUID(),
+    })).json();
+    return { ...post, title: name, path: '/posts/' + post.id };
+  };
+  const staffDetail = async post => (await api(post.path + '?staff=1', manager)).json();
+  const triage = async (post, status, notifyCustomers) => {
+    const detail = (await staffDetail(post)).post;
+    return (await api(post.path + '/triage', manager, {
+      version: detail.version, status, priority: detail.priority, owner: detail.owner_id,
+      category: detail.category_id, tags: detail.tags, notifyCustomers,
+    })).json();
+  };
+  return { makePost, staffDetail, triage };
+}
+
+// Runs against Echo's normal API in an isolated workspace. The browser check
+// reopens these same saved candidates through the staff and portal routes.
+export async function checkCandidateReview({ api, admin, manager, contributor, customer, second, outsider, outsiderBase, board, prefix }) {
+  const { makePost, staffDetail, triage } = reviewPostActions(api, manager, board, prefix);
+  const candidate = await makePost(manager, 'Faster weekly summaries');
+  const other = await makePost(manager, 'Batch notification controls');
+  const zero = await makePost(manager, 'Zero-reach comparison');
+  const first = await makePost(customer, 'Workshop submission one');
+  const secondPost = await makePost(second, 'Workshop submission two');
+  const restricted = await (await api('/boards', admin, {
+    name: prefix + ' partners', slug: 'partners-' + randomUUID().slice(0, 8), description: 'Fictional restricted board', audience: 'custom',
+  })).json();
+  const restrictedPost = await makePost(manager, 'Private candidate source', restricted.id);
+  for (const [post, actor] of [[first, customer], [secondPost, second]]) {
+    await api(post.path + '/comments', actor, { body: 'Distinct fictional workshop discussion: ' + post.title, parent: null, internal: false });
+  }
+  await api(first.path + '/vote', second, { active: true });
+  const originals = await Promise.all([first, secondPost].map(staffDetail));
+  const evidencePath = candidate.path + '/evidence';
+  const linked = async (id, kind = 'submission', active = true) => api(evidencePath, manager, { id, kind, linked: active });
+  const sources = async () => (await (await api(evidencePath, manager)).json()).sources;
+  await linked(first.id);
+  await linked(secondPost.id);
+  await linked(first.id);
+  const observation = {
+    id: randomUUID(), channel: 'Support call', summary: prefix + ' private support summary', sourceReference: 'Private case reference ' + prefix,
+  };
+  await api(evidencePath + '/capture', manager, observation);
+  await api(evidencePath + '/capture', manager, observation);
+  assert.deepEqual((await sources()).map(source => source.id).sort(), [first.id, secondPost.id, observation.id].sort());
+  const captured = (await sources()).find(source => source.id === observation.id);
+  assert.equal(captured.title, observation.summary);
+  assert.equal(captured.channel, observation.channel);
+  assert.equal(captured.sourceReference, observation.sourceReference);
+  assert.ok(captured.author && Date.parse(captured.createdAt));
+  await linked(observation.id, 'support', false);
+  assert.equal((await sources()).length, 2);
+  await linked(observation.id, 'support');
+  assert.equal((await sources()).length, 3);
+  await linked(restrictedPost.id);
+  assert.equal((await sources()).length, 4);
+  await linked(restrictedPost.id, 'submission', false);
+  assert.deepEqual(await Promise.all([first, secondPost].map(staffDetail)), originals, 'Original posts, votes, authors, and discussions survive linking');
+  await api(evidencePath, contributor, { id: first.id, kind: 'submission', linked: false }, 403);
+  await api(evidencePath, customer, undefined, 403);
+  await api(restrictedPost.path, customer, undefined, 404);
+  await api(evidencePath + '/capture', customer, observation, 403);
+  await api(outsiderBase + evidencePath, outsider, undefined, 404);
+
+  const ranking = async (actor = manager) => (await (await api('/prioritization?q=' + encodeURIComponent(prefix), actor)).json());
+  const initial = await ranking();
+  const settings = initial.settings;
+  assert.equal(initial.candidates.find(row => row.id === zero.id).score, null);
+  const score = (post, actor, values, status = 200) => api(post.path + '/score', actor, {
+    version: null, settingsVersion: settings.version, reach: 100, impact: 2, confidence: 80, effort: 4, ...values,
+  }, status);
+  await score(candidate, contributor, {}, 403);
+  await score(candidate, customer, {}, 403);
+  await score(candidate, manager, { effort: 0 }, 400);
+  await score(candidate, manager, { effort: Infinity }, 400);
+  await score(candidate, manager, { reach: -1 }, 400);
+  await score(candidate, manager, { reach: 1.5 }, 400);
+  await score(candidate, manager, { confidence: 101 }, 400);
+  await score(candidate, manager, { impact: 4 }, 400);
+  await score(candidate, manager, {});
+  await score(other, manager, { reach: 90, impact: 1, confidence: 50, effort: 5 });
+  await score(zero, manager, { reach: 0 });
+  const sorted = (await ranking(contributor)).candidates.filter(row => row.rank !== null);
+  assert.deepEqual(sorted.map(row => [row.id, row.rank, row.score.rice]), [[candidate.id, 1, '40'], [other.id, 2, '9'], [zero.id, 3, '0']]);
+  await score(other, manager, { version: 1, reach: 500, confidence: 100, effort: 5 });
+  assert.deepEqual((await ranking()).candidates.filter(row => row.rank).map(row => row.id), [other.id, candidate.id, zero.id]);
+  await score(other, manager, { version: 2, reach: 90, impact: 1, confidence: 50, effort: 5 });
+  await api('/prioritization', customer, undefined, 403);
+  const isolated = await (await api(outsiderBase + '/prioritization', outsider)).json();
+  assert(!isolated.candidates.some(row => [candidate.id, restrictedPost.id].includes(row.id)));
+
+  await triage(restrictedPost, 'planned', false);
+  const release = await (await api('/releases', manager, {
+    title: prefix + ' release', body: 'Weekly summaries are available to the fictional team.', kind: 'improved', labels: [], posts: [first.id],
+  })).json();
+  await api('/releases/' + release.id + '/publication', manager, { version: 1, published: true });
+  const published = (await (await api('/releases/' + release.id, customer)).json());
+  assert.deepEqual(published.links, [{ id: first.id, title: first.title }]);
+  for (const path of [candidate.path, '/posts?q=' + encodeURIComponent(prefix), '/roadmap', '/releases/' + release.id]) {
+    const output = await (await api(path, customer)).text();
+    for (const privateValue of [observation.summary, observation.sourceReference, observation.id, restrictedPost.id, '"rice"', '"sources"']) {
+      assert(!output.includes(privateValue), 'Customer surfaces omit review context');
+    }
+  }
+  await api('/export', customer, undefined, 403);
+  const exported = await (await api('/export?q=' + encodeURIComponent(prefix), manager)).text();
+  assert(!exported.includes(observation.summary) && !exported.includes(observation.id) && !exported.includes('RICE'));
+  // The mail check runs alongside the core rehearsal in the disposable probe.
+  return { candidate, other, zero, first, secondPost, restrictedPost, observation, release, triage, makePost, staffDetail };
+}
+
+export async function checkReviewerNotifications({ api, review, manager, customer, second, customerBox, secondBox, existing, received, portal }) {
+  for (const actor of [customer, second]) {
+    const optIn = await (await api('/email-preference', actor, { enabled: true })).json();
+    assert.equal(optIn.enabled && optIn.verified, true, 'Each fictional submitter opted in and has a verified mailbox');
+  }
+  const canonical = await review.makePost(customer, 'Canonical duplicate decision');
+  const duplicate = await review.makePost(second, 'Duplicate decision submission');
+  const comments = [];
+  for (const [post, actor] of [[canonical, customer], [duplicate, second]]) {
+    const comment = await (await api(post.path + '/comments', actor, {
+      body: 'Fictional feedback comment for ' + post.title, parent: null, internal: false,
+    })).json();
+    comments.push(comment.id);
+  }
+  await api(canonical.path + '/vote', second, { active: true });
+  const source = (await review.staffDetail(duplicate)).post;
+  const destination = (await review.staffDetail(canonical)).post;
+  assert.equal(source.votes + destination.votes, 3);
+  await api(duplicate.path + '/merge', manager, { target: canonical.id, version: source.version, targetVersion: destination.version });
+  const detail = (await (await api(duplicate.path, second)).json());
+  assert.equal(detail.post.id, canonical.id);
+  assert.equal(detail.post.votes, 2);
+  assert.deepEqual(detail.discussion.map(comment => comment.id).sort(), comments.sort());
+  const before = await Promise.all([existing(customerBox), existing(secondBox)]);
+  assert.equal((await review.triage(canonical, 'planned', true)).emailQueued, 2);
+  const mergeMail = await Promise.all([customerBox, secondBox].map((box, index) =>
+    received(box, 'Feedback status changed', before[index], portal + '/post/' + canonical.id)));
+  for (const message of mergeMail) {
+    assert.ok(message.text.includes(canonical.title));
+    assert.ok(!message.text.includes(duplicate.id));
+  }
+  for (const actor of [customer, second]) {
+    const notices = (await (await api('/notices', actor)).json());
+    assert(notices.some(notice => notice.event === 'status' && notice.post_id === canonical.id));
+  }
+
+  // The independent customer requests stay distinct. Release and status use
+  // the public request while the evidence remains attached to its candidate.
+  const first = review.first;
+  const beforeStatus = await Promise.all([existing(customerBox), existing(secondBox)]);
+  assert.equal((await review.triage(first, 'complete', true)).emailQueued, 2);
+  const messages = await Promise.all([customerBox, secondBox].map((box, index) =>
+    received(box, 'Feedback status changed', beforeStatus[index], portal + '/post/' + first.id)));
+  for (const { text, html } of messages) {
+    const contents = text + html.join('');
+    for (const secret of [review.observation.summary, review.observation.sourceReference, review.observation.id, review.candidate.id]) {
+      assert(!contents.includes(secret), 'Status email omitted internal review context');
+    }
+  }
+  assert.equal((await (await api(first.path, customer)).json()).post.status, 'complete');
+  return { canonical, mergeMail };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const browserPath = '/clone-browser.mjs';
+  const reviewBrowser = process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE
+    ? (await import(browserPath)).checkHostedCandidateReview : undefined;
   const checks = await certify({ origin: process.env.NEANDER_CERTIFICATION_ORIGIN,
-    inbox: process.env.NEANDER_CERTIFICATION_INBOX, mailToken: process.env.NEANDER_CERTIFICATION_MAIL_TOKEN });
+    inbox: process.env.NEANDER_CERTIFICATION_INBOX, mailToken: process.env.NEANDER_CERTIFICATION_MAIL_TOKEN, reviewBrowser });
   await writeFile(process.argv[2], JSON.stringify(checks));
 }

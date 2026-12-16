@@ -50,6 +50,13 @@
       "when": 1796601607000,
       "tag": "0006_unread_comment_notices",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796601608000,
+      "tag": "0007_candidate_review",
+      "breakpoints": true
     }
   ]
 }
