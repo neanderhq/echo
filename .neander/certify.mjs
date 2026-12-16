@@ -223,6 +223,15 @@ export async function checkCandidateReview({ api, admin, manager, contributor, c
   assert.equal((await sources()).length, 2);
   await linked(observation.id, 'support');
   assert.equal((await sources()).length, 3);
+  const secondEvidence = other.path + '/evidence';
+  const secondObservation = {
+    id: randomUUID(), channel: 'Support inbox', summary: prefix + ' separate support insight',
+  };
+  await api(secondEvidence, manager, { id: secondPost.id, kind: 'submission', linked: true });
+  await api(secondEvidence + '/capture', manager, secondObservation);
+  const separate = (await (await api(secondEvidence, manager)).json()).sources;
+  assert.deepEqual(separate.map(source => source.id).sort(), [secondPost.id, secondObservation.id].sort());
+  assert.deepEqual((await sources()).map(source => source.id).sort(), [first.id, secondPost.id, observation.id].sort());
   await linked(restrictedPost.id);
   assert.equal((await sources()).length, 4);
   await linked(restrictedPost.id, 'submission', false);
