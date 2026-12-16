@@ -9,7 +9,7 @@ import { useRouter } from 'next/navigation';
 import { useContext,useId,useState,type FormEvent } from 'react';
 import { Activity, ArrowUpRight, Bell, BookOpen, Compass, ChevronDown, LayoutGrid, LogIn, LogOut, MessageCircle, Menu, PanelLeftClose, PanelLeftOpen, LoaderCircle, Users } from 'lucide-react';
 import { manager,staff,type Board,type Notice,type Viewer } from '../lib/echo/model';
-import {AuthDialog,EchoMark,day,Empty,initials,Loading,Modal,NoticeBox,send,useAction,useData} from './echo-ui';
+import {AuthDialog,EchoMark,day,Empty,initials,Loading,Modal,NoticeBox,RequestProblem,send,useAction,useData} from './echo-ui';
 import {PostList,Roadmap} from './echo-lists';
 import {PostDetail,type Detail} from './echo-post';
 import {ActivityPage,BoardsSettings,PeopleSettings} from './echo-settings';
@@ -64,12 +64,20 @@ function Inbox({base,href,close,revision,refresh,viewer}:{base:string;href:strin
   const state=useData<Notice[]>(base+'/notices',revision);
   const [showDelivery,setShowDelivery]=useState(false);
   const action=useAction();
+  const markRead=(id:string)=>action.run(async()=>{
+    try {
+      await send(base+'/notices/'+id);
+    } catch(error) {
+      if(!(error instanceof RequestProblem) || error.status!==404) throw error;
+    }
+    refresh();
+  });
   return <Modal title="Notifications" description="Updates from the feedback you follow and assignments you receive." close={close}>
   <div className="form-stack">
     <NoticeBox error={state?.error||action.error}/>
     {!state?<Loading/>:state.data?.length?<ul className="notifications">{state.data.map(n=><li key={n.id} className={n.read_at?'':'unread'}>
       <div><Link href={href+'/post/'+n.post_id} onClick={close}>{n.title}</Link><p>{n.event==='status'?'Status changed':n.event==='comment'?'New comment':'Assigned to you'} · {day(n.created_at)}</p></div>
-      {!n.read_at&&<Button variant="link" className="inline-action" disabled={action.pending} onClick={async()=>{if(await action.run(()=>send(base+'/notices/'+n.id)))refresh();}}>Mark read</Button>}
+      {!n.read_at&&<Button variant="link" className="inline-action" disabled={action.pending} onClick={()=>markRead(n.id)}>Mark read</Button>}
     </li>)}</ul>:!state.error&&<Empty title="You’re all caught up" description="Updates you can access will appear here."/>}
     {viewer.role==='customer'&&<FeedbackEmailPreference base={base}/>}
     {manager(viewer.role)&&<>

@@ -43,6 +43,13 @@
       "when": 1796601606000,
       "tag": "0005_membership_pending_signin",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796601607000,
+      "tag": "0006_unread_comment_notices",
+      "breakpoints": true
     }
   ]
 }

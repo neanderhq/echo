@@ -90,9 +90,11 @@ try {
   const homepage=await fetch(origin+'/');
   assert.equal(new URL(homepage.url).pathname,'/w/lumen');
   assert((await homepage.text()).includes('/_next/static/'));
-  const fixture=await checkFeedback(origin,check);
+  const fixture=await checkFeedback(origin,check,statement=>
+    docker('exec',db,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement));
   const browser=await checkBrowser(origin);
   for(const test of ['public-phone','keyboard-public','staff-phone','keyboard-staff'])checks[test]='passed';
+  checks['inbox refreshes after a stale acknowledgment']='passed';
   assert.match(seed(),/Existing records preserved/);
   docker('restart',app);
   await waitReady(origin);
