@@ -20,7 +20,7 @@ export async function candidateReviewJourney(page, check, { workspace, prefix, r
     && await other.getByText('9', { exact: true }).isVisible());
   ok('valid-zero-is-ranked', await row(review.zero.title).getByText('0', { exact: true }).isVisible());
 
-  await other.getByRole('button', { name: 'Edit RICE score for ' + review.other.title }).click();
+  await other.getByRole('button', { name: 'Edit score for ' + review.other.title }).click();
   const form = page.getByRole('dialog');
   await form.getByLabel(/Reach/).fill('900');
   await form.getByLabel(/Effort/).fill('0');

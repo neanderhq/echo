@@ -177,7 +177,7 @@ export function Prioritization({ base, href, canWrite }: { base: string; href: s
                   </dd></div>
               </dl> : <p className="mt-2 text-sm text-muted-foreground">Unscored</p>}
             </div>
-            {canWrite && <Button variant="outline" className="justify-self-start sm:self-start" aria-label={'Edit RICE score for ' + candidate.title}
+            {canWrite && <Button variant="outline" className="justify-self-start sm:self-start" aria-label={(score ? 'Edit score for ' : 'Add score for ') + candidate.title}
               onClick={() => setEditing(candidate)}><Pencil size={16}/>{score ? 'Edit score' : 'Add score'}</Button>}
           </li>;
         })}
