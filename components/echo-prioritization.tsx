@@ -45,7 +45,7 @@ function ScoreEditor({ base, candidate, settings, close, saved }: {
   return <Modal title="Edit RICE score" description={candidate.title} close={close}>
     <form className="form-stack" onSubmit={save}>
       {previous && !current && <p className="muted">This candidate was scored using earlier settings. Enter the estimates using the current units to rank it again.</p>}
-      <Label className="form-stack small">Reach ({settings.period})
+      <Label className="form-stack small wrap-anywhere">Reach ({settings.period})
         <Input type="number" required min={0} max={Number.MAX_SAFE_INTEGER} step={1} value={reach} onChange={e => setReach(e.target.value)}/>
       </Label>
       <div className="form-stack small">
@@ -60,7 +60,7 @@ function ScoreEditor({ base, candidate, settings, close, saved }: {
       <Label className="form-stack small">Confidence (%)
         <Input type="number" required min={0} max={100} step="any" value={confidence} onChange={e => setConfidence(e.target.value)}/>
       </Label>
-      <Label className="form-stack small">Effort ({settings.effortUnit})
+      <Label className="form-stack small wrap-anywhere">Effort ({settings.effortUnit})
         <Input type="number" required min={0} step="any" value={effort} onChange={e => setEffort(e.target.value)}/>
       </Label>
       <NoticeBox error={action.error}/>
@@ -147,9 +147,9 @@ export function Prioritization({ base, href, canWrite }: { base: string; href: s
     {data && <div className="content-panel px-4 py-3 text-sm">
       <p><strong>RICE</strong> = Reach × Impact × Confidence ÷ Effort</p>
       <dl className="mt-2 grid gap-2 sm:grid-cols-3">
-        <div><dt className="text-muted-foreground">Reach period</dt><dd>{data.settings.period}</dd></div>
-        <div><dt className="text-muted-foreground">Impact scale</dt><dd className="break-words">{data.settings.impactScale.map(level => level.label + ' (' + level.value + ')').join(', ')}</dd></div>
-        <div><dt className="text-muted-foreground">Effort unit</dt><dd>{data.settings.effortUnit}</dd></div>
+        <div><dt className="text-muted-foreground">Reach period</dt><dd className="wrap-anywhere">{data.settings.period}</dd></div>
+        <div><dt className="text-muted-foreground">Impact scale</dt><dd className="wrap-anywhere">{data.settings.impactScale.map(level => level.label + ' (' + level.value + ')').join(', ')}</dd></div>
+        <div><dt className="text-muted-foreground">Effort unit</dt><dd className="wrap-anywhere">{data.settings.effortUnit}</dd></div>
       </dl>
     </div>}
     <Label className="form-stack small max-w-sm">Search candidates
@@ -167,13 +167,13 @@ export function Prioritization({ base, href, canWrite }: { base: string; href: s
               </div>
               <p className="text-sm text-muted-foreground">{candidate.board}</p>
               {score ? <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-                <div><dt className="text-muted-foreground">Impact</dt><dd>{impactName(score)} ({score.impact})</dd></div>
-                <div><dt className="text-muted-foreground">Effort</dt><dd>{score.effort} {score.settings.effortUnit}</dd></div>
+                <div><dt className="text-muted-foreground">Impact</dt><dd className="wrap-anywhere">{impactName(score)} ({score.impact})</dd></div>
+                <div><dt className="text-muted-foreground">Effort</dt><dd className="wrap-anywhere">{score.effort} {score.settings.effortUnit}</dd></div>
                 <div className="min-w-0"><dt className="text-muted-foreground">RICE {candidate.rank === null && '· earlier settings'}</dt>
                   <dd className="break-all font-medium">{printedScore(score.rice)}</dd></div>
                 <div className="col-span-2 sm:col-span-3"><dt className="sr-only">Calculation</dt>
                   <dd className="text-muted-foreground">{score.reach} × {score.impact} × {score.confidence}% ÷ {score.effort}
-                    <span className="ml-2">· Reach {score.settings.period}</span>
+                    <span className="ml-2 wrap-anywhere">· Reach {score.settings.period}</span>
                   </dd></div>
               </dl> : <p className="mt-2 text-sm text-muted-foreground">Unscored</p>}
             </div>
