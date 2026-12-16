@@ -443,3 +443,33 @@ dd { font-weight: 500; }
   .staff-location { gap:4px; }
   .staff-location a { flex-shrink:1; min-width:0; }
 }
+
+/* Account form resilience for long addresses and narrow screens. */
+.auth-dialog :where(form, fieldset, [role="alert"], [role="status"], p, h1, label) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.auth-dialog :is(a, button):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+@media (max-width: 640px) {
+  .auth-dialog :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, select) {
+    min-height: 44px;
+    font-size: 16px;
+    max-width: 100%;
+  }
+  .auth-dialog :is(button, a):not([aria-label]) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-height: 44px;
+  }
+  .auth-dialog a:not([aria-label]):not([data-slot="button"]) {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+  }
+}
+@media (max-width: 640px) {
+  .auth-label-row { flex-wrap: wrap; row-gap: 4px; }
+}
