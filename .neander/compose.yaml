@@ -20,7 +20,6 @@ x-neander:
       source: functions/feedback-email
       runtime: nodejs22.x
       handler: dispatch.handler
-      managed_services: [scheduling]
       environment:
         ECHO_DISPATCH_URL:
           binding: public_origin
