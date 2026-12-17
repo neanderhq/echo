@@ -17,10 +17,18 @@ async function checkWidth(page){
 async function signIn(page,email){
   await page.getByRole('button',{name:'Sign in',exact:true}).first().click();
   const modal=dialog(page);
+  await expect(modal.locator('[data-ui=brand-mark]')).toHaveCSS('width','44px');
+  await expect(modal.locator('[data-ui=brand-mark] svg')).toHaveCSS('width','24px');
+  await expect(modal.locator('[data-ui=brand-name]')).toHaveCSS('font-size','28px');
   await modal.getByLabel('Email').fill(email);
   await modal.getByLabel('Password').fill(demoPassword);
   await modal.getByRole('button',{name:'Sign in',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();
+  const account=page.getByRole('button',{name:/Account menu for/});
+  await account.click();
+  const menu=page.getByRole('menu');
+  await expect(menu.getByRole('menuitem',{name:'Sign out'})).toBeVisible();
+  await menu.press('Escape');
+  await expect(menu).toBeHidden();
 }
 async function capture(page,name) {
   await checkWidth(page);
@@ -118,7 +126,6 @@ export async function checkBrowser(origin) {
     await capture(customer,'phone-feedback');
     console.log('PASS public-phone');
     const phonePostURL=customer.url();
-    await customerContext.close();
 
     const kbPublic=await browser.newContext({viewport:desktop});
     const keyboard=await kbPublic.newPage();
@@ -162,6 +169,50 @@ export async function checkBrowser(origin) {
     await expect(staff.getByRole('heading',{name:'Feedback inbox'})).toBeVisible();
     await checkWidth(staff);
     const postId=phonePostURL.split('/').at(-1);
+    const noticesURL=origin+'/api/echo/lumen/notices';
+    const commentOnPhonePost=async body=>{
+      const response=await staff.request.post(origin+`/api/echo/lumen/posts/${postId}/comments`,{
+        headers:{Origin:origin},data:{body,parent:null,internal:false},
+      });
+      await expect(response).toBeOK();
+    };
+    const isInboxResponse=response=>response.url()===noticesURL&&response.request().method()==='GET';
+    const unreadComment=notices=>notices.find(n=>n.post_id===postId&&n.event==='comment'&&!n.read_at);
+    await commentOnPhonePost('The team has an update on this feedback.');
+    const [openedInbox]=await Promise.all([
+      customer.waitForResponse(isInboxResponse),
+      customer.getByRole('button',{name:'Notifications',exact:true}).click(),
+    ]);
+    const staleNotice=unreadComment(await openedInbox.json());
+    assert.ok(staleNotice);
+    const noticeRow=dialog(customer).getByRole('listitem').filter({hasText:title});
+    const markRead=noticeRow.getByRole('button',{name:'Mark read'});
+    await expect(markRead).toBeVisible();
+    const staleButton=await markRead.elementHandle();
+    await commentOnPhonePost('The team has a newer update on this feedback.');
+    const [staleAck,refreshedInbox]=await Promise.all([
+      customer.waitForResponse(response=>response.url()===noticesURL+'/'+staleNotice.id&&response.request().method()==='POST'),
+      customer.waitForResponse(isInboxResponse),
+      markRead.click(),
+    ]);
+    assert.equal(staleAck.status(),404);
+    const replacement=unreadComment(await refreshedInbox.json());
+    assert.ok(replacement);
+    assert.notEqual(replacement.id,staleNotice.id);
+    await staleButton.waitForElementState('hidden');
+    await expect(noticeRow).toHaveClass('unread');
+    await expect(markRead).toBeEnabled();
+    await expect(dialog(customer).getByRole('alert')).toHaveCount(0);
+    const [replacementAck]=await Promise.all([
+      customer.waitForResponse(response=>response.url().startsWith(noticesURL+'/')&&response.request().method()==='POST'),
+      markRead.click(),
+    ]);
+    assert.equal(replacementAck.url(),noticesURL+'/'+replacement.id);
+    assert.equal(replacementAck.status(),200);
+    await expect(markRead).toHaveCount(0);
+    console.log('PASS inbox refreshes after a stale acknowledgment');
+    await customerContext.close();
+
     await goto(staff,origin,'/staff/post/'+postId);
     await staff.getByRole('button',{name:'Edit triage'}).click();
     modal=dialog(staff);
@@ -182,6 +233,8 @@ export async function checkBrowser(origin) {
     await dialog(staff).getByRole('button',{name:'Confirm unmerge'}).click();
     await expect(staff.getByRole('button',{name:'Unmerge '+title})).toHaveCount(0);
     await expect(staff.getByText('Duplicate restored.')).toBeVisible();
+    await staff.getByRole('button',{name:'Open staff navigation'}).click();
+    await expect(dialog(staff)).toBeVisible();
     await staff.getByRole('link',{name:'Releases',exact:true}).click();
     const releaseTitle='Phone release '+nonce();
     await staff.getByRole('button',{name:'New release'}).click();
@@ -204,6 +257,32 @@ export async function checkBrowser(origin) {
     await goto(operator,origin,'/staff');
     await signIn(operator,'admin@lumen.example');
     await expect(operator.getByRole('link',{name:'A calmer notifications inbox'})).toBeVisible();
+    const header=operator.locator('.site-header');
+    const originalTop=(await header.boundingBox()).y;
+    await expect(header).toHaveCSS('height','56px');
+    await expect(header.locator('[data-ui=brand-name]')).toHaveCSS('font-size','14px');
+    await expect(header.locator('[data-ui=brand-mark]')).toHaveCSS('width','28px');
+    await expect(header.locator('[data-ui=brand-mark] svg')).toHaveCSS('width','16px');
+    await expect(header.locator('[data-ui=avatar]')).toHaveCSS('width','32px');
+    await expect(header.locator('[data-ui=account] svg')).toHaveCSS('width','16px');
+    await expect(operator.locator('aside.staff-side')).toHaveCSS('width','256px');
+    await operator.getByRole('button',{name:'Collapse sidebar'}).click();
+    await expect(header).toHaveCount(1);
+    assert.equal((await header.boundingBox()).y,originalTop);
+    const expand=operator.getByRole('button',{name:'Expand sidebar'});
+    await expect(operator.locator('aside.staff-side')).toHaveCSS('width','48px');
+    await expect(header).toHaveCSS('height','56px');
+    await expand.hover();
+    await expect(expand.locator('svg').last()).toBeVisible();
+    const staffNav=operator.getByRole('navigation',{name:'Staff navigation'});
+    await staffNav.getByRole('link',{name:'Releases'}).click();
+    await expect(operator.getByRole('button',{name:'New release'})).toBeVisible();
+    await expect(expand).toBeVisible();
+    await staffNav.getByRole('link',{name:'Feedback'}).click();
+    await expect(operator.getByRole('heading',{name:'Feedback inbox'})).toBeVisible();
+    await expand.focus();
+    await operator.keyboard.press('Enter');
+    await expect(operator.getByRole('button',{name:'Collapse sidebar'})).toBeVisible();
     const boards=operator.getByRole('navigation',{name:'Feedback boards'});
     assert(await boards.evaluate(nav=>[...nav.querySelectorAll('button')].every(button=>
       button.scrollWidth<=button.clientWidth+1 && button.getBoundingClientRect().right<=nav.getBoundingClientRect().right+1)),
@@ -221,6 +300,7 @@ export async function checkBrowser(origin) {
     await expect(operator.getByRole('button',{name:'Edit triage'})).toBeFocused();
     await expect(operator.getByRole('main').getByText('In progress',{exact:true})).toBeVisible();
     await activate(operator,operator.getByRole('link',{name:'Releases',exact:true}));
+    await expect(operator.getByRole('navigation',{name:'Breadcrumb'}).locator('[aria-current]')).toHaveText('Releases');
     await activate(operator,operator.getByRole('button',{name:'New release'}));
     modal=dialog(operator);
     const keyboardRelease='Keyboard release '+nonce();

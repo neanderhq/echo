@@ -49,23 +49,40 @@ export function prepareLegacyReplyBudget(sql) {
   const fixture = budgetWorkspace(sql, 2, 1);
   const { workspace, discussion, senders, recipients } = fixture;
   const [former] = senders;
-  for (let index = 0; index < 3; index++) {
+  for (let index = 0; index < 33; index++) {
+    const pending = index >= 3;
     const { post, parent } = discussion(recipients[0]);
     const reply = randomUUID();
     sql(`INSERT INTO comments (id,post_id,author_id,parent_id,body)
       VALUES ('${reply}','${post}','${former.id}','${parent}','Legacy fixture reply');
-      INSERT INTO feedback_emails (workspace_id,recipient_id,post_id,actor_id,event,event_key,comment_id,preference_revision,state)
-      VALUES ('${workspace}','${recipients[0].id}','${post}','${former.id}','reply','${reply}','${reply}',1,'suppressed');`);
+      INSERT INTO feedback_emails (workspace_id,recipient_id,post_id,actor_id,event,event_key,comment_id,
+        preference_revision,state,created_at,due_at)
+      VALUES ('${workspace}','${recipients[0].id}','${post}','${former.id}','reply','${reply}','${reply}',
+        1,'${pending ? 'queued' : 'suppressed'}',now()-interval '${pending ? '2 hours' : '0 hours'}',now()+interval '1 day');`);
   }
   sql(`UPDATE memberships SET role='contributor' WHERE workspace_id='${workspace}' AND account_id='${former.id}'`);
   return fixture;
 }
 
 export async function checkLegacyReplyBudget(origin, sql, { workspace, slug, senders, recipients, discussion }) {
-  assert.equal(sql(`SELECT count(*) FROM feedback_emails WHERE workspace_id='${workspace}' AND customer_reply IS NULL`), '3');
+  assert.equal(sql(`SELECT count(*) FROM feedback_emails WHERE workspace_id='${workspace}' AND customer_reply IS NULL`), '33');
   const { id, emailQueued } = await addReply(origin, slug, senders[1], discussion(recipients[0]));
   assert.ok(id);
   assert.equal(emailQueued, 0);
+
+  const capped = await addReply(origin, slug, senders[0], discussion(recipients[0]));
+  assert.match(capped.id, /^[\da-f-]{36}$/);
+  assert.equal(capped.emailQueued, 0);
+  assert.equal(sql(`SELECT count(*) FROM comments WHERE id='${capped.id}'`), '1');
+  assert.equal(sql(`SELECT count(*) FROM feedback_emails WHERE workspace_id='${workspace}' AND state='queued'`), '30');
+
+  sql(`UPDATE feedback_emails SET state='suppressed' WHERE id=(
+    SELECT id FROM feedback_emails WHERE workspace_id='${workspace}' AND customer_reply IS NULL
+      AND state='queued' ORDER BY id LIMIT 1
+  )`);
+  const admitted = await addReply(origin, slug, senders[0], discussion(recipients[0]));
+  assert.equal(admitted.emailQueued, 1);
+  assert.equal(sql(`SELECT count(*) FROM feedback_emails WHERE workspace_id='${workspace}' AND state='queued'`), '30');
 }
 
 export async function checkReplyBudget(origin, sql) {

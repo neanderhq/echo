@@ -7,6 +7,7 @@ export const statusNames: Record<Status, string> = {
   open: 'Open', review: 'Under review', planned: 'Planned', progress: 'In progress', complete: 'Complete', closed: 'Closed',
 };
 export const pageSize = 12;
+export const roadmapStatuses = ['review', 'planned', 'progress', 'complete'] as const;
 
 export type Status = typeof statuses[number];
 export type Audience = typeof audiences[number];
@@ -26,6 +27,11 @@ export type Post = {
   author: string; author_id: string; votes: number; comments: number; voted: boolean; following: boolean;
   version: number; archived?: boolean; owner_id?: string | null; owner?: string | null;
   priority?: Priority; tags?: string[];
+};
+export type RoadmapCard = Pick<Post, 'id' | 'title' | 'board' | 'status' | 'votes' | 'voted'>;
+export type RoadmapPage = {
+  posts: RoadmapCard[]; total: number; page: number; pageSize: number;
+  statusTotals: Partial<Record<Status, number>>;
 };
 export type Comment = {
   id: string; post_id: string; author_id: string; author: string; body: string; parent_id: string | null;

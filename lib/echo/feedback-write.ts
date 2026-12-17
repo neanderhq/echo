@@ -12,18 +12,35 @@ async function categoryOn(ctx: Context, board: string, category: string | null) 
 }
 type Event = 'status'|'comment'|'assignment';
 async function notify(ctx: Context, post: string, event: Event, recipient: string | null = null) {
-  await ctx.db.query(`
-    INSERT INTO notifications(workspace_id,account_id,post_id,event)
-    SELECT $1,m.account_id,p.id,$4
-    FROM posts p JOIN boards b ON b.id=p.board_id
-    JOIN memberships m ON m.workspace_id=p.workspace_id
-    WHERE p.id=$2 AND p.workspace_id=$1 AND m.active AND m.account_id<>$3
-      AND (b.audience='public' OR m.role<>'customer' OR
-          (b.audience='custom' AND EXISTS(SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=m.account_id)))
-      AND CASE WHEN $4='assignment' THEN m.account_id=$5
-        ELSE EXISTS(SELECT 1 FROM follows f JOIN posts related ON related.id=f.post_id
-          WHERE (related.id=p.id OR related.merged_into=p.id) AND f.account_id=m.account_id) END
-  `,[ctx.workspace.id,post,requireUser(ctx).id,event,recipient]);
+  // Workspace writes serialize this replacement with merges and Mark read.
+  // A fresh ID keeps acknowledgments for the superseded notice harmless.
+  const recipients = `
+    WITH recipients AS (
+      SELECT m.account_id
+      FROM posts original JOIN posts p ON p.id=coalesce(original.merged_into,original.id)
+      JOIN boards b ON b.id=p.board_id
+      JOIN memberships m ON m.workspace_id=p.workspace_id
+      WHERE original.id=$2 AND p.workspace_id=$1 AND m.active AND m.account_id<>$3
+        AND (b.audience='public' OR m.role<>'customer' OR
+            (b.audience='custom' AND EXISTS(SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=m.account_id)))
+        AND CASE WHEN $4='assignment' THEN m.account_id=$5
+          ELSE EXISTS(SELECT 1 FROM follows f JOIN posts related ON related.id=f.post_id
+            WHERE (related.id=p.id OR related.merged_into=p.id) AND f.account_id=m.account_id) END
+    )
+  `;
+  const params = [ctx.workspace.id,post,requireUser(ctx).id,event,recipient];
+  if (event==='comment') {
+    await ctx.db.query(`${recipients}
+      DELETE FROM notifications
+      WHERE workspace_id=$1 AND post_id=$2 AND event='comment' AND read_at IS NULL
+        AND account_id IN (SELECT account_id FROM recipients)
+    `,params);
+  }
+  await ctx.db.query(`${recipients}
+    INSERT INTO notifications(workspace_id,account_id,post_id,event,created_at)
+    SELECT $1,account_id,$2,$4,CASE WHEN $4='comment' THEN statement_timestamp() ELSE now() END
+    FROM recipients
+  `,params);
 }
 const createPostInput = z.object({
   board:uuid, title:word('Title',120,4), body:word('Details',6000,10),
@@ -108,11 +125,11 @@ export async function comment(ctx:Context,id:string,commentId:string|undefined,v
   `,[discussionPost,user.id,input.parent,input.body,input.internal,input.key??null,input.key?fingerprint:null]);
   if(!saved) throw new Error('Comment insert returned no record.');
   const event=input.parent?'reply':staff(user.role)?'announcement':null;
-  const emailQueued=!input.internal && event ?
-    await enqueueFeedbackEmail(ctx,post.id,event,saved.id,{comment:saved.id}) : 0;
-  if(!input.internal) await notify(ctx,post.id,'comment');
+  const email=!input.internal && event ?
+    await enqueueFeedbackEmail(ctx,post.id,event,saved.id,{comment:saved.id}) : {emailQueued:0};
+  if(!input.internal) await notify(ctx,discussionPost,'comment');
   if(staff(user.role)) await audit(ctx,input.internal?'Added internal note':'Added public comment',post.id);
-  return {...saved,emailQueued};
+  return {...saved,...email};
 }
 const triageInput=z.object({
   version,status:z.enum(statuses),priority:z.enum(priorities),owner:uuid.nullable(),category:uuid.nullable(),
@@ -138,11 +155,11 @@ export async function triage(ctx:Context,id:string,value:unknown) {
   `,[post.id,input.status,input.priority,input.owner,input.category,tags]);
   const statusChanged=post.status!==input.status;
   if(statusChanged) await notify(ctx,post.id,'status');
-  const emailQueued=statusChanged && input.notifyCustomers ?
-    await enqueueFeedbackEmail(ctx,post.id,'status',String(post.version+1),{status:input.status}) : 0;
+  const email=statusChanged && input.notifyCustomers ?
+    await enqueueFeedbackEmail(ctx,post.id,'status',String(post.version+1),{status:input.status}) : {emailQueued:0};
   if(input.owner && post.owner_id!==input.owner) await notify(ctx,post.id,'assignment',input.owner);
   await audit(ctx,'Updated feedback triage',post.id);
-  return {id:post.id,emailQueued};
+  return {id:post.id,...email};
 }
 
 const mergeInput=z.object({target:uuid,version,targetVersion:version}).strict();
@@ -159,6 +176,14 @@ export async function merge(ctx:Context,id:string,value:unknown,undo=false) {
   }
   await ctx.db.query('UPDATE posts SET merged_into=$2,version=version+1 WHERE id=$1',[source.id,undo?null:target.id]);
   await ctx.db.query('UPDATE posts SET version=version+1 WHERE id=$1',[target.id]);
+  if (!undo) {
+    // Acknowledgments from before the merge covered a smaller discussion.
+    await ctx.db.query(`
+      UPDATE notifications SET id=gen_random_uuid()
+      WHERE workspace_id=$1 AND event='comment' AND read_at IS NULL
+        AND post_id IN (SELECT id FROM posts WHERE workspace_id=$1 AND (id=$2 OR merged_into=$2))
+    `,[ctx.workspace.id,target.id]);
+  }
   if (undo && !await one(ctx.db,'SELECT 1 FROM posts WHERE merged_into=$1 LIMIT 1',[target.id])) {
     await ctx.db.query('DELETE FROM merge_ballots WHERE post_id=$1',[target.id]);
   }

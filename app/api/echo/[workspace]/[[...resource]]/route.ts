@@ -5,6 +5,8 @@ import { authenticate,context,loginWithPassword,sameOrigin } from '../../../../.
 import { absent,insist,Problem,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
 import { boards,csvCell,detail,listPosts } from '../../../../../lib/echo/feedback-read';
 import { archive,authorizeUpload,comment,createPost,feedbackPreference,file,merge,triage,upload } from '../../../../../lib/echo/feedback-write';
+import { candidateEvidence,captureSupport,linkEvidence,supportObservations } from '../../../../../lib/echo/evidence';
+import { candidateRanking,saveCandidateScore,savePrioritizationSettings } from '../../../../../lib/echo/prioritization';
 import { mailEnabled } from '../../../../../lib/echo/mail';
 import { cancelInvitation, invite, pendingInvitations } from '../../../../../lib/echo/onboarding';
 import { manager } from '../../../../../lib/echo/model';
@@ -22,6 +24,9 @@ async function read(ctx:Context,parts:string[],query:URLSearchParams) {
     query.delete('staff');
     return id?detail(ctx,id,staffView,query):listPosts(ctx,query,staffView?'staff':'portal');
   }
+  if(resource==='prioritization' && !id) return candidateRanking(ctx,query);
+  if(resource==='support-observations' && !id) return supportObservations(ctx,query);
+  if(resource==='posts' && id && action==='evidence') return candidateEvidence(ctx,id);
   if(resource==='release-options' && !id) {
     insist(manager(requireUser(ctx).role));
     return listPosts(ctx,query,'release-options');
@@ -51,12 +56,18 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
   if(resource==='auth' && id && !action && req.method==='POST') return authenticate(ctx,req,id,value);
   requireUser(ctx);
   if(resource==='email-preference' && !id && req.method==='POST') return emailPreference(ctx,value);
+  if(resource==='prioritization' && id==='settings' && !action && req.method==='POST') return savePrioritizationSettings(ctx,value);
   if(resource==='posts') {
     if(!id && req.method==='POST') return createPost(ctx,value);
     if(id && req.method==='POST') {
       switch(action) {
         case 'vote': case 'follow': if(!child) return feedbackPreference(ctx,id,action,value); break;
         case 'comments': return comment(ctx,id,child,value);
+        case 'score': if(!child) return saveCandidateScore(ctx,id,value); break;
+        case 'evidence':
+          if(!child) return linkEvidence(ctx,id,value);
+          if(child==='capture') return captureSupport(ctx,id,value);
+          break;
         case 'triage': if(!child) return triage(ctx,id,value); break;
         case 'merge': case 'unmerge': if(!child) return merge(ctx,id,value,action==='unmerge'); break;
         case 'archive': if(!child) return archive(ctx,id,value); break;
@@ -108,13 +119,17 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       if(uploadId) return upload(ctx,uploadId,body);
       return mutate?write(ctx,req,parts,body):read(ctx,parts,new URL(req.url).searchParams);
     });
-    if(result && 'emailQueued' in result && Number(result.emailQueued)>0) after(async()=>{
-      if(publishedEmailRuntime()) {
-        if(!await ensureEmailSchedule()) console.error('Echo feedback email is queued while scheduling is unavailable.');
-      } else if(mailEnabled()) {
-        await drainFeedbackEmail().catch(()=>console.error('Echo could not drain preview feedback email.'));
-      }
-    });
+    if(result && 'emailQueued' in result && 'staffEmailCapped' in result) {
+      const {staffEmailCapped,...response}=result;
+      if(Number(response.emailQueued)>0 || staffEmailCapped===true) after(async()=>{
+        if(publishedEmailRuntime()) {
+          if(!await ensureEmailSchedule()) console.error('Echo feedback email is queued while scheduling is unavailable.');
+        } else if(mailEnabled()) {
+          await drainFeedbackEmail().catch(()=>console.error('Echo could not drain preview feedback email.'));
+        }
+      });
+      return Response.json(response,{headers});
+    }
     return result instanceof Response?result:Response.json(result,{headers});
   } catch(error) {
     if(error instanceof Problem) return Response.json({error:error.message},{status:error.status,headers});

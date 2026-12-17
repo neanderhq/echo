@@ -15,7 +15,10 @@ export async function dependenciesReady() {
           ) AND EXISTS (
             SELECT 1 FROM pg_attribute
             WHERE attrelid=to_regclass('memberships') AND attname='pending_signin' AND NOT attisdropped
-          )
+          ) AND to_regclass('prioritization_settings') IS NOT NULL
+            AND to_regclass('candidate_scores') IS NOT NULL
+            AND to_regclass('support_observations') IS NOT NULL
+            AND to_regclass('candidate_evidence') IS NOT NULL
       `));
     return Boolean(configured);
   } catch {

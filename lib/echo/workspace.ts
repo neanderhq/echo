@@ -255,17 +255,34 @@ export async function publishRelease(ctx:Context,id:string,value:unknown) {
 }
 export async function notices(ctx:Context,id?:string) {
   const viewer=requireUser(ctx);
+  // Use the same unread representative for the inbox and for Mark read.
   const rows=(await ctx.db.query<Notice>(`
     SELECT n.id,p.id post_id,p.title,n.event,n.created_at,n.read_at FROM notifications n
     JOIN posts original ON original.id=n.post_id JOIN posts p ON p.id=coalesce(original.merged_into,original.id)
     JOIN boards b ON b.id=p.board_id
     WHERE n.workspace_id=$1 AND n.account_id=$2 AND ${boardAccess} AND NOT p.archived
       AND ($4::uuid IS NULL OR n.id=$4)
+      AND (n.event<>'comment' OR n.read_at IS NOT NULL OR NOT EXISTS (
+        SELECT 1 FROM notifications newer JOIN posts related ON related.id=newer.post_id
+        WHERE newer.workspace_id=n.workspace_id AND newer.account_id=n.account_id
+          AND newer.event='comment' AND newer.read_at IS NULL
+          AND (related.id=p.id OR related.merged_into=p.id)
+          AND (newer.created_at>n.created_at OR (newer.created_at=n.created_at AND newer.id<n.id))
+      ))
     ORDER BY n.created_at DESC,n.id LIMIT 100
   `,[...visibility(ctx),id?validate(uuid,id):null])).rows;
   if(!id) return rows;
-  if(!rows.length) throw absent();
-  await canonical(ctx,rows[0].post_id);
+  const notice=rows[0];
+  if(!notice) throw absent();
+  await canonical(ctx,notice.post_id);
+  if(notice.event==='comment' && !notice.read_at) {
+    // The visible row represents every pending comment notice in this discussion.
+    await ctx.db.query(`
+      DELETE FROM notifications
+      WHERE workspace_id=$1 AND account_id=$2 AND id<>$3 AND event='comment' AND read_at IS NULL
+        AND post_id IN (SELECT id FROM posts WHERE id=$4 OR merged_into=$4)
+    `,[ctx.workspace.id,viewer.id,id,notice.post_id]);
+  }
   await ctx.db.query('UPDATE notifications SET read_at=coalesce(read_at,now()) WHERE id=$1 AND account_id=$2',[id,viewer.id]);
   return {id};
 }

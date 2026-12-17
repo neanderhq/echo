@@ -6,6 +6,7 @@ import { resolve, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { Client } from 'pg';
+import { checkCandidateReviewLocally } from './check-candidate-review.mjs';
 import { checkFeedback, demoPassword } from './check-feedback.mjs';
 import { checkBrowser } from './check-browser.mjs';
 import { checkPreviewEmail } from './check-preview-email.mjs';
@@ -128,11 +129,13 @@ try {
   const homepage=await fetch(origin+'/');
   assert.equal(new URL(homepage.url).pathname,'/w/lumen');
   assert((await homepage.text()).includes('/_next/static/'));
-  const fixture=await checkFeedback(origin,check);
+  const fixture=await checkFeedback(origin,check,statement=>
+    docker('exec',db,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement));
   await verifyLoginIsolation(databasePort);
   check('sign-in budgets preserve access for other sources and concurrent workspace writes');
   const browser=await checkBrowser(origin);
   for(const test of ['public-phone','keyboard-public','staff-phone','keyboard-staff'])checks[test]='passed';
+  checks['inbox refreshes after a stale acknowledgment']='passed';
   assert.match(seed(),/Existing records preserved/);
   docker('restart',app);
   await waitReady(origin);
@@ -205,7 +208,8 @@ try {
   assert.equal((await fetch(selfServe+'/api/ready')).status,503);
   await assertStartupReadiness(selfServe, 503);
   docker('rm','--force',onboardingApp);
-  const sql=statement=>docker('exec',onboardingDb,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
+  const databaseSql=(database,statement)=>docker('exec',database,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement).trim();
+  const sql=statement=>databaseSql(onboardingDb,statement);
   const priorJournal=join(legacyMigrations,'prior-feedback-journal.json');
   const roleMigration=journal.entries.findIndex(entry=>entry.tag==='0003_feedback_reply_role');
   assert.ok(roleMigration>0);
@@ -240,6 +244,7 @@ try {
   await checkReplyBudget(selfServe,sql);
   await checkLegacyReplyBudget(selfServe,sql,legacyReply);
   check('customer reply email limits hold across senders, recipients, role changes, and concurrent comments');
+  check('legacy pending replies reserve staff capacity after upgrading');
   await startDatabase(previewDb);
   migrate(previewDb);
   const previewHost='127.0.0.1:'+await freePort();
@@ -248,7 +253,10 @@ try {
   docker('run','--detach','--name',previewApp,'--network',network,'--publish',previewHost+':8080',
     ...credentialsFor(previewDb),'--env','ECHO_APP_ORIGIN='+previewOrigin,...previewEnv,image);
   await waitReady(previewOrigin);
-  await checkPreviewEmail(previewOrigin,'http://'+mailboxHost,awsFixture,check);
+  await checkPreviewEmail(previewOrigin,'http://'+mailboxHost,awsFixture,check,statement=>databaseSql(previewDb,statement));
+
+  await checkCandidateReviewLocally(origin);
+  check('candidate evidence and ranking through the staff browser, with role and workspace boundaries');
 
   const dbPort=await freePort(), devPort=await freePort();
   await startDatabase(bootstrapDb,dbPort);

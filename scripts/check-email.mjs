@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
 import { handler } from '../functions/feedback-email/dispatch.mjs';
+import { checkReviewerNotifications, reviewPostActions } from '../.neander/certify.mjs';
 import { checkEmailFormat } from './check-email-format.mjs';
 
 const workspace='mail-workshop';
@@ -50,16 +51,16 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     const response=await fetch(mailbox+'/api/v1/message/'+id,{signal:AbortSignal.timeout(3000)});
     return response.json();
   }
-  async function signup(person,handle,kind='customer'){
+  async function signup(person,handle,kind='customer',targetWorkspace=workspace){
     await request(person.ctx,'/api/onboarding/'+kind,kind==='company'?{email:email(handle)}:
-      {email:email(handle),workspace, ...(kind==='customer'?{board:'feature-requests'}:{})},202);
+      {email:email(handle),workspace:targetWorkspace, ...(kind==='customer'?{board:'feature-requests'}:{})},202);
     const mail=(await messages()).find(row=>row.To.some(a=>a.Address===email(handle))&&
       row.Subject.includes(kind==='company'?'create an Echo workspace':'join an Echo feedback portal'));
     assert(mail,'missing verification email for '+handle);
     const text=(await readMessage(mail.ID)).Text;
     const link=new URL(text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)[0]);
     const data={token:new URLSearchParams(link.hash.slice(1)).get('token'),name:handle,password};
-    const joined=await request(person.ctx,'/api/onboarding/complete',kind==='company'?{...data,workspaceName:longWorkspaceName,slug:workspace}:data);
+    const joined=await request(person.ctx,'/api/onboarding/complete',kind==='company'?{...data,workspaceName:longWorkspaceName,slug:targetWorkspace}:data);
     accountIds[handle]=joined.viewer.id;
   }
   const api=(person,path,data,status)=>request(person.ctx,apiRoot+path,data,status);
@@ -114,8 +115,9 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     const other=(await messages()).find(m=>m.To.some(a=>a.Address===email('outsider')));
     const otherToken=(await readMessage(other.ID)).Text.match(/#token=([\w-]{43})/)[1];
     await request(outsider.ctx,'/api/onboarding/complete',{token:otherToken,workspaceName:'Outside Mail',slug:foreignWorkspace,name:'Outside Member',password});
-    await request(outsider.ctx,'/api/echo/'+foreignWorkspace+'/boards',
-      {name:'Feature requests',slug:'feature-requests',audience:'public',description:''});
+    const foreignApi=(person,path,data)=>request(person.ctx,'/api/echo/'+foreignWorkspace+path,data);
+    const foreignBoard=(await foreignApi(outsider,'/boards',
+      {name:'Feature requests',slug:'feature-requests',audience:'public',description:''})).id;
     const voterElsewhere=await actor();
     const existingMailIds=new Set((await messages()).map(row=>row.ID));
     await request(voterElsewhere.ctx,'/api/onboarding/customer',{workspace:foreignWorkspace,board:'feature-requests',email:email('voter')},202);
@@ -425,6 +427,145 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await desktop.page.setViewportSize(size);
     await expect(emailFrame.getByRole('link',{name:'Unsubscribe from feedback emails'})).toBeVisible();
     await desktop.page.screenshot({path:resultDir+'feedback-email-mailbox-phone.png',animations:'disabled'});
+
+    const budgetPost=(await addPost(author,board,'Feedback update budget')).id;
+    const priorAdmissions=Number(sql(`
+      SELECT count(*) FROM feedback_emails e JOIN workspaces w ON w.id=e.workspace_id
+      WHERE w.slug='${workspace}' AND e.created_at>now()-interval '1 hour'
+        AND e.customer_reply=false
+    `));
+    const remaining=30-priorAdmissions;
+    assert.ok(remaining>2);
+    for(let i=1;i<remaining;i++){
+      assert.equal((await status(admin,budgetPost,i%2?'review':'planned')).emailQueued,1);
+    }
+    await interact(follower,budgetPost,'vote');
+    assert.equal((await addComment(admin,budgetPost,'The team is reviewing the feedback.')).emailQueued,1);
+    assert.deepEqual(states(budgetPost),{queued:remaining});
+
+    const disabledAtCapacity=await mode('disable-schedule');
+    assert.equal(disabledAtCapacity.schedule.State,'DISABLED');
+    await mode('schedule-unavailable');
+    await restart();
+    await mode('normal');
+    assert.equal((await api(admin,'/email-delivery')).scheduled,false);
+    const before=new Set((await api(author,'/notices')).map(notice=>notice.id));
+    const body='The team will share the next update here.';
+    const saved=await addComment(admin,budgetPost,body);
+    assert.ok(saved.id);
+    assert.deepEqual(saved,{id:saved.id,emailQueued:0});
+    await expect.poll(async()=>(await api(admin,'/email-delivery')).scheduled).toBe(true);
+    assert.equal((await mode('normal')).scheduleWrites,disabledAtCapacity.scheduleWrites+1);
+    assert.deepEqual(states(budgetPost),{queued:remaining});
+    check('a capped published update restores the schedule without admitting email');
+
+    assert.equal((await status(admin,budgetPost,'complete')).emailQueued,0);
+    const updated=await api(author,'/posts/'+budgetPost);
+    assert.equal(updated.post.status,'complete');
+    assert.equal(updated.discussion.find(row=>row.id===saved.id)?.body,body);
+    const notices=await api(author,'/notices');
+    assert.deepEqual(notices.filter(row=>row.post_id===budgetPost&&!before.has(row.id)).map(row=>row.event).sort(),
+      ['comment','status']);
+    assert.deepEqual(states(budgetPost),{queued:remaining});
+
+    sql(`
+      WITH older_jobs AS (
+        SELECT id,row_number() OVER (ORDER BY id) AS position FROM feedback_emails
+        WHERE post_id='${budgetPost}' ORDER BY id LIMIT 2
+      )
+      UPDATE feedback_emails e SET created_at=now()-interval '2 hours',
+        state=CASE WHEN older_jobs.position=1 THEN 'queued' ELSE 'sending' END,
+        claimed_at=CASE WHEN older_jobs.position=2 THEN now() END
+      FROM older_jobs WHERE e.id=older_jobs.id
+    `);
+    assert.deepEqual(states(budgetPost),{queued:remaining-1,sending:1});
+    assert.equal((await addComment(admin,budgetPost,'The team is still working on this.')).emailQueued,0);
+    assert.deepEqual(states(budgetPost),{queued:remaining-1,sending:1});
+
+    sql(`UPDATE feedback_emails SET state='uncertain' WHERE post_id='${budgetPost}' AND state='sending'`);
+    assert.equal((await addComment(admin,budgetPost,'Here is the latest update from the team.')).emailQueued,1);
+    assert.deepEqual(states(budgetPost),{queued:remaining,uncertain:1});
+    check('older queued and sending staff email count until they reach a terminal state');
+
+    sql(`
+      WITH recent_jobs AS (
+        SELECT id,row_number() OVER (ORDER BY id) AS position FROM feedback_emails
+        WHERE post_id='${budgetPost}' AND state='queued' AND created_at>now()-interval '1 hour'
+        ORDER BY id LIMIT 2
+      )
+      UPDATE feedback_emails e SET state='failed',attempts=5,
+        created_at=CASE WHEN recent_jobs.position=1 THEN now()-interval '2 hours' ELSE e.created_at END
+      FROM recent_jobs WHERE e.id=recent_jobs.id;
+      INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,status,
+        preference_revision,customer_reply,state,attempts,created_at)
+      SELECT workspace_id,recipient_id,post_id,actor_id,event,'older-staff-failure',status,
+        preference_revision,false,'failed',5,now()-interval '3 hours'
+      FROM feedback_emails WHERE post_id='${budgetPost}' AND event='status' LIMIT 1;
+    `);
+    assert.deepEqual(states(budgetPost),{queued:remaining-2,uncertain:1,failed:3});
+    await api(admin,'/email-delivery',{});
+    assert.deepEqual(states(budgetPost),{queued:remaining,uncertain:1,failed:1});
+    assert.equal(sql(`
+      SELECT count(*) FROM feedback_emails
+      WHERE post_id='${budgetPost}' AND state='failed' AND created_at<now()-interval '1 hour'
+    `),'1');
+    await api(admin,'/email-delivery',{});
+    assert.deepEqual(states(budgetPost),{queued:remaining,uncertain:1,failed:1});
+    check('delivery retries use remaining staff capacity and preserve retries already counted');
+
+    const foreignPost=(await foreignApi(voterElsewhere,'/posts',{
+      board:foreignBoard,title:'Feedback from another workspace',body:'An update for the other workspace.',category:null,key:randomUUID(),
+    })).id;
+    assert.equal((await foreignApi(outsider,'/posts/'+foreignPost+'/comments',{
+      body:'The team has an update.',parent:null,internal:false,key:randomUUID(),
+    })).emailQueued,1);
+    assert.deepEqual(states(foreignPost),{queued:1});
+    for(let i=0;i<4&&states(foreignPost).queued;i++) await runSchedule();
+    assert.deepEqual(states(foreignPost),{accepted:1});
+    check('staff feedback email admissions stay bounded per workspace while product updates save');
+    const reviewWorkspace = 'fictional-reviewer-notifications';
+    const productLead = await actor(), firstSubmitter = await actor(), secondSubmitter = await actor();
+    await signup(productLead, 'review-lead', 'company', reviewWorkspace);
+    const reviewApi = async (path, person, value, expected) => {
+      const result = await request(person.ctx, '/api/echo/' + reviewWorkspace + path, value, expected);
+      return { json: async () => result };
+    };
+    const reviewBoard = await (await reviewApi('/boards', productLead, {
+      name: 'Reviewer feedback', slug: 'feature-requests', audience: 'public', description: 'Fictional submissions only.',
+    })).json();
+    await signup(firstSubmitter, 'review-first', 'customer', reviewWorkspace);
+    await signup(secondSubmitter, 'review-second', 'customer', reviewWorkspace);
+    const review = reviewPostActions(reviewApi, productLead, reviewBoard, 'Fictional reviewer');
+    review.first = await review.makePost(firstSubmitter, 'Independent submission');
+    review.candidate = await review.makePost(productLead, 'Feature candidate');
+    await reviewApi(review.first.path + '/vote', secondSubmitter, { active: true });
+    review.observation = { id: randomUUID(), channel: 'Support', summary: 'Private reviewer observation', sourceReference: 'Fictional private reference' };
+    await reviewApi(review.candidate.path + '/evidence/capture', productLead, review.observation);
+    const statusReceipt = await checkReviewerNotifications({
+      api: reviewApi, review, manager: productLead, customer: firstSubmitter, second: secondSubmitter,
+      customerBox: email('review-first'), secondBox: email('review-second'),
+      existing: async () => new Set((await messages()).map(row => row.ID)),
+      received: async (address, subject, previous, link) => {
+        const find = async () => {
+          for (const row of await messages()) {
+            if (previous.has(row.ID) || row.Subject !== subject || !row.To.some(recipient => recipient.Address === address)) continue;
+            const mail = await readMessage(row.ID);
+            if (mail.Text.includes(link)) return { id: row.ID, text: mail.Text, html: [mail.HTML] };
+          }
+        };
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const receipt = await find();
+          if (receipt) return receipt;
+          await runSchedule();
+        }
+        const receipt = await find();
+        assert(receipt, 'Expected a new inbox receipt for the fictional canonical or independent request');
+        return receipt;
+      },
+      portal: origin + '/w/' + reviewWorkspace,
+    });
+    assert.equal(statusReceipt.mergeMail.length, 2);
+    check('two opted-in submitters receive canonical merge and independent request status emails');
     assert.deepEqual(errors,[]);
   } finally {
     await browser.close();

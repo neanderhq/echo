@@ -55,19 +55,43 @@ const customerReplyBudget = `
       AND jobs.created_at>statement_timestamp()-interval '1 hour'
   )`;
 
+const staffEmail = "(jobs.event<>'reply' OR jobs.customer_reply IS FALSE)";
+const possibleStaffEmail = "(jobs.event<>'reply' OR jobs.customer_reply IS DISTINCT FROM true)";
+const recentEmail = "jobs.created_at>statement_timestamp()-interval '1 hour'";
+
+// Unclassified replies reserve capacity while pending, regardless of when they were admitted.
+const staffEmailBudget = `
+    SELECT greatest(30-count(*),0) AS remaining
+    FROM feedback_emails jobs
+    WHERE jobs.workspace_id=$1
+      AND ((${staffEmail} AND ${recentEmail})
+        OR (${possibleStaffEmail} AND jobs.state IN ('queued','sending')))`;
+
 export async function enqueueFeedbackEmail(ctx: Context, post: string, event: Event, key: string,
   details: { comment?: string; status?: Status }) {
   const actor = requireUser(ctx);
   const customerReply = actor.role==='customer' && event==='reply';
-  // The write transaction holds the workspace lock across the budget check and insert.
-  const result = await ctx.db.query(`
+  const parameters = [ctx.workspace.id,post,event,actor.id,details.comment??null,key,details.status??null,customerReply];
+  const recipients = recipientQuery('');
+  const insert = `
     INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,comment_id,status,preference_revision,customer_reply,created_at)
     SELECT $1,account_id,$2,$4,$3,$6,$5,$7,revision,$8::boolean,statement_timestamp()
-    FROM (${recipientQuery('')}) eligible
-    ${customerReply?customerReplyBudget:''}
-    ON CONFLICT (post_id,event,event_key,recipient_id) DO NOTHING
-  `, [ctx.workspace.id,post,event,actor.id,details.comment??null,key,details.status??null,customerReply]);
-  return result.rowCount ?? 0;
+    FROM ${customerReply?`(${recipients}) eligible ${customerReplyBudget}`:
+      'eligible ORDER BY account_id LIMIT (SELECT remaining FROM staff_budget)'}
+    ON CONFLICT (post_id,event,event_key,recipient_id) DO NOTHING`;
+  // The write transaction holds the workspace lock across the budget check and insert.
+  if (customerReply) {
+    const result = await ctx.db.query(insert, parameters);
+    return {emailQueued:result.rowCount??0,staffEmailCapped:false};
+  }
+  const result = await one<{emailQueued:number;staffEmailCapped:boolean}>(ctx.db, `
+    WITH eligible AS (${recipients}), staff_budget AS (${staffEmailBudget}), admitted AS (${insert} RETURNING 1)
+    SELECT count(*)::int AS "emailQueued",
+      (SELECT remaining=0 FROM staff_budget) AND EXISTS (SELECT 1 FROM eligible) AS "staffEmailCapped"
+    FROM admitted
+  `, parameters);
+  if (!result) throw new Error('Feedback email admission returned no result.');
+  return result;
 }
 
 function available() {
@@ -109,9 +133,19 @@ export async function unsubscribeFeedbackEmail(db:PoolClient, value:unknown) {
 
 export async function emailCounts(ctx: Context, retry = false) {
   insist(manager(requireUser(ctx).role));
+  // The retry request holds the workspace lock used for new admissions.
   if (retry) await ctx.db.query(`
+    WITH staff_budget AS (${staffEmailBudget}), failed AS (
+      SELECT jobs.id,jobs.created_at,
+        ${possibleStaffEmail} AND NOT (${staffEmail} AND ${recentEmail}) AS needs_capacity
+      FROM feedback_emails jobs WHERE jobs.workspace_id=$1 AND jobs.state='failed'
+    ), limited_retries AS (
+      SELECT id FROM failed WHERE needs_capacity
+      ORDER BY created_at,id LIMIT (SELECT remaining FROM staff_budget)
+    )
     UPDATE feedback_emails SET state='queued',attempts=0,due_at=now()
     WHERE workspace_id=$1 AND state='failed'
+      AND id IN (SELECT id FROM failed WHERE NOT needs_capacity UNION ALL SELECT id FROM limited_retries)
   `, [ctx.workspace.id]);
   return (await ctx.db.query<{state:string;count:number}>(`
     SELECT state,count(*)::int FROM feedback_emails WHERE workspace_id=$1 GROUP BY state

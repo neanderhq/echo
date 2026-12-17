@@ -6,8 +6,8 @@ import { Label } from './ui/label';
 import { Choice, ChoiceGroup, ChoiceItem } from './echo-choice';
 import Link from 'next/link';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowUpRight, ChevronUp, Download, Filter, Globe, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck } from 'lucide-react';
-import { statuses,statusNames, type Board, type Post, type Status, type Viewer } from '../lib/echo/model';
+import { ArrowUpRight, Check, ChevronUp, Download, Filter, Globe, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck } from 'lucide-react';
+import { roadmapStatuses,statuses,statusNames, type Board, type Post, type RoadmapPage, type Viewer } from '../lib/echo/model';
 import { day,Empty,Loading,Modal,NoticeBox,PageNav,send,StatusPill,useAction,useData } from './echo-ui';
 
 type Filters={q:string;board:string;category:string;status:string;sort:string;archived:string};
@@ -51,12 +51,12 @@ export function CreatePost({base,href,boards,board,close,refresh,onOpen}:{base:s
     </form>
   </Modal>;
 }
-export function Vote({post,base,viewer,signIn,refresh}:{post:Post;base:string;viewer:Viewer|null;signIn:()=>void;refresh:()=>void}){
+export function Vote({post,base,viewer,signIn,refresh}:{post:Pick<Post,'id'|'title'|'votes'|'voted'>;base:string;viewer:Viewer|null;signIn:()=>void;refresh:()=>void}){
   const action=useAction();
   return <div className="vote-wrap"><Button variant="outline" className={`vote ${post.voted?'voted':''}`} type="button" disabled={action.pending}
     aria-pressed={post.voted} aria-label={`${post.voted?'Remove vote':'Vote'} for ${post.title}, ${post.votes} votes`}
     onClick={async()=>{if(!viewer){signIn();return;}const result=await action.run(()=>send(base+'/posts/'+post.id+'/vote',{active:!post.voted}));if(result)refresh();}}>
-    <ChevronUp size={17}/><span>{post.votes}</span></Button>
+    {post.voted?<Check aria-hidden size={17}/>:<ChevronUp aria-hidden size={17}/>}<span>{post.votes}</span></Button>
     {action.error&&<span className="vote-error" role="alert">{action.error}</span>}</div>;
 }
 export function PostList({base,href,boards,viewer,staffView,revision,refresh,signIn,openPost,initialBoard,navigateBoard}:{
@@ -125,20 +125,26 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,sig
   </>;
 }
 
-const columns:Status[]=['review','planned','progress','complete'];
 export function Roadmap({base,href,boards,viewer,revision,refresh,signIn}:{base:string;href:string;boards:Board[];viewer:Viewer|null;revision:number;refresh:()=>void;signIn:()=>void}){
   const [board,setBoard]=useState('');
-  const {data,error}=useData<List>(base+'/roadmap'+(board?'?board='+board:''),revision)??{};
+  const [page,setPage]=useState(1);
+  const params=new URLSearchParams({page:String(page)});
+  if(board)params.set('board',board);
+  const {data,error}=useData<RoadmapPage>(base+'/roadmap?'+params,revision)??{};
+  const largestColumn=Math.max(...roadmapStatuses.map(status=>data?.statusTotals[status]??0));
   return <><section className="hero"><div className="hero-content"><p className="eyebrow">Product roadmap</p><h1>From idea to shipped.</h1><p>Follow the ideas moving through the product team.</p></div></section>
-  <div className="section-head roadmap-head"><div><h2>What we’re working on</h2><p>Updates appear as each idea moves forward.</p></div><Choice label="Board" value={board} onValueChange={next=>setBoard(next)}><ChoiceItem value="">All accessible boards</ChoiceItem>{boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}</ChoiceItem>)}</Choice></div>
+  <div className="section-head roadmap-head"><div><h2>What we’re working on</h2><p>Updates appear as each idea moves forward.</p></div><Choice label="Board" value={board} onValueChange={next=>{setBoard(next);setPage(1);}}><ChoiceItem value="">All accessible boards</ChoiceItem>{boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}</ChoiceItem>)}</Choice></div>
   <NoticeBox error={error}/>
-  {!data&&!error?<Loading/>:<div className="roadmap-grid">{columns.map(s=>{
+  {!data&&!error?<Loading/>:<div className="roadmap-grid">{roadmapStatuses.map(s=>{
     const posts=data?.posts.filter(p=>p.status===s)??[];
-    return <section key={s} className="roadmap-column"><header><StatusPill status={s} variant="outline"/><span>{posts.length}</span></header>
+    const total=data?.statusTotals[s]??0;
+    return <section key={s} className="roadmap-column"><header><StatusPill status={s} variant="outline"/><span>{total}</span></header>
     {posts.length?posts.map(p=><article className="roadmap-card" key={p.id}><Vote post={p} base={base} viewer={viewer} refresh={refresh} signIn={signIn}/>
-      <div><Link href={href+'/post/'+p.id}>{p.title}</Link><p>{p.board}</p></div></article>):<p className="column-empty">No feedback here yet.</p>}
+      <div><Link href={href+'/post/'+p.id}>{p.title}</Link><p>{p.board}</p></div></article>):<p className="column-empty">{total?'No feedback on this page.':'No feedback here yet.'}</p>}
     </section>;
-  })}</div>}</>;
+  })}</div>}
+  {data&&<PageNav page={page} total={largestColumn} size={data.pageSize} change={setPage}/>}
+  </>;
 }
 export function DateText({value}:{value:string}){return <time dateTime={value}>{day(value)}</time>;}
 

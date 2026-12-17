@@ -29,6 +29,12 @@ const messages: Record<Kind, {subject:string;label:string}> = {
   staff: {subject:'You’re invited to an Echo workspace',label:'Accept invitation'},
   reset: {subject:'Reset your Echo password',label:'Reset password'},
 };
+const recipientQuota: Record<Kind, string> = {
+  company: 'mail:',
+  customer: 'mail:',
+  staff: 'invite-recipient:',
+  reset: 'reset-recipient:',
+};
 const usedLink = () => new Problem(410, 'This link has expired or has already been used. Request a new link from Echo.');
 const newPassword = z.string().min(12, 'Use at least 12 characters.').max(128);
 
@@ -65,8 +71,9 @@ async function limit(db: PoolClient, key: string, max: number) {
 export { limit as reserveAccountAttempt };
 
 async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: string|null = null, board: string|null = null, role: StaffRole|null = null) {
-  await limit(db, (kind === 'staff' ? 'invite-recipient:' : 'mail:') + email, 5);
+  await limit(db, recipientQuota[kind] + email, 5);
   if (kind === 'staff') await limit(db, 'invite-mail', 100);
+  if (kind === 'reset') await limit(db, 'reset-mail', 300);
   await db.query("DELETE FROM onboarding_links WHERE expires_at < now()-interval '1 day'");
   const token = randomBytes(32).toString('base64url');
   const link = await one<{id:string}>(db, `
@@ -90,6 +97,31 @@ async function eligibleBoard(db: PoolClient, workspaceId: string, board?: string
   if (!found) throw new Problem(403, 'This board is not accepting public registrations. Ask the workspace team for access.');
 }
 
+async function requestReset(input: z.infer<typeof workspaceEmailInput>) {
+  try {
+    const link = await budgetTransaction(async db => {
+      const workspace = await one<{id:string}>(db, `
+        SELECT w.id FROM workspaces w JOIN memberships m ON m.workspace_id=w.id
+        JOIN accounts a ON a.id=m.account_id
+        WHERE w.slug=$1 AND a.email=$2 AND a.email_verified_at IS NOT NULL
+          AND (m.active OR m.pending_signin)
+      `, [input.workspace, input.email]);
+      if (!workspace) {
+        // Use a single counter to bound rejection accounting across all inputs.
+        await limit(db, 'reset-rejected', 300);
+        return null;
+      }
+      return issue(db, 'reset', input.email, workspace.id);
+    });
+    if (link) {
+      await send(link, 'Use this link to set a new password for your Echo account. It is valid for 30 minutes.').catch(() => undefined);
+    }
+  } catch (error) {
+    if (!(error instanceof Problem && error.status === 429)) throw error;
+  }
+  return {accepted: true};
+}
+
 export async function requestLink(operation: 'company'|'customer'|'reset', value: unknown) {
   mailConfig();
   if (operation === 'company') {
@@ -102,31 +134,15 @@ export async function requestLink(operation: 'company'|'customer'|'reset', value
     return {sent: true};
   }
   const input = validate(workspaceEmailInput, value);
+  if (operation === 'reset') return requestReset(input);
   const outcome = await budgetTransaction(async db => {
     await limit(db, 'public-mail', 300);
     const workspace = await one<{id:string;name:string}>(db, 'SELECT id,name FROM workspaces WHERE slug=$1', [input.workspace]);
-    if (operation === 'reset') {
-      if (!workspace || !await one(db, `
-        SELECT 1 FROM accounts a JOIN memberships m ON m.account_id=a.id
-        WHERE m.workspace_id=$1 AND (m.active OR m.pending_signin) AND a.email=$2 AND a.email_verified_at IS NOT NULL
-      `, [workspace.id,input.email])) {
-        await limit(db, 'mail:' + input.email, 5);
-        return null;
-      }
-      return { workspace, link: await issue(db, 'reset', input.email, workspace.id) };
-    }
     if (!workspace) throw absent();
     await eligibleBoard(db,workspace.id,input.board);
     return { workspace, link: await issue(db, 'customer', input.email, workspace.id,input.board ?? null) };
   });
-  if (operation === 'reset') {
-    if (outcome) {
-      // Use the same response for eligible and unknown addresses.
-      await send(outcome.link, 'Use this link to set a new password for your Echo account. It is valid for 30 minutes.').catch(() => undefined);
-    }
-    return {accepted: true};
-  }
-  await send(outcome!.link, 'Verify your email to contribute feedback to ' + outcome!.workspace.name + '. This link is valid for 30 minutes.');
+  await send(outcome.link, 'Verify your email to contribute feedback to ' + outcome.workspace.name + '. This link is valid for 30 minutes.');
   return {sent: true};
 }
 
