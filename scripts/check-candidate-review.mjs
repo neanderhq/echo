@@ -10,10 +10,11 @@ import { client, demoPassword } from './check-feedback.mjs';
 export async function checkCandidateReviewLocally(origin) {
   const manager = client(origin), contributor = client(origin), customer = client(origin), second = client(origin);
   const outsider = client(origin, 'northstar');
-  await Promise.all([
-    manager.logIn('admin@lumen.example'), contributor.logIn('sam@lumen.example'),
-    customer.logIn('alex@customer.example'), outsider.logIn('outsider@northstar.example'),
-  ]);
+  // These fixture users share one workspace admission slot without a trusted client address.
+  await manager.logIn('admin@lumen.example');
+  await contributor.logIn('sam@lumen.example');
+  await customer.logIn('alex@customer.example');
+  await outsider.logIn('outsider@northstar.example');
   const { members } = await manager.get('members?q=sam%40lumen.example');
   const sam = members[0];
   assert(sam?.active, 'Expected the active fictional contributor account');
