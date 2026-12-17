@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { absent,audit,current,insist,one,Problem,requireUser,uuid,validate,version,word,type Context } from './db';
 import { canonical,getBoard,postRecord,type PostRecord } from './feedback-read';
-import { enqueueFeedbackEmail } from './feedback-email';
+import { countStatusEmailRecipients,enqueueFeedbackEmail } from './feedback-email';
 import { priorities,staff,manager,statuses } from './model';
 
 async function categoryOn(ctx: Context, board: string, category: string | null) {
@@ -139,6 +139,11 @@ async function activeCanonical(ctx:Context,id:string) {
   const post=await postRecord(ctx,id);
   if(post.merged_into) throw new Problem(409,'Open the canonical post before making this change.');
   return post;
+}
+export async function statusEmailPreview(ctx:Context,id:string) {
+  insist(manager(requireUser(ctx).role));
+  const post=await activeCanonical(ctx,id);
+  return countStatusEmailRecipients(ctx,post.id);
 }
 export async function triage(ctx:Context,id:string,value:unknown) {
   insist(manager(requireUser(ctx).role));

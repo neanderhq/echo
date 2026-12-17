@@ -65,13 +65,19 @@ function fixture({ wrongInbox = false, foreignMessage = false, queued = 1 } = {}
       return response({ post: { title: state.title, status: state.status } });
     }
     if (path.endsWith('/vote')) return response({ active: true });
+    if (path.endsWith('/status-email-preview')) {
+      assert.equal(options.method, 'GET');
+      assert.equal(state.status, 'open', 'Preview runs before the transition');
+      return cookie === 'echo_session=admin' ? response({ eligibleRecipients: 1 }) :
+        response({ error: 'Your role does not allow this action.' }, 403);
+    }
     if (path.endsWith('/triage')) {
       assert.equal(cookie, 'echo_session=admin');
       state.status = body.status;
       state.customerMessages.push(message('scheduled-mail', 'Feedback status changed', config.inbox,
         state.title + '\n' + (foreignMessage ? 'https://another-deployment.example' : config.origin)
         + '/w/' + state.workspace + '/post/post-fixture'));
-      return response({ emailQueued: queued });
+      return response({ emailQueued: queued, emailOutcome: queued ? 'queued' : 'ineligible' });
     }
     if (path.endsWith('/email-delivery')) {
       assert.equal(options.method, 'GET');

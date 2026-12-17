@@ -4,7 +4,7 @@ import { emailScheduleStatus,ensureEmailSchedule,publishedEmailRuntime } from '.
 import { authenticate,context,loginWithPassword,sameOrigin } from '../../../../../lib/echo/auth';
 import { absent,insist,Problem,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
 import { boards,csvCell,detail,listPosts } from '../../../../../lib/echo/feedback-read';
-import { archive,authorizeUpload,comment,createPost,feedbackPreference,file,merge,triage,upload } from '../../../../../lib/echo/feedback-write';
+import { archive,authorizeUpload,comment,createPost,feedbackPreference,file,merge,statusEmailPreview,triage,upload } from '../../../../../lib/echo/feedback-write';
 import { candidateEvidence,captureSupport,linkEvidence,supportObservations } from '../../../../../lib/echo/evidence';
 import { candidateRanking,saveCandidateScore,savePrioritizationSettings } from '../../../../../lib/echo/prioritization';
 import { mailEnabled } from '../../../../../lib/echo/mail';
@@ -27,6 +27,7 @@ async function read(ctx:Context,parts:string[],query:URLSearchParams) {
   if(resource==='prioritization' && !id) return candidateRanking(ctx,query);
   if(resource==='support-observations' && !id) return supportObservations(ctx,query);
   if(resource==='posts' && id && action==='evidence') return candidateEvidence(ctx,id);
+  if(resource==='posts' && id && action==='status-email-preview') return statusEmailPreview(ctx,id);
   if(resource==='release-options' && !id) {
     insist(manager(requireUser(ctx).role));
     return listPosts(ctx,query,'release-options');

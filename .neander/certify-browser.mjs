@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function candidateReviewJourney(page, check, { workspace, prefix, review }) {
+export async function candidateReviewJourney(page, check, { workspace, prefix, review, canonical }) {
   const ok = (name, condition) => {
     check(name, Boolean(condition));
     assert(condition, name);
@@ -56,6 +56,17 @@ export async function candidateReviewJourney(page, check, { workspace, prefix, r
   await page.goto(root + '/changelog/' + review.release.id);
   await page.getByRole('link', { name: review.first.title, exact: true }).waitFor();
   ok('release-links-public-request-without-evidence', await page.getByText(review.observation.summary, { exact: true }).count() === 0);
+
+  if (canonical) {
+    await page.goto(root + '/staff/post/' + canonical.id);
+    await page.getByRole('button', { name: 'Edit triage' }).click();
+    await form.getByRole('combobox', { name: 'Status' }).click();
+    await page.getByRole('option', { name: 'Planned', exact: true }).click();
+    const count = form.getByText('2 eligible voters.', { exact: true });
+    await count.waitFor();
+    ok('merged-status-email-preview-counts-only-eligible-voters', await count.isVisible());
+    await form.getByRole('button', { name: 'Cancel' }).click();
+  }
 }
 
 export async function checkHostedCandidateReview({ origin, cookie, ...fixture }) {

@@ -108,11 +108,14 @@ export async function certify({ origin: address, inbox, mailToken, reviewBrowser
     assert.equal((await (await app(postPath, customer)).json()).post.title, title);
     await app(postPath + '?staff=1', customer, undefined, 403);
     await app(postPath + '/vote', customer, { active: true });
+    assert.deepEqual(await (await app(postPath + '/status-email-preview', admin)).json(), { eligibleRecipients: 1 });
+    await app(postPath + '/status-email-preview', customer, undefined, 403);
     const before = await existing(customerBox);
     const change = await (await app(postPath + '/triage', admin, {
       version: 1, status: 'planned', priority: 'normal', category: null, owner: null, tags: [], notifyCustomers: true,
     })).json();
     assert.equal(change.emailQueued, 1, 'The normal status change queues the verified customer');
+    assert.equal(change.emailOutcome, 'queued');
 
     // Published requests queue work; the declared scheduled Lambda drains it.
     // Do not call the dispatch endpoint or the manual queue-processing action.
@@ -127,13 +130,15 @@ export async function certify({ origin: address, inbox, mailToken, reviewBrowser
     let databaseReference = `post:${post.id}`;
     if (reviewBrowser) {
       const secondBox = await mailbox('customer');
+      const optedOutBox = await mailbox('opted-out');
       const managerBox = await mailbox('manager');
       const contributorBox = await mailbox('contributor');
-      const second = { cookie: '' }, reviewer = { cookie: '' }, contributor = { cookie: '' }, outsider = { cookie: '' };
+      const second = { cookie: '' }, optedOut = { cookie: '' }, reviewer = { cookie: '' }, contributor = { cookie: '' }, outsider = { cookie: '' };
       const outside = 'isolation-' + run;
       const outsiderBase = '/api/echo/' + outside;
-      sessions.push([second, base], [reviewer, base], [contributor, base], [outsider, outsiderBase]);
+      sessions.push([second, base], [optedOut, base], [reviewer, base], [contributor, base], [outsider, outsiderBase]);
       await join('customer', secondBox, second);
+      await join('customer', optedOutBox, optedOut);
       await join('staff', managerBox, reviewer, {}, 'manager');
       await join('staff', contributorBox, contributor, {}, 'contributor');
       await join('company', ownerBox, outsider, { workspaceName: 'Fictional isolation workspace', slug: outside });
@@ -141,10 +146,10 @@ export async function certify({ origin: address, inbox, mailToken, reviewBrowser
       const prefix = 'Reviewer ' + run.slice(0, 8);
       const review = await checkCandidateReview({ api, admin, manager: reviewer, contributor, customer, second, outsider, outsiderBase, board, prefix });
       const mailResult = await checkReviewerNotifications({
-        api, review, manager: reviewer, customer, second, customerBox, secondBox,
+        api, review, manager: reviewer, customer, second, optedOut, customerBox, secondBox, optedOutBox,
         existing, received, portal: origin.origin + '/w/' + workspace,
+        beforeTransition: canonical => reviewBrowser({ origin: origin.origin, cookie: reviewer.cookie, workspace, prefix, review, canonical }),
       });
-      await reviewBrowser({ origin: origin.origin, cookie: reviewer.cookie, workspace, prefix, review });
       databaseReference = `candidate:${review.candidate.id}; release:${review.release.id}; canonical:${mailResult.canonical.id}; messages:${mailResult.mergeMail.map(row => row.id).join(',')}`;
     }
     return {
@@ -289,11 +294,16 @@ export async function checkCandidateReview({ api, admin, manager, contributor, c
   return { candidate, other, zero, first, secondPost, restrictedPost, observation, release, triage, makePost, staffDetail };
 }
 
-export async function checkReviewerNotifications({ api, review, manager, customer, second, customerBox, secondBox, existing, received, portal }) {
+export async function checkReviewerNotifications({
+  api, review, manager, customer, second, optedOut, customerBox, secondBox, optedOutBox, existing, received, portal, beforeTransition,
+}) {
   for (const actor of [customer, second]) {
     const optIn = await (await api('/email-preference', actor, { enabled: true })).json();
     assert.equal(optIn.enabled && optIn.verified, true, 'Each fictional submitter opted in and has a verified mailbox');
   }
+  const optOut = await (await api('/email-preference', optedOut, { enabled: false })).json();
+  assert.equal(optOut.enabled, false);
+  assert.equal(optOut.verified, true);
   const canonical = await review.makePost(customer, 'Canonical duplicate decision');
   const duplicate = await review.makePost(second, 'Duplicate decision submission');
   const comments = [];
@@ -304,22 +314,29 @@ export async function checkReviewerNotifications({ api, review, manager, custome
     comments.push(comment.id);
   }
   await api(canonical.path + '/vote', second, { active: true });
+  await api(duplicate.path + '/vote', optedOut, { active: true });
   const source = (await review.staffDetail(duplicate)).post;
   const destination = (await review.staffDetail(canonical)).post;
-  assert.equal(source.votes + destination.votes, 3);
+  assert.equal(source.votes + destination.votes, 4);
   await api(duplicate.path + '/merge', manager, { target: canonical.id, version: source.version, targetVersion: destination.version });
   const detail = (await (await api(duplicate.path, second)).json());
   assert.equal(detail.post.id, canonical.id);
-  assert.equal(detail.post.votes, 2);
+  assert.equal(detail.post.votes, 3, 'The merge carries over three distinct votes, including the opted-out voter');
   assert.deepEqual(detail.discussion.map(comment => comment.id).sort(), comments.sort());
-  const before = await Promise.all([existing(customerBox), existing(secondBox)]);
-  assert.equal((await review.triage(canonical, 'planned', true)).emailQueued, 2);
+  const previewPath = canonical.path + '/status-email-preview';
+  assert.deepEqual(await (await api(previewPath, manager)).json(), { eligibleRecipients: 2 });
+  await api(previewPath, optedOut, undefined, 403);
+  await beforeTransition?.(canonical);
+  const before = await Promise.all([existing(customerBox), existing(secondBox), existing(optedOutBox)]);
+  assert.deepEqual(await review.triage(canonical, 'planned', true),
+    { id: canonical.id, emailQueued: 2, emailOutcome: 'queued' });
   const mergeMail = await Promise.all([customerBox, secondBox].map((box, index) =>
     received(box, 'Feedback status changed', before[index], portal + '/post/' + canonical.id)));
   for (const message of mergeMail) {
     assert.ok(message.text.includes(canonical.title));
     assert.ok(!message.text.includes(duplicate.id));
   }
+  assert.deepEqual(await existing(optedOutBox), before[2], 'The opted-out voter received no status email');
   for (const actor of [customer, second]) {
     const notices = (await (await api('/notices', actor)).json());
     assert(notices.some(notice => notice.event === 'status' && notice.post_id === canonical.id));
