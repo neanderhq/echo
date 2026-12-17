@@ -10,7 +10,7 @@ import { Choice, ChoiceItem } from './echo-choice';
 import Link from 'next/link';
 import { useRef, useState, type FormEvent } from 'react';
 import { Archive, ArrowLeft, Bell, BellOff, FileText, GitMerge, MessageCircle, Pencil, Plus, Undo2 } from 'lucide-react';
-import { manager, priorities,statuses,statusNames, type Attachment, type Board, type Comment, type Post, type Priority, type Status, type Viewer } from '../lib/echo/model';
+import { manager, priorities,statuses,statusNames, type Attachment, type Board, type Comment, type Post, type Priority, type Status, type StatusEmailOutcome, type Viewer } from '../lib/echo/model';
 import { api,day,initials,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,StatusPill,useAction,useData } from './echo-ui';
 import { Vote } from './echo-lists';
 
@@ -19,7 +19,18 @@ export type Detail=DetailPages&{post:Post;merged:{id:string;title:string;version
 type Shared={base:string;href:string;boards:Board[];viewer:Viewer|null;revision:number;refresh:()=>void;signIn:()=>void};
 
 type EmailResult = {id:string;emailQueued?:number};
+type TriageResult = {id:string;emailQueued:number;emailOutcome?:StatusEmailOutcome};
 const queuedMessage=(count:number)=>count===1?'1 feedback email queued.':count+' feedback emails queued.';
+
+function triageMessage({emailQueued,emailOutcome}:TriageResult) {
+  switch (emailOutcome) {
+    case 'ineligible': return 'Status updated. No customers were eligible for email.';
+    case 'failed': return 'Status updated. Could not queue feedback emails for eligible voters.';
+    case 'partial': return queuedMessage(emailQueued)+' Could not queue email for every eligible voter.';
+    case 'queued': return queuedMessage(emailQueued);
+    default: return 'Triage saved.';
+  }
+}
 
 function Triage({post,boards,base,close,refresh,saved}:{post:Post;boards:Board[];base:string;close:()=>void;refresh:()=>void;saved:(message:string)=>void}){
   const [version]=useState(post.version);
@@ -30,12 +41,23 @@ function Triage({post,boards,base,close,refresh,saved}:{post:Post;boards:Board[]
   const [category,setCategory]=useState(post.category_id??'');
   const [tags,setTags]=useState(post.tags?.join(', ')??'');
   const members=useData<Viewer[]>(base+'/staff');
+  const statusChanged=status!==post.status;
+  const preview=useData<{eligibleRecipients:number}>(base+'/posts/'+post.id+'/status-email-preview');
+  const eligible=preview?.data?.eligibleRecipients;
+  const board=boards.find(b=>b.id===post.board_id);
+  const needsRecipientPreview=statusChanged&&notifyCustomers&&eligible===undefined;
+  let recipientMessage='Checking eligible voters…';
+  if (preview?.error) recipientMessage='Could not check eligible voters. You can uncheck email notifications to save.';
+  if (eligible===0) recipientMessage=board?.audience==='staff'?'This staff-only board is hidden from customers.':
+    'No verified customer voters with board access have email updates enabled.';
+  if (eligible!==undefined && eligible>0) recipientMessage=eligible===1?'1 eligible voter.':eligible+' eligible voters.';
   const action=useAction();
   async function save(e:FormEvent){
     e.preventDefault();
+    if (needsRecipientPreview) return;
     const result=await action.run(async()=>{
       try {
-        return await send<EmailResult>(base+'/posts/'+post.id+'/triage',{
+        return await send<TriageResult>(base+'/posts/'+post.id+'/triage',{
           version,status,priority,owner:owner||null,category:category||null,tags:splitWords(tags),notifyCustomers,
         });
       } catch (error) {
@@ -44,8 +66,7 @@ function Triage({post,boards,base,close,refresh,saved}:{post:Post;boards:Board[]
       }
     });
     if(result){
-      saved(result.emailQueued?queuedMessage(result.emailQueued):
-        status!==post.status&&notifyCustomers?'Status updated. No eligible customer emails were queued.':'Triage saved.');
+      saved(triageMessage(result));
       refresh();close();
     }
   }
@@ -57,18 +78,18 @@ function Triage({post,boards,base,close,refresh,saved}:{post:Post;boards:Board[]
     </div>
     <Choice label="Owner" value={owner} onValueChange={next=>setOwner(next)}><ChoiceItem value="">Unassigned</ChoiceItem>{owner&&!members?.data?.some(m=>m.id===owner)&&<ChoiceItem value={owner}>{post.owner??'Current owner'}</ChoiceItem>}
      {members?.data?.map(m=><ChoiceItem value={m.id} key={m.id}>{m.name}</ChoiceItem>)}</Choice>
-    <Choice label="Category" value={category} onValueChange={next=>setCategory(next)}><ChoiceItem value="">Uncategorized</ChoiceItem>{boards.find(b=>b.id===post.board_id)?.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</Choice>
-    {status!==post.status&&<div className="rounded-md border bg-muted/30 p-3">
+    <Choice label="Category" value={category} onValueChange={next=>setCategory(next)}><ChoiceItem value="">Uncategorized</ChoiceItem>{board?.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</Choice>
+    {statusChanged&&<div className="rounded-md border bg-muted/30 p-3">
       <div className="flex min-h-8 items-center gap-2">
         <Checkbox id="email-status-voters" checked={notifyCustomers}
           onCheckedChange={value=>setNotifyCustomers(value===true)} aria-describedby="email-status-voters-help"/>
         <Label htmlFor="email-status-voters">Email eligible voters</Label>
       </div>
-      <p className="text-sm text-muted-foreground" id="email-status-voters-help">Customers with email updates enabled will hear about this status change.</p>
+      <p className="text-sm text-muted-foreground" id="email-status-voters-help" role="status">{recipientMessage}</p>
     </div>}
     <Label>Internal tags<Input value={tags} maxLength={400} onChange={e=>setTags(e.target.value)} placeholder="Comma-separated tags"/></Label>
     <NoticeBox error={action.error||members?.error}/>
-    <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||!members?.data}>Save triage</Button></div>
+    <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||!members?.data||needsRecipientPreview}>Save triage</Button></div>
    </form>
   </Modal>;
 }

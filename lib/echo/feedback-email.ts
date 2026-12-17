@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import { absent, insist, one, Problem, requireUser, transaction, uuid, validate, type Context } from './db';
 import { mailConfig, sendEmail } from './mail';
 import { emailHtml } from './email-content';
-import { manager, statusNames, type Status } from './model';
+import { manager, statusNames, type Status, type StatusEmailOutcome } from './model';
 import { effectiveVotes } from './feedback-read';
 
 type Event = 'announcement' | 'reply' | 'status';
@@ -67,6 +67,15 @@ const staffEmailBudget = `
       AND ((${staffEmail} AND ${recentEmail})
         OR (${possibleStaffEmail} AND jobs.state IN ('queued','sending')))`;
 
+export async function countStatusEmailRecipients(ctx: Context, post: string) {
+  const actor = requireUser(ctx);
+  const row = await one<{eligibleRecipients:number}>(ctx.db, `
+    SELECT count(*)::int AS "eligibleRecipients" FROM (${recipientQuery('')}) eligible
+  `, [ctx.workspace.id,post,'status',actor.id,null]);
+  if (!row) throw new Error('Status email preview returned no result.');
+  return row;
+}
+
 export async function enqueueFeedbackEmail(ctx: Context, post: string, event: Event, key: string,
   details: { comment?: string; status?: Status }) {
   const actor = requireUser(ctx);
@@ -84,14 +93,19 @@ export async function enqueueFeedbackEmail(ctx: Context, post: string, event: Ev
     const result = await ctx.db.query(insert, parameters);
     return {emailQueued:result.rowCount??0,staffEmailCapped:false};
   }
-  const result = await one<{emailQueued:number;staffEmailCapped:boolean}>(ctx.db, `
+  const result = await one<{emailQueued:number;staffEmailCapped:boolean;emailEligible:number}>(ctx.db, `
     WITH eligible AS (${recipients}), staff_budget AS (${staffEmailBudget}), admitted AS (${insert} RETURNING 1)
     SELECT count(*)::int AS "emailQueued",
+      (SELECT count(*)::int FROM eligible) AS "emailEligible",
       (SELECT remaining=0 FROM staff_budget) AND EXISTS (SELECT 1 FROM eligible) AS "staffEmailCapped"
     FROM admitted
   `, parameters);
   if (!result) throw new Error('Feedback email admission returned no result.');
-  return result;
+  const {emailQueued,staffEmailCapped,emailEligible} = result;
+  if (event !== 'status') return {emailQueued,staffEmailCapped};
+  const emailOutcome: StatusEmailOutcome = emailEligible === 0 ? 'ineligible' :
+    emailQueued === 0 ? 'failed' : emailQueued < emailEligible ? 'partial' : 'queued';
+  return {emailQueued,staffEmailCapped,emailOutcome};
 }
 
 function available() {

@@ -166,6 +166,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await triage.getByRole('combobox',{name:'Status'}).click();
     await admin.page.getByRole('option',{name:'Complete',exact:true}).click();
     await expect(triage.getByRole('checkbox',{name:'Email eligible voters'})).toBeChecked();
+    await expect(triage.getByText('1 eligible voter.',{exact:true})).toBeVisible();
     await noOverflow(admin.page);
     await admin.page.screenshot({path:resultDir+'email-triage-phone.png'});
     await triage.getByRole('button',{name:'Save triage'}).click();
@@ -268,6 +269,18 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await interact(voter,restrictedPost,'vote');
     const staffPost=(await addPost(admin,privateBoard,'Internal launch fixture')).id;
     assert.equal((await addComment(admin,staffPost,'Staff update.')).emailQueued,0);
+    const staffDuplicate=(await addPost(admin,privateBoard,'Internal launch duplicate')).id;
+    await api(admin,'/posts/'+staffDuplicate+'/merge',{target:staffPost,version:1,targetVersion:1});
+    await api(voter,'/posts/'+staffPost,undefined,404);
+    assert.deepEqual(await api(admin,'/posts/'+staffPost+'/status-email-preview'),{eligibleRecipients:0});
+    await admin.page.goto(origin+portal+'/staff/post/'+staffPost);
+    await admin.page.getByRole('button',{name:'Edit triage'}).click();
+    await triage.getByRole('combobox',{name:'Status'}).click();
+    await admin.page.getByRole('option',{name:'Planned',exact:true}).click();
+    await expect(triage.getByText('This staff-only board is hidden from customers.')).toBeVisible();
+    await triage.getByRole('button',{name:'Save triage'}).click();
+    await expect(admin.page.getByText('Status updated. No customers were eligible for email.')).toBeVisible();
+    assert.deepEqual(states(staffPost),{});
     assert.equal((await addComment(admin,restrictedPost,'A sensitive statement visible only on the board.')).emailQueued,2);
     await grant('voter',false,3);
     await api(voter,'/posts/'+restrictedPost,undefined,404);
@@ -440,7 +453,9 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
       assert.equal((await status(admin,budgetPost,i%2?'review':'planned')).emailQueued,1);
     }
     await interact(follower,budgetPost,'vote');
-    assert.equal((await addComment(admin,budgetPost,'The team is reviewing the feedback.')).emailQueued,1);
+    assert.deepEqual(await api(admin,'/posts/'+budgetPost+'/status-email-preview'),{eligibleRecipients:2});
+    assert.deepEqual(await status(admin,budgetPost,remaining%2?'review':'planned'),
+      {id:budgetPost,emailQueued:1,emailOutcome:'partial'});
     assert.deepEqual(states(budgetPost),{queued:remaining});
 
     const disabledAtCapacity=await mode('disable-schedule');
@@ -459,7 +474,13 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.deepEqual(states(budgetPost),{queued:remaining});
     check('a capped published update restores the schedule without admitting email');
 
-    assert.equal((await status(admin,budgetPost,'complete')).emailQueued,0);
+    await admin.page.goto(origin+portal+'/staff/post/'+budgetPost);
+    await admin.page.getByRole('button',{name:'Edit triage'}).click();
+    await triage.getByRole('combobox',{name:'Status'}).click();
+    await admin.page.getByRole('option',{name:'Complete',exact:true}).click();
+    await expect(triage.getByText('2 eligible voters.',{exact:true})).toBeVisible();
+    await triage.getByRole('button',{name:'Save triage'}).click();
+    await expect(admin.page.getByText('Status updated. Could not queue feedback emails for eligible voters.')).toBeVisible();
     const updated=await api(author,'/posts/'+budgetPost);
     assert.equal(updated.post.status,'complete');
     assert.equal(updated.discussion.find(row=>row.id===saved.id)?.body,body);
@@ -524,7 +545,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.deepEqual(states(foreignPost),{accepted:1});
     check('staff feedback email admissions stay bounded per workspace while product updates save');
     const reviewWorkspace = 'fictional-reviewer-notifications';
-    const productLead = await actor(), firstSubmitter = await actor(), secondSubmitter = await actor();
+    const productLead = await actor(), firstSubmitter = await actor(), secondSubmitter = await actor(), optedOut = await actor();
     await signup(productLead, 'review-lead', 'company', reviewWorkspace);
     const reviewApi = async (path, person, value, expected) => {
       const result = await request(person.ctx, '/api/echo/' + reviewWorkspace + path, value, expected);
@@ -535,6 +556,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     })).json();
     await signup(firstSubmitter, 'review-first', 'customer', reviewWorkspace);
     await signup(secondSubmitter, 'review-second', 'customer', reviewWorkspace);
+    await signup(optedOut, 'review-opted-out', 'customer', reviewWorkspace);
     const review = reviewPostActions(reviewApi, productLead, reviewBoard, 'Fictional reviewer');
     review.first = await review.makePost(firstSubmitter, 'Independent submission');
     review.candidate = await review.makePost(productLead, 'Feature candidate');
@@ -542,9 +564,10 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     review.observation = { id: randomUUID(), channel: 'Support', summary: 'Private reviewer observation', sourceReference: 'Fictional private reference' };
     await reviewApi(review.candidate.path + '/evidence/capture', productLead, review.observation);
     const statusReceipt = await checkReviewerNotifications({
-      api: reviewApi, review, manager: productLead, customer: firstSubmitter, second: secondSubmitter,
+      api: reviewApi, review, manager: productLead, customer: firstSubmitter, second: secondSubmitter, optedOut,
       customerBox: email('review-first'), secondBox: email('review-second'),
-      existing: async () => new Set((await messages()).map(row => row.ID)),
+      optedOutBox: email('review-opted-out'),
+      existing: async address => new Set((await messages()).filter(row => row.To.some(to => to.Address === address)).map(row => row.ID)),
       received: async (address, subject, previous, link) => {
         const find = async () => {
           for (const row of await messages()) {
@@ -565,7 +588,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
       portal: origin + '/w/' + reviewWorkspace,
     });
     assert.equal(statusReceipt.mergeMail.length, 2);
-    check('two opted-in submitters receive canonical merge and independent request status emails');
+    check('merged status email preview and delivery include only the two opted-in voters');
     assert.deepEqual(errors,[]);
   } finally {
     await browser.close();

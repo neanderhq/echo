@@ -12,6 +12,7 @@ export const roadmapStatuses = ['review', 'planned', 'progress', 'complete'] as 
 export type Status = typeof statuses[number];
 export type Audience = typeof audiences[number];
 export type Role = typeof roles[number];
+export type StatusEmailOutcome = 'ineligible' | 'queued' | 'partial' | 'failed';
 export const raisesRole = (current:Role, next:Role) => roles.indexOf(next)<roles.indexOf(current);
 export type Priority = typeof priorities[number];
 export type ReleaseKind = typeof releaseKinds[number];
