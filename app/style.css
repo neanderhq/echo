@@ -188,6 +188,7 @@ hr { border: 0; border-top: 1px solid var(--border); }
 .loading { padding: 24px; display: grid; gap: 8px; }
 .panel-padded { padding: 16px 24px; }
 .notice { overflow-wrap: anywhere; }
+.settings-list + .notice { margin-top: 12px; }
 .site-footer { max-width: 1260px; width: 100%; margin: 0 auto; padding: 16px 24px 24px; display: flex; justify-content: space-between; gap: 12px; color: var(--muted-foreground); font-size: .875rem; }
 .site-footer a { display: inline-flex; align-items: center; gap: 4px; }
 .muted { color: var(--muted-foreground); }
