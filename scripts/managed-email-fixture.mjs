@@ -7,6 +7,8 @@ import { appendFile } from 'node:fs/promises';
 const schedules = new Map();
 let mode = 'normal';
 let scheduleWrites = 0;
+// Mailpit orders messages by their SMTP dates. Advance one second per delivery.
+let nextDelivery = Date.parse('2026-10-15T10:30:00Z');
 
 async function receiveInMailbox({FromEmailAddress:from, Destination:{ToAddresses:[to]}, Content:{Simple:content}}, id) {
   const socket=createConnection({host:process.env.TEST_SMTP_HOST,port:1025});
@@ -41,9 +43,8 @@ async function receiveInMailbox({FromEmailAddress:from, Destination:{ToAddresses
       '--'+boundary,...part('text/html',content.Body.Html.Data),
       '--'+boundary+'--',
     ] : part('text/plain',content.Body.Text.Data);
-    // Give the synthetic status notifications a reproducible SMTP date in Mailpit.
-    const sentAt=content.Subject.Data==='Feedback status changed'
-      ? new Date('2026-10-15T10:30:00Z') : new Date();
+    const sentAt=new Date(nextDelivery);
+    nextDelivery+=1000;
     const mail=[
       'From: '+from,'To: '+to,'Subject: =?UTF-8?B?'+encode(content.Subject.Data)+'?=',
       'Date: '+sentAt.toUTCString(),'Message-ID: <'+id+'@fixture.example>','MIME-Version: 1.0',
