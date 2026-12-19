@@ -22,7 +22,7 @@ export async function checkCandidateReviewLocally(origin) {
     await contributor.logIn('sam@lumen.example');
   }
   assert.equal((await contributor.get('')).viewer.role, 'contributor');
-  const prefix = 'Review ' + randomUUID().slice(0, 8);
+  const prefix = 'Review b3d620a9';
   await second.post('auth/signup', { name: 'Fictional reviewer', email: randomUUID() + '@reviewer.example', password: 'fictional-reviewer-password' });
   const board = (await manager.get('')).boards.find(item => item.slug === 'features');
   const api = async (path, actor, value, status = 200) => {

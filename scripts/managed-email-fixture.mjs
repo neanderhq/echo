@@ -41,9 +41,12 @@ async function receiveInMailbox({FromEmailAddress:from, Destination:{ToAddresses
       '--'+boundary,...part('text/html',content.Body.Html.Data),
       '--'+boundary+'--',
     ] : part('text/plain',content.Body.Text.Data);
+    // Give the synthetic status notifications a reproducible SMTP date in Mailpit.
+    const sentAt=content.Subject.Data==='Feedback status changed'
+      ? new Date('2026-10-15T10:30:00Z') : new Date();
     const mail=[
       'From: '+from,'To: '+to,'Subject: =?UTF-8?B?'+encode(content.Subject.Data)+'?=',
-      'Date: '+new Date().toUTCString(),'Message-ID: <'+id+'@fixture.example>','MIME-Version: 1.0',
+      'Date: '+sentAt.toUTCString(),'Message-ID: <'+id+'@fixture.example>','MIME-Version: 1.0',
       ...payload,'.',
     ].join('\r\n');
     await command(mail,'250');

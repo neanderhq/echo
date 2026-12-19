@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
 import { chromium, expect } from '@playwright/test';
 import { demoPassword } from './check-feedback.mjs';
 
 const desktop={width:1440,height:900};
 const phone={width:375,height:812};
 const output='test-results';
-const nonce=()=>randomUUID().slice(0,8);
 const dialog=(page)=>page.getByRole('dialog');
 
 async function checkWidth(page){
@@ -68,6 +66,8 @@ async function type(page,locator,value){
 }
 
 export async function checkBrowser(origin) {
+  let sequence=0;
+  const nonce=()=>String(++sequence).padStart(8,'0');
   await mkdir(output,{recursive:true});
   const browser=await chromium.launch({headless:true});
   const errors=[];
