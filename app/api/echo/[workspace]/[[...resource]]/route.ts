@@ -1,7 +1,7 @@
 import { after } from 'next/server';
 import { drainFeedbackEmail, emailCounts, emailPreference } from '../../../../../lib/echo/feedback-email';
 import { emailScheduleStatus,ensureEmailSchedule,publishedEmailRuntime } from '../../../../../lib/echo/email-schedule';
-import { authenticate,context,sameOrigin } from '../../../../../lib/echo/auth';
+import { authenticate,context,loginWithPassword,sameOrigin } from '../../../../../lib/echo/auth';
 import { absent,insist,Problem,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
 import { boards,csvCell,detail,listPosts } from '../../../../../lib/echo/feedback-read';
 import { archive,authorizeUpload,comment,createPost,feedbackPreference,file,merge,statusEmailPreview,triage,upload } from '../../../../../lib/echo/feedback-write';
@@ -98,6 +98,8 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       && resource==='posts' && id && action==='files'?id:undefined;
     if(uploadId) await transaction(false,async db=>authorizeUpload(await context(db,workspace,req,false),uploadId));
     const body=mutate && req.method!=='DELETE'?await readBody(req,uploadId?2_820_000:32768):undefined;
+    if(mutate && req.method==='POST' && parts.length===2 && resource==='auth' && id==='login')
+      return await loginWithPassword(workspace,req,body);
     if(mutate&&req.method==='POST'&&parts.length===1&&parts[0]==='invitations')
       return Response.json(await invite(workspace,req,body),{headers,status:202});
     if(mutate&&req.method==='POST'&&resource==='members'&&id&&parts.length===2)

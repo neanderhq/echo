@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
+import { Client } from 'pg';
 import { checkCandidateReviewLocally } from './check-candidate-review.mjs';
 import { checkFeedback, demoPassword } from './check-feedback.mjs';
 import { checkBrowser } from './check-browser.mjs';
@@ -43,13 +44,50 @@ async function startDatabase(database, localPort) {
   }
   throw new Error('Disposable PostgreSQL failed to become ready.');
 }
+async function verifyLoginIsolation(port) {
+  const database = new Client({ connectionString:`postgresql://echo@127.0.0.1:${port}/echo` });
+  const request = (workspace, resource, data, extra = {}) => fetch(origin+'/api/echo/'+workspace+'/'+resource,{
+    method:'POST', headers:{Origin:origin,'Content-Type':'application/json',...extra},
+    body:JSON.stringify(data), signal:AbortSignal.timeout(2500),
+  });
+  const login = (workspace,email,source) => request(workspace,'auth/login',{email,password:demoPassword},{'X-Echo-Fixture-IP':source});
+  const exhaustedSource = '192.0.2.10';
+  await database.connect();
+  try {
+    const {rows:[workspace]} = await database.query("SELECT id FROM workspaces WHERE slug='lumen'");
+    const key = createHash('sha256').update('password-login:'+workspace.id+':'+exhaustedSource).digest('hex');
+    await database.query("INSERT INTO onboarding_attempts VALUES ($1,120,now()+interval '15 minutes')",[key]);
+    assert.equal((await login('lumen','admin@lumen.example',exhaustedSource)).status,429);
+    assert.equal((await login('lumen','admin@lumen.example','192.0.2.11')).status,200);
+    const outsider = await login('northstar','outsider@northstar.example','192.0.2.11');
+    assert.equal(outsider.status,200);
+    const cookie = outsider.headers.get('set-cookie').split(';',1)[0];
+    const expiredKey=createHash('sha256').update('login:expired-fixture@example.invalid').digest('hex');
+    await database.query("INSERT INTO login_attempts VALUES ($1,$2,1,now()-interval '1 minute')",[workspace.id,expiredKey]);
+    await database.query('BEGIN');
+    await database.query('SELECT id FROM workspaces WHERE id=$1 FOR NO KEY UPDATE',[workspace.id]);
+    await database.query('SELECT key FROM login_attempts WHERE workspace_id=$1 AND key=$2 FOR UPDATE',[workspace.id,expiredKey]);
+    const [accounting, otherWrite] = await Promise.all([
+      login('lumen','unregistered@example.invalid','192.0.2.12'),
+      request('northstar','boards',{
+        name:'Concurrent fixture board',slug:'fixture-login-isolation',description:'Disposable proof of an authorized write.',audience:'staff',
+      },{Cookie:cookie}),
+    ]);
+    assert.equal(accounting.status,401);
+    assert.equal(otherWrite.status,200,await otherWrite.text());
+  } finally {
+    await database.query('ROLLBACK').catch(()=>{});
+    await database.end();
+  }
+}
 const check=(name)=>{if(checks[name])throw new Error('Duplicate check '+name);checks[name]='passed';console.log('PASS '+name);};
 let succeeded=false;
 let dev;
 const legacyMigrations=await mkdtemp(join(tmpdir(),'echo-legacy-migrations-'));
 try {
   docker('network','create',network);
-  await startDatabase(db);
+  const databasePort = await freePort();
+  await startDatabase(db,databasePort);
   await chmod(legacyMigrations,0o755);
   const journal=JSON.parse(await readFile('drizzle/meta/_journal.json','utf8'));
   for(const entry of journal.entries.slice(0,2)) {
@@ -83,7 +121,7 @@ try {
   check('Drizzle adoption preserves every populated legacy table');
   const host=new URL(origin);
   docker('run','--detach','--name',app,'--network',network,'--publish',host.host+':8080',
-    ...credentials,'--env','ECHO_APP_ORIGIN='+origin,image);
+    ...credentials,'--env','ECHO_APP_ORIGIN='+origin,'--env','ECHO_TRUSTED_CLIENT_IP_HEADER=x-echo-fixture-ip',image);
   await waitReady(origin);
   const health=await fetch(origin+'/api/health');
   assert.deepEqual(await health.json(),{status:'ok'});
@@ -93,6 +131,8 @@ try {
   assert((await homepage.text()).includes('/_next/static/'));
   const fixture=await checkFeedback(origin,check,statement=>
     docker('exec',db,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement));
+  await verifyLoginIsolation(databasePort);
+  check('sign-in budgets preserve access for other sources and concurrent workspace writes');
   const browser=await checkBrowser(origin);
   for(const test of ['public-phone','keyboard-public','staff-phone','keyboard-staff'])checks[test]='passed';
   checks['inbox refreshes after a stale acknowledgment']='passed';

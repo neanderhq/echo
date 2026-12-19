@@ -383,7 +383,7 @@ export async function completeLink(req: Request, value: unknown) {
         SELECT m.workspace_id FROM memberships m JOIN accounts a ON a.id=m.account_id
         WHERE a.email IN ($2,$3) AND a.email_verified_at IS NULL
       ) affected ON affected.id=w.id
-      ORDER BY w.id FOR UPDATE OF w
+      ORDER BY w.id FOR NO KEY UPDATE OF w
     `,[initial.workspace_id,initial.email,legacyAccountKey(initial.email)]);
     const link = await activeLink(db,input.token,true);
     const used = () => db.query('UPDATE onboarding_links SET used_at=now() WHERE id=$1',[link.id]);
