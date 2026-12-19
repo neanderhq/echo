@@ -91,6 +91,7 @@ const server=createServer(async(req,res)=>{
     }
     const schedule=url.pathname.match(/^\/schedules\/([^/]+)$/)?.[1];
     if(schedule && methods[req.method]) {
+      if(req.headers['x-echo-test-scheduler-adapter']!=='loaded') return respond(403,{},'AccessDeniedException');
       if(mode==='schedule-unavailable') return respond(403,{},'AccessDeniedException');
       const current=schedules.get(schedule);
       if(req.method==='GET') return current?respond(200,current):respond(404,{},'ResourceNotFoundException');

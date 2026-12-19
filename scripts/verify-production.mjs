@@ -161,6 +161,24 @@ try {
     ECHO_EMAIL_DISPATCH_ARN:dispatchArn,K_SERVICE:'echo-fixture',
   };
   const env=Object.entries(managed).flatMap(([key,value])=>['--env',key+'='+value]);
+  const schedulerAdapter=join(legacyMigrations,'scheduler-adapter.mjs');
+  // Resolve and patch the SDK from the app directory, as the published runtime does.
+  await writeFile(schedulerAdapter,`
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+
+const { SchedulerClient } = createRequire(resolve('package.json'))('@aws-sdk/client-scheduler');
+const send = SchedulerClient.prototype.send;
+SchedulerClient.prototype.send = function (command, ...options) {
+  command.middlewareStack.add(next => args => {
+    args.request.headers['x-echo-test-scheduler-adapter'] = 'loaded';
+    return next(args);
+  }, { name: 'echoTestSchedulerAdapter', step: 'build' });
+  return send.call(this, command, ...options);
+};
+`);
+  env.push('--volume',schedulerAdapter+':/fixture-scheduler-adapter.mjs:ro',
+    '--env','NODE_OPTIONS=--import=/fixture-scheduler-adapter.mjs');
   docker('run','--detach','--name',onboardingApp,'--network',network,'--publish',selfServeHost+':8080',
     ...credentialsFor(onboardingDb),'--env','ECHO_APP_ORIGIN='+selfServe,...env,
     image);
@@ -190,11 +208,12 @@ try {
     expireMail:()=>sql("UPDATE onboarding_links SET expires_at=now()-interval '1 minute' WHERE email='expired@harbor.example'"),
     dispatchFeedback:async()=>{
       const {schedule}=await (await fetch(awsFixture,{signal:AbortSignal.timeout(3000)})).json();
-      assert(schedule,'Normal startup did not create the feedback schedule');
+      assert(schedule,'Normal startup did not create the feedback schedule through the preloaded SDK adapter');
       process.env.ECHO_DISPATCH_URL=selfServe+'/api/email/dispatch';
       assert.deepEqual(await handler(JSON.parse(schedule.Target.Input)),{status:200});
     },
   });
+  check('the published image creates the feedback schedule through the preloaded SDK adapter');
   await checkOnboardingRetirement(selfServe,sql,'http://'+mailboxHost);
   check('onboarding replacement revokes stale invitations and preserves a sign-in-capable administrator');
   await checkEmail(selfServe,'http://'+mailboxHost,check,{
