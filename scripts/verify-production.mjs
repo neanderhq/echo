@@ -130,12 +130,15 @@ try {
   check('template seed has no shared login and preserves edited sample data');
 
   await startDatabase(onboardingDb);
-  const selfServeHost='127.0.0.1:'+await freePort();
+  // The share link displays its origin. Reserve a known loopback port for serial gallery replays.
+  const selfServePort=process.env.ECHO_CAPTURE_PORT ? Number(process.env.ECHO_CAPTURE_PORT) : await freePort();
+  assert(Number.isInteger(selfServePort) && selfServePort>=1024 && selfServePort<=65535);
+  const selfServeHost='127.0.0.1:'+selfServePort;
   const mailboxHost='127.0.0.1:'+await freePort();
   const awsHost='127.0.0.1:'+await freePort();
   const selfServe='http://'+selfServeHost;
   docker('run','--detach','--name',smtp,'--network',network,'--publish',mailboxHost+':8025',
-    'axllent/mailpit:v1.34.0');
+    'axllent/mailpit:v1.34.0','--use-message-dates');
   const startEmail=async()=>{
     for(let attempt=0;attempt<80;attempt++){
       if((await fetch('http://'+mailboxHost+'/readyz',{signal:AbortSignal.timeout(1000)}).catch(()=>null))?.ok)return;

@@ -28,7 +28,7 @@ export function client(origin, workspace='lumen') {
 
 export async function checkFeedback(origin, onCase, sql) {
   const a=client(origin), m=client(origin), c=client(origin), anon=client(origin), outside=client(origin,'northstar'), newcomer=client(origin);
-  const suffix=randomUUID().slice(0,8);
+  const suffix='c47f012a'; // Unique search term in the disposable verification database.
   const create=(actor,board,title,extra={})=>actor.post('posts',{board,title,body:'Use this fictional feedback to verify product behavior and recovery.',category:null,key:randomUUID(),...extra});
   const done=onCase??((name)=>console.log('PASS '+name));
   const ledger=await a.logIn('admin@lumen.example');

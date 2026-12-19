@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
-import { chromium, expect } from '@playwright/test';
+import { galleryBrowser } from './gallery-browser.mjs';
+import { expect } from '@playwright/test';
 import { candidateReviewJourney } from '../.neander/certify-browser.mjs';
 import { pathToFileURL } from 'node:url';
 import { checkCandidateReview } from '../.neander/certify.mjs';
@@ -22,7 +23,7 @@ export async function checkCandidateReviewLocally(origin) {
     await contributor.logIn('sam@lumen.example');
   }
   assert.equal((await contributor.get('')).viewer.role, 'contributor');
-  const prefix = 'Review ' + randomUUID().slice(0, 8);
+  const prefix = 'Review b3d620a9';
   await second.post('auth/signup', { name: 'Fictional reviewer', email: randomUUID() + '@reviewer.example', password: 'fictional-reviewer-password' });
   const board = (await manager.get('')).boards.find(item => item.slug === 'features');
   const api = async (path, actor, value, status = 200) => {
@@ -32,7 +33,7 @@ export async function checkCandidateReviewLocally(origin) {
   };
   const review = await checkCandidateReview({ api, admin: manager, manager, contributor, customer, second, outsider, outsiderBase: '~', board, prefix });
   await mkdir('test-results', { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await galleryBrowser();
   try {
     for (const viewport of [{ width: 1440, height: 900 }, { width: 375, height: 812 }]) {
       const page = await browser.newPage({ viewport, baseURL: origin });
