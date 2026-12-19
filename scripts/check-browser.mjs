@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
-import { chromium, expect } from '@playwright/test';
+import { galleryBrowser } from './gallery-browser.mjs';
+import { expect } from '@playwright/test';
 import { demoPassword } from './check-feedback.mjs';
 
 const desktop={width:1440,height:900};
@@ -30,6 +31,13 @@ async function signIn(page,email){
 }
 async function capture(page,name) {
   await checkWidth(page);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.allSettled(document.getAnimations()
+      .filter(animation => animation instanceof CSSTransition)
+      .map(animation => animation.finished));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   await page.screenshot({path:`${output}/${name}.png`});
 }
 async function goto(page,origin,path=''){
@@ -69,7 +77,7 @@ export async function checkBrowser(origin) {
   let sequence=0;
   const nonce=()=>String(++sequence).padStart(8,'0');
   await mkdir(output,{recursive:true});
-  const browser=await chromium.launch({headless:true});
+  const browser=await galleryBrowser();
   const errors=[];
   const track=page=>{
     page.setDefaultTimeout(9000);
@@ -219,6 +227,9 @@ export async function checkBrowser(origin) {
     await choose(staff,modal,'Status','Planned');
     await choose(staff,modal,'Priority','high');
     await modal.getByLabel('Internal tags').fill('Phone dashboard');
+    // The focused input scrolls into view on mobile. Settle the dialog before capture.
+    await modal.getByLabel('Internal tags').evaluate(input =>
+      input.scrollIntoView({behavior:'instant',block:'center'}));
     await capture(staff,'phone-triage');
     await modal.getByRole('button',{name:'Save triage'}).click();
     await expect(staff.getByText('Phone dashboard')).toBeVisible();

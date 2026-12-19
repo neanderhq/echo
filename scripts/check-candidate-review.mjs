@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
-import { chromium, expect } from '@playwright/test';
+import { galleryBrowser } from './gallery-browser.mjs';
+import { expect } from '@playwright/test';
 import { candidateReviewJourney } from '../.neander/certify-browser.mjs';
 import { pathToFileURL } from 'node:url';
 import { checkCandidateReview } from '../.neander/certify.mjs';
@@ -32,7 +33,7 @@ export async function checkCandidateReviewLocally(origin) {
   };
   const review = await checkCandidateReview({ api, admin: manager, manager, contributor, customer, second, outsider, outsiderBase: '~', board, prefix });
   await mkdir('test-results', { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await galleryBrowser();
   try {
     for (const viewport of [{ width: 1440, height: 900 }, { width: 375, height: 812 }]) {
       const page = await browser.newPage({ viewport, baseURL: origin });

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
-import { chromium, expect } from '@playwright/test';
+import { galleryBrowser } from './gallery-browser.mjs';
+import { expect } from '@playwright/test';
 import { handler } from '../functions/feedback-email/dispatch.mjs';
 import { checkReviewerNotifications, reviewPostActions } from '../.neander/certify.mjs';
 import { checkEmailFormat } from './check-email-format.mjs';
@@ -15,7 +16,7 @@ const password='echo-mail-fixture-'+randomUUID();
 const size={width:375,height:812};
 
 export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatchArn,restart}) {
-  const browser=await chromium.launch();
+  const browser=await galleryBrowser();
   const accountIds={};
   const resultDir='test-results/';
   const errors=[];

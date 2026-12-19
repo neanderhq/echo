@@ -4,7 +4,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
-import { chromium, expect } from '@playwright/test';
+import { galleryBrowser } from './gallery-browser.mjs';
+import { expect } from '@playwright/test';
 import { checkEmailFormat } from './check-email-format.mjs';
 
 const companyEmail='nora@harbor.example';
@@ -19,7 +20,7 @@ const ignoredMail='If you did not request this, you can ignore this email.';
 const longWorkspace='Harbor 東京 <b> R&D '+ 'Interoperability'.repeat(3);
 
 export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeMail,expireMail,dispatchFeedback,requireHtml=true}) {
-  const browser=await chromium.launch();
+  const browser=await galleryBrowser();
   const recordDir=process.env.ECHO_FIRST_USE_VIDEO_DIR;
   const actors=[];
   const chapters=[];
