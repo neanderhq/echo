@@ -116,7 +116,7 @@ export async function authenticate(ctx: Context, req: Request, operation: string
     }
     viewer = { id: account.id, name: account.name, role: account.role };
   } else if (operation === 'signup') {
-    if (mailEnabled()) throw new Problem(403, 'Verify your email to create an Echo account.');
+    if (mailEnabled()) throw new Problem(403, 'Verify your email to create an Customer Feedback account.');
     const input = validate(signup, data);
     const eligible = await one(db, "SELECT 1 FROM boards WHERE workspace_id=$1 AND audience='public'", [workspace.id]);
     if (!eligible) throw new Problem(403, 'This workspace is not accepting public registrations.');

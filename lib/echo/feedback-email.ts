@@ -189,7 +189,7 @@ function emailContent(workspace:string, action:string, title:string, url:string,
   const heading=title||'An update on your feedback';
   const text=workspace+' · Feedback\n\n'+action+(title?'\n\n'+title:'')+'\n\nView feedback\n'+url+
     '\n\nUnsubscribe from feedback emails\n'+unsubscribe;
-  const html=emailHtml({brand:'Echo · '+workspace,heading,message:action,
+  const html=emailHtml({brand:'Customer Feedback · '+workspace,heading,message:action,
     action:{label:'View feedback',url},footer:{label:'Unsubscribe from feedback emails',url:unsubscribe}});
   return {text,html};
 }

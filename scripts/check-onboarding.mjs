@@ -131,7 +131,7 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await expect(admin.page.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
     await api(guest.ctx,base,undefined,404);
     const company=await mail(companyEmail,'create an Echo workspace',[
-      'company-verification','Verify email','Verify this email address to create your company’s Echo workspace. This link is valid for 30 minutes.',
+      'company-verification','Verify email','Verify this email address to create your company’s Customer Feedback workspace. This link is valid for 30 minutes.',
     ]);
     if(recordDir){await admin.page.goto(mailbox+'/view/'+company.id);await hold();}
     await admin.page.goto(company.url);
@@ -178,7 +178,7 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await expect(admin.page.getByRole('heading',{name:staffEmail})).toBeVisible();
     await hold();
     const invite=await mail(staffEmail,'invited to an Echo workspace',[
-      'staff-invitation','Accept invitation','You’ve been invited to join Harbor Studio in Echo as manager. The invitation is valid for 48 hours.',
+      'staff-invitation','Accept invitation','You’ve been invited to join Harbor Studio in Customer Feedback as manager. The invitation is valid for 48 hours.',
     ]);
     chapter(staff,'Invited manager | Accept the scoped invitation');
     await staff.page.goto(invite.url);
@@ -219,7 +219,7 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await keyboardActivate(phone.page,phone.page.getByRole('button',{name:'New post'}));
     form=phone.page.getByRole('dialog');
     await expect(form).toHaveAttribute('data-slot','dialog-content');
-    await keyboardActivate(phone.page,form.getByRole('button',{name:'New to Echo? Create an account'}));
+    await keyboardActivate(phone.page,form.getByRole('button',{name:'New to Customer Feedback? Create an account'}));
     await form.getByLabel('Email').fill(customerEmail);
     await form.getByRole('button',{name:'Email me a link'}).click();
     await expect(form.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
@@ -228,7 +228,7 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     ]);
     if(recordDir){await phone.page.goto(mailbox+'/view/'+verify.id);await hold();}
     await phone.page.goto(verify.url);
-    await expect(phone.page.getByRole('heading',{name:'Create your Echo account'})).toBeVisible();
+    await expect(phone.page.getByRole('heading',{name:'Create your Customer Feedback account'})).toBeVisible();
     assert(await phone.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await phone.page.screenshot({path:'test-results/onboarding-customer-phone.png',animations:'disabled'});
     await hold();
@@ -321,7 +321,7 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     const longInvite='long-invite@harbor.example';
     await api(second.ctx,'/api/echo/juniper-studio/invitations',{email:longInvite,role:'contributor'},202);
     const longMail=await mail(longInvite,'invited to an Echo workspace',[
-      'staff-invitation-long','Accept invitation','You’ve been invited to join '+longWorkspace+' in Echo as contributor. The invitation is valid for 48 hours.',
+      'staff-invitation-long','Accept invitation','You’ve been invited to join '+longWorkspace+' in Customer Feedback as contributor. The invitation is valid for 48 hours.',
     ]);
     const longPreview=await api(second.ctx,'/api/onboarding/inspect',{token:longMail.token});
     assert.equal(longPreview.workspace,longWorkspace);
@@ -353,8 +353,8 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await form.getByLabel('Email').fill(customerEmail);
     await form.getByRole('button',{name:'Send reset link'}).click();
     await expect(form.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
-    const reset=await mail(customerEmail,'Reset your Echo password',[
-      'password-reset','Reset password','Use this link to set a new password for your Echo account. It is valid for 30 minutes.',
+    const reset=await mail(customerEmail,'Reset your Customer Feedback password',[
+      'password-reset','Reset password','Use this link to set a new password for your Customer Feedback account. It is valid for 30 minutes.',
     ]);
     await guest.page.goto(reset.url);
     await guest.page.getByLabel('New password').fill(resetPassword);

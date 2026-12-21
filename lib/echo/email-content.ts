@@ -44,6 +44,6 @@ export function accountEmail(subject: string, introduction: string, action: Emai
   const footer = 'If you did not request this, you can ignore this email.';
   return {
     text: introduction + '\n\n' + action.url + '\n\n' + footer,
-    html: emailHtml({brand:'Echo',heading:subject,message:introduction,preview:introduction,action,footer}),
+    html: emailHtml({brand:'Customer Feedback',heading:subject,message:introduction,preview:introduction,action,footer}),
   };
 }

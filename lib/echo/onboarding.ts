@@ -24,10 +24,10 @@ const confirmInput = z.object({
   workspaceName: word('Company name', 80, 2).optional(), slug: slug.optional(),
 }).strict();
 const messages: Record<Kind, {subject:string;label:string}> = {
-  company: {subject:'Verify your email to create an Echo workspace',label:'Verify email'},
-  customer: {subject:'Verify your email to join an Echo feedback portal',label:'Verify email'},
-  staff: {subject:'You’re invited to an Echo workspace',label:'Accept invitation'},
-  reset: {subject:'Reset your Echo password',label:'Reset password'},
+  company: {subject:'Verify your email to create an Customer Feedback workspace',label:'Verify email'},
+  customer: {subject:'Verify your email to join an Customer Feedback feedback portal',label:'Verify email'},
+  staff: {subject:'You’re invited to an Customer Feedback workspace',label:'Accept invitation'},
+  reset: {subject:'Reset your Customer Feedback password',label:'Reset password'},
 };
 const recipientQuota: Record<Kind, string> = {
   company: 'mail:',
@@ -114,7 +114,7 @@ async function requestReset(input: z.infer<typeof workspaceEmailInput>) {
       return issue(db, 'reset', input.email, workspace.id);
     });
     if (link) {
-      await send(link, 'Use this link to set a new password for your Echo account. It is valid for 30 minutes.').catch(() => undefined);
+      await send(link, 'Use this link to set a new password for your Customer Feedback account. It is valid for 30 minutes.').catch(() => undefined);
     }
   } catch (error) {
     if (!(error instanceof Problem && error.status === 429)) throw error;
@@ -130,7 +130,7 @@ export async function requestLink(operation: 'company'|'customer'|'reset', value
       await limit(db, 'public-mail', 300);
       return issue(db, 'company', email);
     });
-    await send(link, 'Verify this email address to create your company’s Echo workspace. This link is valid for 30 minutes.');
+    await send(link, 'Verify this email address to create your company’s Customer Feedback workspace. This link is valid for 30 minutes.');
     return {sent: true};
   }
   const input = validate(workspaceEmailInput, value);
@@ -188,7 +188,7 @@ export async function invite(workspace: string, req: Request, value: unknown) {
     await audit(ctx,'invitation.create',link.id);
     return {name:ctx.workspace.name,link};
   });
-  await send(outcome.link,'You’ve been invited to join ' + outcome.name + ' in Echo as ' + input.role + '. The invitation is valid for 48 hours.');
+  await send(outcome.link,'You’ve been invited to join ' + outcome.name + ' in Customer Feedback as ' + input.role + '. The invitation is valid for 48 hours.');
   return {sent: true};
 }
 
@@ -272,7 +272,7 @@ async function linkGrantedWorkspaceCustomer(db: PoolClient, workspaceId: string,
   const scoped = await grantedWorkspaceCustomer(db,workspaceId,email,true);
   if (!account || !scoped || !await verifyPassword(password,account.password_hash) ||
       !await verifyPassword(workspacePassword,scoped.password_hash)) {
-    throw new Problem(401,'Enter the passwords for your Echo account and this workspace.');
+    throw new Problem(401,'Enter the passwords for your Customer Feedback account and this workspace.');
   }
   await db.query("INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,'customer') ON CONFLICT DO NOTHING",[workspaceId,account.id]);
   const member = await one<{role:Role;active:boolean}>(db,
@@ -298,7 +298,7 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
       if (!old.verified) await db.query('UPDATE accounts SET email_verified_at=now() WHERE id=$1',[old.id]);
       return old;
     }
-    if (old.verified) throw new Problem(401,'Use the password for your existing Echo account.');
+    if (old.verified) throw new Problem(401,'Use the password for your existing Customer Feedback account.');
   }
   const label = validate(word('Name',80),name);
   const hash = await hashPassword(validate(newPassword,password));
@@ -311,7 +311,7 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
           AND NOT (${hasBoardGrant})
           AND NOT EXISTS (SELECT 1 FROM memberships other WHERE other.account_id=m.account_id AND other.workspace_id<>m.workspace_id)
       `,[old.id,workspaceId]);
-      if (!firstPassword) throw new Problem(409,'Use your existing Echo password or ask an administrator for a new invitation.');
+      if (!firstPassword) throw new Problem(409,'Use your existing Customer Feedback password or ask an administrator for a new invitation.');
       return (await one<Account>(db,`
         UPDATE accounts SET name=$2,password_hash=$3,email_verified_at=now() WHERE id=$1 RETURNING id,name
       `,[old.id,label,hash]))!;
@@ -351,7 +351,7 @@ async function retireDemoMembership(db: PoolClient, workspaceId: string, email: 
   const demo = await one<{id:string}>(db, 'SELECT id FROM accounts WHERE email=$1', [demoAccountKey(workspaceId,email)]);
   if (!demo) return;
   if (staffEnrollment && await one(db,'SELECT 1 FROM memberships WHERE workspace_id=$1 AND account_id=$2 AND active',[workspaceId,demo.id])) {
-    throw new Problem(409,'Use your existing Echo password or ask an administrator for a new invitation.');
+    throw new Problem(409,'Use your existing Customer Feedback password or ask an administrator for a new invitation.');
   }
   if (await one(db, `SELECT 1 FROM memberships m WHERE m.account_id=$1 AND m.workspace_id=$2
     AND (m.role<>'customer' OR ${hasBoardGrant})`,

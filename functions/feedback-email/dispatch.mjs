@@ -8,6 +8,6 @@ export async function handler(event) {
     redirect: 'error',
     signal: AbortSignal.timeout(16500),
   });
-  if (!response.ok) throw new Error('Echo did not complete the scheduled email drain.');
+  if (!response.ok) throw new Error('Customer Feedback did not complete the scheduled email drain.');
   return { status: response.status };
 }

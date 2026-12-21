@@ -346,7 +346,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
     } finally { await pendingView.close(); }
   }
   await post('/api/onboarding/reset',{email:assignmentEmail,workspace:assignmentSlug},202);
-  const pendingReset=await mailedToken(assignmentEmail,'Reset your Echo password');
+  const pendingReset=await mailedToken(assignmentEmail,'Reset your Customer Feedback password');
   await complete(pendingReset,400,password);
   const staffPassword=token();
   await complete(pendingReset,200,staffPassword);
@@ -401,7 +401,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   try {
     const page=await linkingBrowser.newPage({viewport:{width:390,height:844}});
     await page.goto(origin+'/join#token='+linkWorkspace);
-    await page.getByLabel('Your Echo password',{exact:true}).fill(replacementPassword);
+    await page.getByLabel('Your Customer Feedback password',{exact:true}).fill(replacementPassword);
     await page.getByLabel('Your existing workspace password',{exact:true}).fill(password);
     const pending=page.waitForResponse(response=>response.url().endsWith('/api/onboarding/complete'));
     await page.getByRole('button',{name:'Join feedback portal',exact:true}).click();
@@ -507,7 +507,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
     ('${firstPasswordId}','${firstPasswordEmail}','Passwordless customer');
     INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${workspace}','${firstPasswordId}','customer')`);
   await post(api+'/invitations',{email:firstPasswordEmail,role:'contributor'},202,ownerSession);
-  const firstPasswordViewer=await complete(await mailedToken(firstPasswordEmail,'You’re invited to an Echo workspace'),200);
+  const firstPasswordViewer=await complete(await mailedToken(firstPasswordEmail,'You’re invited to an Customer Feedback workspace'),200);
   assert.equal(firstPasswordViewer.viewer.id,firstPasswordId);
   assert.equal(firstPasswordViewer.viewer.role,'contributor');
   assert.equal((await post(api+'/auth/login',{email:firstPasswordEmail,password:replacementPassword},200)).viewer.id,firstPasswordId);
@@ -518,14 +518,14 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
     ('${elsewhere}','${elsewhereEmail}','Existing unverified staff','${passwordHash}');
     INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${unrelated}','${elsewhere}','manager')`);
   await post(api+'/invitations',{email:elsewhereEmail,role:'contributor'},202,ownerSession);
-  const invited=await complete(await mailedToken(elsewhereEmail,'You’re invited to an Echo workspace'),200);
+  const invited=await complete(await mailedToken(elsewhereEmail,'You’re invited to an Customer Feedback workspace'),200);
   assert.notEqual(invited.viewer.id,elsewhere);
   assert.equal(invited.viewer.role,'contributor');
   assert.equal(sql(`SELECT role FROM memberships WHERE workspace_id='${unrelated}' AND account_id='${elsewhere}' AND active`),'manager');
   assert.equal(sql(`SELECT count(*) FROM memberships WHERE workspace_id='${unrelated}' AND account_id='${invited.viewer.id}'`),'0');
 
   await post('/api/onboarding/reset',{email:customerEmail,workspace:slug},202);
-  const reset=await mailedToken(customerEmail,'Reset your Echo password');
+  const reset=await mailedToken(customerEmail,'Reset your Customer Feedback password');
   await complete(reset,400,password);
   // Older data can already contain the same password on both account records.
   sql(`UPDATE accounts SET password_hash='${passwordHash}' WHERE id='${separatedCustomer.viewer.id}'`);

@@ -1,7 +1,7 @@
 contract_version: 1
 minimum_neander_release: "2026.12.1796630436"
 id: echo
-title: Echo
+title: Customer Feedback
 description: |
   Give customers a place to share feedback and follow what happens next.
 
@@ -17,7 +17,7 @@ features:
   - Workspace roles and per-board access
   - Managed transactional email and feedback notifications
 included:
-  - Echo application and publishing recipe
+  - Customer Feedback application and publishing recipe
   - Database migrations
   - Fictional customer feedback sample data
 thumbnail: template/thumbnail.png
