@@ -36,12 +36,12 @@ function fixture({ wrongInbox = false, foreignMessage = false, queued = 1 } = {}
     assert.equal(url.origin, config.origin);
     if (path === '/api/ready') return response({ status: 'ready' });
     if (path === '/api/onboarding/company') {
-      state.ownerMessages.push(message('company-mail', 'Verify your email to create an Customer Feedback workspace',
+      state.ownerMessages.push(message('company-mail', 'Verify your email to create a Customer Feedback workspace',
         state.ownerAddress, config.origin + '/join#token=' + 'c'.repeat(43)));
       return response({ sent: true }, 202);
     }
     if (path === '/api/onboarding/customer') {
-      state.customerMessages.push(message('customer-mail', 'Verify your email to join an Customer Feedback feedback portal',
+      state.customerMessages.push(message('customer-mail', 'Verify your email to join a Customer Feedback portal',
         config.inbox, config.origin + '/join#token=' + 'v'.repeat(43)));
       return response({ sent: true }, 202);
     }

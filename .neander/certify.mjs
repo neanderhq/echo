@@ -58,8 +58,8 @@ export async function certify({ origin: address, inbox, mailToken, reviewBrowser
     if (staffRole) await app(base + '/invitations', admin, { email: box.address, role: staffRole }, 202);
     else await app('/api/onboarding/' + kind, null,
       kind === 'company' ? { email: box.address } : { email: box.address, workspace, board: 'requests' }, 202);
-    const subject = staffRole ? 'You’re invited to an Customer Feedback workspace' : kind === 'company'
-      ? 'Verify your email to create an Customer Feedback workspace' : 'Verify your email to join an Customer Feedback feedback portal';
+    const subject = staffRole ? 'You’re invited to a Customer Feedback workspace' : kind === 'company'
+      ? 'Verify your email to create a Customer Feedback workspace' : 'Verify your email to join a Customer Feedback portal';
     const message = await received(box, subject, before, origin.origin + '/join#token=');
     const link = new URL(message.text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)?.[0]);
     assert.equal(link.origin, origin.origin);

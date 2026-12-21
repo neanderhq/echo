@@ -24,9 +24,9 @@ const confirmInput = z.object({
   workspaceName: word('Company name', 80, 2).optional(), slug: slug.optional(),
 }).strict();
 const messages: Record<Kind, {subject:string;label:string}> = {
-  company: {subject:'Verify your email to create an Customer Feedback workspace',label:'Verify email'},
-  customer: {subject:'Verify your email to join an Customer Feedback feedback portal',label:'Verify email'},
-  staff: {subject:'You’re invited to an Customer Feedback workspace',label:'Accept invitation'},
+  company: {subject:'Verify your email to create a Customer Feedback workspace',label:'Verify email'},
+  customer: {subject:'Verify your email to join a Customer Feedback portal',label:'Verify email'},
+  staff: {subject:'You’re invited to a Customer Feedback workspace',label:'Accept invitation'},
   reset: {subject:'Reset your Customer Feedback password',label:'Reset password'},
 };
 const recipientQuota: Record<Kind, string> = {

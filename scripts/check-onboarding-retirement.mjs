@@ -507,7 +507,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
     ('${firstPasswordId}','${firstPasswordEmail}','Passwordless customer');
     INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${workspace}','${firstPasswordId}','customer')`);
   await post(api+'/invitations',{email:firstPasswordEmail,role:'contributor'},202,ownerSession);
-  const firstPasswordViewer=await complete(await mailedToken(firstPasswordEmail,'You’re invited to an Customer Feedback workspace'),200);
+  const firstPasswordViewer=await complete(await mailedToken(firstPasswordEmail,'You’re invited to a Customer Feedback workspace'),200);
   assert.equal(firstPasswordViewer.viewer.id,firstPasswordId);
   assert.equal(firstPasswordViewer.viewer.role,'contributor');
   assert.equal((await post(api+'/auth/login',{email:firstPasswordEmail,password:replacementPassword},200)).viewer.id,firstPasswordId);
@@ -518,7 +518,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
     ('${elsewhere}','${elsewhereEmail}','Existing unverified staff','${passwordHash}');
     INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${unrelated}','${elsewhere}','manager')`);
   await post(api+'/invitations',{email:elsewhereEmail,role:'contributor'},202,ownerSession);
-  const invited=await complete(await mailedToken(elsewhereEmail,'You’re invited to an Customer Feedback workspace'),200);
+  const invited=await complete(await mailedToken(elsewhereEmail,'You’re invited to a Customer Feedback workspace'),200);
   assert.notEqual(invited.viewer.id,elsewhere);
   assert.equal(invited.viewer.role,'contributor');
   assert.equal(sql(`SELECT role FROM memberships WHERE workspace_id='${unrelated}' AND account_id='${elsewhere}' AND active`),'manager');
