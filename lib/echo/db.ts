@@ -32,6 +32,11 @@ export async function transaction<T>(write: boolean, work: (db: PoolClient) => P
 export async function one<T extends QueryResultRow>(db: PoolClient, sql: string, parameters: unknown[] = []): Promise<T | undefined> {
   return (await db.query<T>(sql, parameters)).rows[0];
 }
+export async function lockFeedbackDelivery(db: PoolClient, workspaceId: string) {
+  // Eligibility changes take this lock before any workspace write lock.
+  // Sends serialize within a workspace without taking its write lock.
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended('feedback-delivery:' || $1::uuid::text, 0))", [workspaceId]);
+}
 export const uuid = z.uuid();
 export const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{1,45}$/, 'Use 2–46 lowercase letters, numbers or hyphens.');
 export const version = z.number().int().positive().max(2147483646);

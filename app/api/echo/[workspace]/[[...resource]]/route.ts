@@ -109,7 +109,7 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       if(req.method==='DELETE') throw absent();
       const counts=await transaction(retry,async db=>{
         const ctx=retry
-          ? await protectedWriteContext(db,workspace,req,ctx=>insist(manager(requireUser(ctx).role)))
+          ? await protectedWriteContext(db,workspace,req,{authorize:ctx=>insist(manager(requireUser(ctx).role))})
           : await context(db,workspace,req,false);
         return emailCounts(ctx,retry);
       });
@@ -120,9 +120,19 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       const scheduled=retry?await ensureEmailSchedule(true):await emailScheduleStatus();
       return Response.json({counts,scheduled,preview},{headers});
     }
+    // These mutations can invalidate a queued recipient while dispatch is using it.
+    const boardAccessChange=resource==='boards' && id && (!action || action==='grants');
+    const voteRemoval=action==='vote' && typeof body==='object' && body!==null && 'active' in body && body.active===false;
+    const postEligibilityChange=resource==='posts' && id && (voteRemoval || action==='merge' || action==='unmerge' || action==='archive');
+    const preferenceChange=resource==='email-preference' && !id;
+    const changesFeedbackEligibility=req.method==='POST' && parts.length<=3 && Boolean(boardAccessChange || postEligibilityChange || preferenceChange);
+    const requiredRole=boardAccessChange?'admin':preferenceChange?'customer':undefined;
     const result=await transaction(mutate,async db=>{
       const ctx=mutate && !uploadId
-        ? await protectedWriteContext(db,workspace,req)
+        ? await protectedWriteContext(db,workspace,req,{
+          changesFeedbackEligibility,
+          authorize:changesFeedbackEligibility && requiredRole ? ctx=>insist(requireUser(ctx).role===requiredRole) : undefined,
+        })
         : await context(db,workspace,req,mutate);
       if(uploadId) return upload(ctx,uploadId,body);
       return mutate?write(ctx,req,parts,body):read(ctx,parts,new URL(req.url).searchParams);

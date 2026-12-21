@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { PoolClient } from 'pg';
-import { absent, insist, one, Problem, requireUser, transaction, uuid, validate, type Context } from './db';
+import { absent, insist, lockFeedbackDelivery, one, Problem, requireUser, transaction, uuid, validate, type Context } from './db';
 import { mailConfig, sendEmail } from './mail';
 import { emailHtml } from './email-content';
 import { manager, statusNames, type Status, type StatusEmailOutcome } from './model';
@@ -136,6 +136,7 @@ export async function unsubscribeFeedbackEmail(db:PoolClient, value:unknown) {
     WHERE unsubscribe_key=$1 AND state IN ('sending','accepted','uncertain')
   `,[token]);
   if(!job) throw new Problem(404,'This unsubscribe link is unavailable. Sign in to manage email settings.');
+  await lockFeedbackDelivery(db,job.workspace_id);
   await db.query('SELECT id FROM workspaces WHERE id=$1 FOR UPDATE',[job.workspace_id]);
   const result = await db.query(`
     UPDATE memberships
@@ -196,8 +197,8 @@ function emailContent(workspace:string, action:string, title:string, url:string,
 
 async function deliver(job:Job, origin:string) {
   await transaction(true, async db => {
-    // Product writes use the same workspace lock, including permission and preference changes.
-    const workspace = await one<{slug:string;name:string}>(db,'SELECT slug,name FROM workspaces WHERE id=$1 FOR UPDATE',[job.workspace_id]);
+    await lockFeedbackDelivery(db,job.workspace_id);
+    const workspace = await one<{slug:string;name:string}>(db,'SELECT slug,name FROM workspaces WHERE id=$1',[job.workspace_id]);
     const current = await one<{state:string}>(db,'SELECT state FROM feedback_emails WHERE id=$1 FOR UPDATE',[job.id]);
     if (!workspace || current?.state!=='sending') return;
     const person = await one<Recipient>(db,recipientQuery('AND m.account_id=$6 AND m.feedback_email_revision=$7'),

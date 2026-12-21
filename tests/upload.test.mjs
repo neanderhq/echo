@@ -217,3 +217,64 @@ test('attachment deletion checks membership before the workspace lock and again 
     await Promise.allSettled(pending);
   }
 });
+
+test('board grant revocation checks administrator access around the delivery and workspace locks', async t => {
+  const origin = 'https://echo.example';
+  const boardId = '8c5c22a0-f44d-4c98-8db4-a4a0d7688429';
+  const account = 'b170efcd-06ab-4a10-a867-5e248f9b653d';
+  const resource = ['boards', boardId, 'grants'];
+  process.env.ECHO_APP_ORIGIN = origin;
+  process.env.DATABASE_URL = 'postgresql://localhost/echo_test';
+  const events = [];
+  let role = 'customer';
+  let loseAdminWhileWaiting = false;
+  t.mock.method(Pool.prototype, 'connect', async () => ({
+    async query(sql, args) {
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [] };
+      if (sql.includes('FROM workspaces')) {
+        if (sql.endsWith('FOR UPDATE')) events.push('workspace lock');
+        return { rows: [{ id: 'workspace', slug: 'sample' }] };
+      }
+      if (sql.includes('FROM sessions')) {
+        events.push('authorization');
+        return { rows: [{ id: 'viewer', role }] };
+      }
+      if (sql.includes('pg_advisory_xact_lock')) {
+        assert.deepEqual(args, ['workspace']);
+        events.push('delivery lock');
+        if (loseAdminWhileWaiting) role = 'customer';
+        return { rows: [] };
+      }
+      if (sql.includes('SELECT * FROM boards')) return { rows: [{ id: boardId, version: 1, audience: 'custom' }] };
+      if (sql.startsWith('DELETE FROM board_grants')) {
+        assert.deepEqual(args, [boardId, account]);
+        events.push('grant deleted');
+      } else assert.match(sql, /^(INSERT INTO activity|UPDATE boards)/);
+      return { rows: [] };
+    },
+    release() {},
+  }));
+
+  async function revoke() {
+    events.length = 0;
+    const req = new Request(`${origin}/api/echo/sample/${resource.join('/')}`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json', cookie: `echo_session=${'a'.repeat(43)}` },
+      body: JSON.stringify({ account, active: false, version: 1 }),
+    });
+    return POST(req, { params: Promise.resolve({ workspace: 'sample', resource }) });
+  }
+  const lockSequence = ['authorization', 'delivery lock', 'workspace lock', 'authorization'];
+  assert.equal((await revoke()).status, 403);
+  assert.deepEqual(events, ['authorization']);
+
+  role = 'admin';
+  loseAdminWhileWaiting = true;
+  assert.equal((await revoke()).status, 403);
+  assert.deepEqual(events, lockSequence);
+
+  role = 'admin';
+  loseAdminWhileWaiting = false;
+  assert.equal((await revoke()).status, 200);
+  assert.deepEqual(events, [...lockSequence, 'grant deleted']);
+});

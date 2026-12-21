@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { PoolClient } from 'pg';
-import { absent, one, Problem, requireUser, type Context, validate, word } from './db';
+import { absent, lockFeedbackDelivery, one, Problem, requireUser, type Context, validate, word } from './db';
 import { hashPassword, verifyPassword } from './password.mjs';
 import type { Viewer } from './model';
 import { mailEnabled } from './mail';
@@ -71,11 +71,16 @@ export async function context(db: PoolClient, workspace: string, req: Request, w
   `, [row.id, token]) : null;
   return { db, workspace: row, viewer: viewer ?? null };
 }
-
 export async function protectedWriteContext(
-  db: PoolClient, workspace: string, req: Request, authorize: (ctx: Context) => unknown = requireUser,
+  db: PoolClient, workspace: string, req: Request,
+  { authorize = requireUser, changesFeedbackEligibility = false }: {
+    authorize?: (ctx: Context) => unknown;
+    changesFeedbackEligibility?: boolean;
+  } = {},
 ): Promise<Context> {
-  authorize(await context(db, workspace, req, false));
+  const initial = await context(db, workspace, req, false);
+  authorize(initial);
+  if (changesFeedbackEligibility) await lockFeedbackDelivery(db, initial.workspace.id);
   // Session and membership can change while this transaction waits for the workspace lock.
   const locked = await context(db, workspace, req, true);
   authorize(locked);

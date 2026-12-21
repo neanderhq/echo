@@ -146,7 +146,7 @@ export async function editMember(workspace:string,req:Request,id:string,value:un
     return admin.id;
   }) : undefined;
   return transaction(true,async db=>changeMember(
-    await protectedWriteContext(db,workspace,req,requireAdmin),memberId,input,attemptAccountId));
+    await protectedWriteContext(db,workspace,req,{authorize:requireAdmin,changesFeedbackEligibility:true}),memberId,input,attemptAccountId));
 }
 
 async function changeMember(ctx:Context,memberId:string,input:z.infer<typeof memberInput>,attemptAccountId?:string) {

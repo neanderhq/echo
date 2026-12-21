@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, legacyAccountKey, protectedWriteContext, startSession } from './auth';
-import { absent, audit, insist, one, Problem, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
+import { absent, audit, insist, lockFeedbackDelivery, one, Problem, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
 import { deliverLink, mailConfig } from './mail';
 import { hashPassword, verifyPassword } from './password.mjs';
 import type { Role } from './model';
@@ -175,7 +175,7 @@ export async function invite(workspace: string, req: Request, value: unknown) {
   const input = validate(emailInput.extend({role:staffRoles}).strict(), value);
   mailConfig();
   const outcome = await budgetTransaction(async db => {
-    const ctx = await protectedWriteContext(db,workspace,req,invitationsContext);
+    const ctx = await protectedWriteContext(db,workspace,req,{authorize:invitationsContext});
     const existing = await one(db, `
       SELECT 1 FROM memberships m JOIN accounts a ON a.id=m.account_id
       WHERE m.workspace_id=$1 AND (
@@ -385,17 +385,22 @@ export async function completeLink(req: Request, value: unknown) {
   return transaction(true,async db => {
     // Serialize claims of a mailbox across workspaces, and recheck the link under lock.
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[initial.email]);
-    // Lock each affected workspace in the same order used by overlapping mailbox claims.
-    // People changes take the same workspace lock before changing a membership.
-    await db.query(`
+    const {rows: affected} = await db.query<{id:string}>(`
       SELECT w.id FROM workspaces w JOIN (
         SELECT $1::uuid AS id
         UNION
         SELECT m.workspace_id FROM memberships m JOIN accounts a ON a.id=m.account_id
         WHERE a.email IN ($2,$3) AND a.email_verified_at IS NULL
       ) affected ON affected.id=w.id
-      ORDER BY w.id FOR UPDATE OF w
+      ORDER BY w.id
     `,[initial.workspace_id,initial.email,legacyAccountKey(initial.email)]);
+    // Take all delivery locks before workspace locks and order both by workspace ID.
+    // Password resets change neither delivery access nor the destination address.
+    if (initial.kind !== 'reset') {
+      for (const {id} of affected) await lockFeedbackDelivery(db,id);
+    }
+    await db.query('SELECT id FROM workspaces WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE',
+      [affected.map(({id})=>id)]);
     const link = await activeLink(db,input.token,true);
     const used = () => db.query('UPDATE onboarding_links SET used_at=now() WHERE id=$1',[link.id]);
     const portal = '/w/' + link.workspace_slug;
