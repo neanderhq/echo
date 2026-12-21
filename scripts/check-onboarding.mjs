@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -19,7 +19,7 @@ const boardPath=portal+'/board/feature-requests';
 const ignoredMail='If you did not request this, you can ignore this email.';
 const longWorkspace='Harbor 東京 <b> R&D '+ 'Interoperability'.repeat(3);
 
-export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeMail,expireMail,dispatchFeedback,requireHtml=true}) {
+export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,resumeMail,expireMail,dispatchFeedback,requireHtml=true}) {
   const browser=await galleryBrowser();
   const recordDir=process.env.ECHO_FIRST_USE_VIDEO_DIR;
   const actors=[];
@@ -367,6 +367,46 @@ export async function checkOnboarding(origin, mailbox, check, {pauseMail,resumeM
     await signIn(guest.page,customerEmail,resetPassword);
     check('verified password recovery revokes existing sessions');
     if(requireHtml) check('four account email alternatives and actions, including a long literal workspace name');
+
+    const returning=await newActor();
+    const digest=value=>createHash('sha256').update(value).digest('hex');
+    const passwordKey=digest('login:'+customerEmail);
+    await sql(`INSERT INTO login_attempts VALUES (
+      (SELECT id FROM workspaces WHERE slug='harbor-studio'),'${passwordKey}',8,now()+interval '15 minutes')
+      ON CONFLICT (workspace_id,key) DO UPDATE SET attempts=8,expires_at=EXCLUDED.expires_at`);
+    const recipientKey=digest('sign-in-recipient:'+customerEmail);
+    await sql(`INSERT INTO onboarding_attempts VALUES ('${recipientKey}',4,now()+interval '15 minutes')`);
+    await api(returning.ctx,base+'/auth/login',{email:customerEmail,password:resetPassword},429);
+    const finish='/api/onboarding/sign-in-complete';
+    await api(returning.ctx,finish,{},400);
+    await api(returning.ctx,finish,{token:randomBytes(32).toString('base64url')},410);
+    assert.equal((await api(returning.ctx,base)).viewer,null);
+    await returning.page.goto(origin+boardPath);
+    await returning.page.getByRole('button',{name:'Sign in',exact:true}).click();
+    form=returning.page.getByRole('dialog');
+    await form.getByRole('button',{name:'Sign in by email'}).click();
+    await form.getByLabel('Email').fill(customerEmail);
+    await form.getByRole('button',{name:'Send sign-in link'}).click();
+    await expect(form.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
+    const signInLink=await mail(customerEmail,'Your Echo sign-in link');
+    assert.deepEqual(await api(returning.ctx,'/api/onboarding/sign-in',{email:customerEmail,workspace:'harbor-studio'},202),{accepted:true});
+    assert.equal(await sql(`SELECT count(*) FROM onboarding_links WHERE kind='sign-in' AND email='${customerEmail}'`),'1');
+    await api(returning.ctx,'/api/onboarding/complete',{token:signInLink.token,password:resetPassword},410);
+    const proofKey=digest('sign-in-confirm:'+signInLink.token);
+    await sql(`INSERT INTO onboarding_attempts VALUES ('${proofKey}',10,now()+interval '15 minutes')`);
+    await api(returning.ctx,finish,{token:signInLink.token},429);
+    assert.equal((await api(returning.ctx,base)).viewer,null);
+    await sql(`DELETE FROM onboarding_attempts WHERE key='${proofKey}'`);
+    await returning.page.goto(signInLink.url);
+    await expect(returning.page.getByRole('heading',{name:'Sign in to Echo'})).toBeVisible();
+    await returning.page.getByRole('button',{name:'Sign in',exact:true}).click();
+    await expect(returning.page).toHaveURL(origin+portal);
+    assert.equal((await api(returning.ctx,base)).viewer.id,(await api(guest.ctx,base)).viewer.id);
+    assert.equal((await api(returning.ctx,'/api/echo/juniper-studio')).viewer,null);
+    await api(phone.ctx,finish,{token:signInLink.token},410);
+    await api(phone.ctx,base+'/auth/login',{email:customerEmail,password:resetPassword},429);
+    assert.equal((await api(phone.ctx,base)).viewer,null);
+    check('a one-time email sign-in works for the intended workspace while password sign-in stays limited');
 
     const retryEmail='retry@harbor.example';
     await pauseMail();

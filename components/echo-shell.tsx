@@ -24,9 +24,9 @@ type Bootstrap={workspace:{slug:string;name:string};viewer:Viewer|null;boards:Bo
 function Authentication({base,close,refresh,workspace,board,verified,allowSignup}:{
   base:string;close:()=>void;refresh:()=>void;workspace:string;board?:string;verified:boolean;allowSignup:boolean;
 }){
-  const [mode,setMode]=useState<'signin'|'signup'|'reset'>('signin');
+  const [mode,setMode]=useState<'signin'|'signup'|'reset'|'sign-in'>('signin');
   const signup=mode==='signup';
-  const emailMode=mode==='reset'?'reset':signup&&verified?'customer':undefined;
+  const emailMode=mode==='reset'||mode==='sign-in'?mode:signup&&verified?'customer':undefined;
   const [name,setName]=useState('');
   const [email,setEmail]=useState('');
   const [password,setPassword]=useState('');
@@ -38,8 +38,8 @@ function Authentication({base,close,refresh,workspace,board,verified,allowSignup
   };
   function switchMode(next:typeof mode){action.setError('');setPassword('');setMode(next);}
   const passwordId=useId();
-  return <AuthDialog title={mode==='reset'?'Reset your password':signup?'Create an account':'Welcome back'}
-    description={mode==='reset'?'We’ll send a link to reset your password.':signup?'Create a customer account to share feedback and vote.':'Sign in to vote, comment and follow updates.'} close={close}>
+  return <AuthDialog title={mode==='reset'?'Reset your password':mode==='sign-in'?'Sign in by email':signup?'Create an account':'Welcome back'}
+    description={mode==='reset'?'We’ll send a link to reset your password.':mode==='sign-in'?'Use a sign-in link sent to your verified email.':signup?'Create a customer account to share feedback and vote.':'Sign in to vote, comment and follow updates.'} close={close}>
     {emailMode?<EmailLinkForm mode={emailMode} workspace={workspace} board={emailMode==='customer'?board:undefined}
       initialEmail={email} back={()=>switchMode('signin')}/>:<form className="form-stack" onSubmit={save}>
       {signup&&<Label>Full name<Input autoComplete="name" value={name} onChange={e=>setName(e.target.value)} maxLength={80} required/></Label>}
@@ -51,6 +51,7 @@ function Authentication({base,close,refresh,workspace,board,verified,allowSignup
       </div>
       <NoticeBox error={action.error}/>
       <Button className="auth-submit" disabled={action.pending} aria-busy={action.pending}>{action.pending&&<LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none"/>}{signup?'Create customer account':'Sign in'}</Button>
+      {verified&&!signup&&<Button variant="outline" type="button" onClick={()=>switchMode('sign-in')}>Sign in by email</Button>}
       {(allowSignup||signup)&&<div className="auth-alt"><Button variant="secondary" type="button" onClick={()=>switchMode(signup?'signin':'signup')}>
         {signup?'Already have an account? Sign in':'New to Echo? Create an account'}</Button></div>}
     </form>}

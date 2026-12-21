@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { AuthBrand, authTagline, Loading, NoticeBox, RequestProblem, send, useAction } from './echo-ui';
 
 type LinkDetails = {
-  kind:'company'|'customer'|'staff'|'reset';
+  kind:'company'|'customer'|'staff'|'reset'|'sign-in';
   email:string;
   workspace:string|null;
   workspaceSlug:string|null;
@@ -31,7 +31,7 @@ export function SetupFrame({children}:{children:ReactNode}) {
 }
 
 export function EmailLinkForm({mode,workspace,board,initialEmail='',back}:{
-  mode:'company'|'customer'|'reset';workspace?:string;board?:string;initialEmail?:string;back?:()=>void;
+  mode:'company'|'customer'|'reset'|'sign-in';workspace?:string;board?:string;initialEmail?:string;back?:()=>void;
 }) {
   const [email,setEmail]=useState(initialEmail);
   const action=useAction();
@@ -46,6 +46,7 @@ export function EmailLinkForm({mode,workspace,board,initialEmail='',back}:{
     <h2>Check your inbox</h2>
     <p role="status">{mode==='reset'?
       'If this address belongs to a verified account in this workspace, you’ll receive a password reset link.':
+      mode==='sign-in'?'If this address belongs to an active, verified account in this workspace, you’ll receive a sign-in link.':
       <>We sent a link to <strong>{email}</strong>. Open it to continue.</>}</p>
     <div className="auth-alt">
       <Button type="button" variant="secondary" onClick={()=>setSent(false)}>Change email or resend</Button>
@@ -56,7 +57,7 @@ export function EmailLinkForm({mode,workspace,board,initialEmail='',back}:{
     <Label>{mode==='company'?'Work email':'Email'}<Input type="email" autoComplete="email" required maxLength={254}
       value={email} onChange={e=>setEmail(e.target.value)} placeholder={mode==='company'?'you@company.com':undefined}/></Label>
     <NoticeBox error={action.error}/>
-    <Button className="auth-submit" disabled={action.pending} aria-busy={action.pending}>{action.pending&&<LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none"/>}{action.pending?'Sending…':mode==='reset'?'Send reset link':'Email me a link'}</Button>
+    <Button className="auth-submit" disabled={action.pending} aria-busy={action.pending}>{action.pending&&<LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none"/>}{action.pending?'Sending…':mode==='reset'?'Send reset link':mode==='sign-in'?'Send sign-in link':'Email me a link'}</Button>
     {back&&<div className="auth-alt"><Button type="button" variant="ghost" onClick={back}>Back to sign in</Button></div>}
   </form>;
 }
@@ -106,6 +107,7 @@ export function CompanyStart({available}:{available:boolean}) {
 
 const headings: Record<LinkDetails['kind'],string> = {
   company:'Set up your company',customer:'Create your Echo account',staff:'Accept your invitation',reset:'Choose a new password',
+  'sign-in':'Sign in to Echo',
 };
 function suggestedSlug(name:string) {
   return name.toLowerCase().replace(/[^a-z0-9]+/g,'-').slice(0,46).replace(/^-|-$/g,'');
@@ -136,11 +138,13 @@ export function CompleteSetup() {
 
   const details=state?.details;
   const company=details?.kind==='company', reset=details?.kind==='reset';
-  const newAccount=details&&!details.hasPassword&&!reset;
+  const emailSignIn=details?.kind==='sign-in';
+  const newAccount=details&&!details.hasPassword&&!reset&&!emailSignIn;
   async function submit(e:FormEvent) {
     e.preventDefault();
     const result=await action.run(async()=>{
       try {
+        if(emailSignIn)return await send<{path:string;reset?:boolean}>('/api/onboarding/sign-in-complete',{token:token.current});
         return await send<{path:string;reset?:boolean}>('/api/onboarding/complete',{
           token:token.current,password,...(newAccount?{name}:{}),...(company?{workspaceName,slug}:{}),
           ...(details?.requiresWorkspacePassword?{workspacePassword}:{}),
@@ -163,7 +167,8 @@ export function CompleteSetup() {
       details&&<>
         <p>{details.kind==='staff'?<>Join <strong>{details.workspace}</strong> as <strong>{details.role}</strong>.</>:
           details.kind==='customer'?<>Join the <strong>{details.workspace}</strong> feedback portal.</>:
-          reset?<>Set a new password for your Echo account.</>:<>Choose a name and URL for your workspace.</>}</p>
+          reset?<>Set a new password for your Echo account.</>:
+          emailSignIn?<>Continue to <strong>{details.workspace}</strong>.</>:<>Choose a name and URL for your workspace.</>}</p>
         <p className="setup-email">{details.email}</p>
         <form className="form-stack" onSubmit={submit}>
           {company&&<>
@@ -175,16 +180,16 @@ export function CompleteSetup() {
             <p id="url-help" className="field-help">{!slug&&workspaceName?'Choose a short URL for this company. ':''}Use 2–46 lowercase English letters, numbers or hyphens. Start with a letter or number.</p>
           </>}
           {newAccount&&<Label>Full name<Input value={name} onChange={e=>setName(e.target.value)} required maxLength={80} autoComplete="name"/></Label>}
-          <Label>{reset?'New password':details.hasPassword?'Your Echo password':'Password'}
+          {!emailSignIn&&<Label>{reset?'New password':details.hasPassword?'Your Echo password':'Password'}
             <Input type="password" value={password} onChange={e=>setPassword(e.target.value)} maxLength={128}
-              minLength={newAccount||reset?12:undefined} autoComplete={newAccount||reset?'new-password':'current-password'} required/></Label>
+              minLength={newAccount||reset?12:undefined} autoComplete={newAccount||reset?'new-password':'current-password'} required/></Label>}
           {details.requiresWorkspacePassword&&<Label>Your existing workspace password
             <Input type="password" value={workspacePassword} onChange={e=>setWorkspacePassword(e.target.value)} maxLength={128} required/>
           </Label>}
           {(newAccount||reset)&&<p className="field-help">Use at least 12 characters.</p>}
           <NoticeBox error={action.error}/>
           <Button className="auth-submit" disabled={action.pending} aria-busy={action.pending}>{action.pending&&<LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none"/>}
-            {action.pending?'Saving…':company?'Create workspace':reset?'Update password':details.kind==='staff'?'Join workspace':details.hasPassword?'Join feedback portal':'Create account'}
+            {emailSignIn?(action.pending?'Signing in…':'Sign in'):action.pending?'Saving…':company?'Create workspace':reset?'Update password':details.kind==='staff'?'Join workspace':details.hasPassword?'Join feedback portal':'Create account'}
           </Button>
         </form>
       </>}

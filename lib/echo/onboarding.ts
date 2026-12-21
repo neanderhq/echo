@@ -5,11 +5,11 @@ import { context, demoAccountKey, digest, emailAddress, hasIndependentAdminPassw
 import { absent, audit, insist, one, Problem, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
 import { deliverLink, mailConfig } from './mail';
 import { hashPassword, verifyPassword } from './password.mjs';
-import type { Role } from './model';
+import type { Role, Viewer } from './model';
 
 const staffRoles = z.enum(['admin', 'manager', 'contributor']);
 type StaffRole = z.infer<typeof staffRoles>;
-type Kind = 'company' | 'customer' | 'staff' | 'reset';
+type Kind = 'company' | 'customer' | 'staff' | 'reset' | 'sign-in';
 type Link = {
   id: string; kind: Kind; email: string; workspace_id: string | null; board_slug: string | null;
   staff_role: StaffRole | null; workspace_slug: string | null; workspace_name: string | null;
@@ -18,6 +18,7 @@ type Account = { id: string; name: string; password_hash: string | null; verifie
 const emailInput = z.object({email: emailAddress}).strict();
 const workspaceEmailInput = emailInput.extend({workspace: slug, board: slug.optional()}).strict();
 const tokenInput = z.string().regex(/^[\w-]{43}$/);
+const linkProof = z.object({token: tokenInput}).strict();
 const confirmInput = z.object({
   token: tokenInput, password: z.string().min(1).max(128), name: word('Name', 80).optional(),
   workspacePassword: z.string().min(1).max(128).optional(),
@@ -28,12 +29,14 @@ const messages: Record<Kind, {subject:string;label:string}> = {
   customer: {subject:'Verify your email to join an Echo feedback portal',label:'Verify email'},
   staff: {subject:'You’re invited to an Echo workspace',label:'Accept invitation'},
   reset: {subject:'Reset your Echo password',label:'Reset password'},
+  'sign-in': {subject:'Your Echo sign-in link',label:'Sign in to Echo'},
 };
 const recipientQuota: Record<Kind, string> = {
   company: 'mail:',
   customer: 'mail:',
   staff: 'invite-recipient:',
   reset: 'reset-recipient:',
+  'sign-in': 'sign-in-recipient:',
 };
 const usedLink = () => new Problem(410, 'This link has expired or has already been used. Request a new link from Echo.');
 const newPassword = z.string().min(12, 'Use at least 12 characters.').max(128);
@@ -74,6 +77,7 @@ async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: str
   await limit(db, recipientQuota[kind] + email, 5);
   if (kind === 'staff') await limit(db, 'invite-mail', 100);
   if (kind === 'reset') await limit(db, 'reset-mail', 300);
+  if (kind === 'sign-in') await limit(db, 'sign-in-mail', 300);
   await db.query("DELETE FROM onboarding_links WHERE expires_at < now()-interval '1 day'");
   const token = randomBytes(32).toString('base64url');
   const link = await one<{id:string}>(db, `
@@ -122,7 +126,33 @@ async function requestReset(input: z.infer<typeof workspaceEmailInput>) {
   return {accepted: true};
 }
 
-export async function requestLink(operation: 'company'|'customer'|'reset', value: unknown) {
+function activeVerifiedMember(db: PoolClient, workspaceId: string, email: string) {
+  return one<Viewer>(db, `
+    SELECT a.id,a.name,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
+    WHERE m.workspace_id=$1 AND a.email=$2 AND a.email_verified_at IS NOT NULL
+      AND a.password_hash IS NOT NULL AND m.active AND NOT m.pending_signin AND m.onboarding_replaced_at IS NULL
+  `, [workspaceId,email]);
+}
+
+async function requestSignIn({workspace,email}: z.infer<typeof workspaceEmailInput>) {
+  try {
+    const link = await budgetTransaction(async db => {
+      const target = await one<{id:string;name:string}>(db, 'SELECT id,name FROM workspaces WHERE slug=$1', [workspace]);
+      if (!target || !await activeVerifiedMember(db,target.id,email)) return null;
+      // Serialize link issuance with password resets for this mailbox.
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[email]);
+      return { ...await issue(db,'sign-in',email,target.id), workspaceName: target.name };
+    });
+    if (link) {
+      await send(link, 'Use this link to sign in to ' + link.workspaceName + ' in Echo. It is valid for 30 minutes.').catch(() => undefined);
+    }
+  } catch (error) {
+    if (!(error instanceof Problem && error.status === 429)) throw error;
+  }
+  return {accepted:true};
+}
+
+export async function requestLink(operation: 'company'|'customer'|'reset'|'sign-in', value: unknown) {
   mailConfig();
   if (operation === 'company') {
     const {email} = validate(emailInput, value);
@@ -135,6 +165,7 @@ export async function requestLink(operation: 'company'|'customer'|'reset', value
   }
   const input = validate(workspaceEmailInput, value);
   if (operation === 'reset') return requestReset(input);
+  if (operation === 'sign-in') return requestSignIn(input);
   const outcome = await budgetTransaction(async db => {
     await limit(db, 'public-mail', 300);
     const workspace = await one<{id:string;name:string}>(db, 'SELECT id,name FROM workspaces WHERE slug=$1', [input.workspace]);
@@ -214,7 +245,7 @@ async function activeLink(db: PoolClient, raw: string, lock = false) {
   return row;
 }
 export async function inspectLink(value: unknown) {
-  const {token} = validate(z.object({token:tokenInput}).strict(),value);
+  const {token} = validate(linkProof,value);
   return transaction(false,async db => {
     const link = await activeLink(db,token);
     const account = await one<{has_password:boolean}>(db,`
@@ -225,6 +256,25 @@ export async function inspectLink(value: unknown) {
       Boolean(await grantedWorkspaceCustomer(db,link.workspace_id!,link.email));
     return {kind:link.kind,email:link.email,workspace:link.workspace_name,workspaceSlug:link.workspace_slug,
       role:link.staff_role,hasPassword:Boolean(account?.has_password),requiresWorkspacePassword};
+  });
+}
+
+export async function completeSignIn(req: Request, value: unknown) {
+  const {token} = validate(linkProof,value);
+  const initial = await budgetTransaction(async db => {
+    const link = await activeLink(db,token);
+    if (link.kind !== 'sign-in' || !link.workspace_id) throw usedLink();
+    await limit(db,'sign-in-confirm:'+token,10);
+    return { email:link.email, workspaceId:link.workspace_id };
+  });
+  return transaction(true,async db => {
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[initial.email]);
+    await db.query('SELECT id FROM workspaces WHERE id=$1 FOR UPDATE',[initial.workspaceId]);
+    const link = await activeLink(db,token,true);
+    const viewer = await activeVerifiedMember(db,initial.workspaceId,initial.email);
+    if (!viewer) throw usedLink();
+    await db.query('UPDATE onboarding_links SET used_at=now() WHERE id=$1',[link.id]);
+    return startSession(db,initial.workspaceId,req,viewer,{path:'/w/'+link.workspace_slug});
   });
 }
 
@@ -368,6 +418,7 @@ export async function completeLink(req: Request, value: unknown) {
   const input = validate(confirmInput,value);
   const initial = await budgetTransaction(async db => {
     const link = await activeLink(db,input.token);
+    if (link.kind === 'sign-in') throw usedLink();
     await limit(db,'confirm:'+input.token,10);
     return link;
   });
@@ -414,7 +465,7 @@ export async function completeLink(req: Request, value: unknown) {
       `,[link.email,pass,link.workspace_id]);
       if (!updated) throw usedLink();
       await used();
-      await db.query("UPDATE onboarding_links SET revoked_at=now() WHERE email=$1 AND kind='reset' AND used_at IS NULL",[link.email]);
+      await db.query("UPDATE onboarding_links SET revoked_at=now() WHERE email=$1 AND kind IN ('reset','sign-in') AND used_at IS NULL AND revoked_at IS NULL",[link.email]);
       await db.query('DELETE FROM sessions WHERE account_id=$1',[updated.id]);
       return {path:portal,reset:true};
     }
