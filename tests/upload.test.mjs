@@ -25,7 +25,7 @@ const hooks = registerHooks({
     return nextLoad(url, context);
   },
 });
-const { POST } = await import('../app/api/echo/[workspace]/[[...resource]]/route.ts');
+const { DELETE, POST } = await import('../app/api/echo/[workspace]/[[...resource]]/route.ts');
 hooks.deregister();
 
 test('uploads authorize before reading and recheck access before saving', async t => {
@@ -123,4 +123,158 @@ test('uploads authorize before reading and recheck access before saving', async 
   assert.equal(allowed.status, 200);
   assert.deepEqual(await allowed.json(), { id: 'attachment' });
   assert.equal(saved, 1);
+});
+
+test('attachment deletion checks membership before the workspace lock and again after acquiring it', async t => {
+  const origin = 'https://echo.example';
+  const fileId = 'b170efcd-06ab-4a10-a867-5e248f9b653d';
+  const postId = '8c5c22a0-f44d-4c98-8db4-a4a0d7688429';
+  const resource = ['files', fileId];
+  const viewer = { id: 'viewer', role: 'customer' };
+  process.env.ECHO_APP_ORIGIN = origin;
+  process.env.DATABASE_URL = 'postgresql://localhost/echo_test';
+
+  const heldLock = Promise.withResolvers();
+  const lockRequested = Promise.withResolvers();
+  let memberActive = false;
+  let postVisible = true;
+  let deletes = 0;
+  t.mock.method(Pool.prototype, 'connect', async () => {
+    let locked = false;
+    return {
+      async query(sql, params) {
+        if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [] };
+        if (sql.includes('FROM workspaces')) {
+          if (sql.endsWith('FOR UPDATE')) {
+            lockRequested.resolve('workspace lock requested');
+            await heldLock.promise;
+            locked = true;
+          }
+          assert.deepEqual(params, ['sample']);
+          return { rows: [{ id: 'workspace', slug: 'sample' }] };
+        }
+        if (sql.includes('FROM sessions')) {
+          assert.equal(params[0], 'workspace');
+          assert.match(sql, /AND m\.active/);
+          return { rows: memberActive ? [viewer] : [] };
+        }
+        if (sql.includes('FROM attachments f JOIN posts p')) {
+          assert.equal(locked, true);
+          assert.deepEqual(params, [fileId, 'workspace']);
+          return { rows: [{ post_id: postId, author_id: viewer.id }] };
+        }
+        if (sql.includes('FROM posts')) {
+          assert.equal(locked, true);
+          return { rows: postVisible ? [{ id: postId }] : [] };
+        }
+        if (sql === 'DELETE FROM attachments WHERE id=$1') {
+          assert.equal(locked, true);
+          assert.deepEqual(params, [fileId]);
+          deletes++;
+          return { rows: [] };
+        }
+        assert.fail(`Unexpected query: ${sql}`);
+      },
+      release() {},
+    };
+  });
+
+  function remove(cookie) {
+    const req = new Request(`${origin}/api/echo/sample/${resource.join('/')}`, {
+      method: 'DELETE',
+      headers: cookie ? { origin, cookie } : { origin },
+    });
+    return DELETE(req, { params: Promise.resolve({ workspace: 'sample', resource }) });
+  }
+  const cookie = `echo_session=${'a'.repeat(43)}`;
+  const pending = [];
+  try {
+    for (const session of [undefined, cookie]) {
+      const denied = remove(session);
+      pending.push(denied);
+      assert.equal(await Promise.race([denied.then(response => response.status), lockRequested.promise]), 401);
+    }
+
+    memberActive = true;
+    const revoked = remove(cookie);
+    pending.push(revoked);
+    assert.equal(await Promise.race([revoked.then(response => response.status), lockRequested.promise]),
+      'workspace lock requested');
+    memberActive = false;
+    heldLock.resolve();
+    assert.equal((await revoked).status, 401);
+    assert.equal(deletes, 0);
+
+    memberActive = true;
+    postVisible = false;
+    assert.equal((await remove(cookie)).status, 404);
+    assert.equal(deletes, 0);
+    postVisible = true;
+    assert.equal((await remove(cookie)).status, 200);
+    assert.equal(deletes, 1);
+  } finally {
+    heldLock.resolve();
+    await Promise.allSettled(pending);
+  }
+});
+
+test('board grant revocation checks administrator access around the delivery and workspace locks', async t => {
+  const origin = 'https://echo.example';
+  const boardId = '8c5c22a0-f44d-4c98-8db4-a4a0d7688429';
+  const account = 'b170efcd-06ab-4a10-a867-5e248f9b653d';
+  const resource = ['boards', boardId, 'grants'];
+  process.env.ECHO_APP_ORIGIN = origin;
+  process.env.DATABASE_URL = 'postgresql://localhost/echo_test';
+  const events = [];
+  let role = 'customer';
+  let loseAdminWhileWaiting = false;
+  t.mock.method(Pool.prototype, 'connect', async () => ({
+    async query(sql, args) {
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [] };
+      if (sql.includes('FROM workspaces')) {
+        if (sql.endsWith('FOR UPDATE')) events.push('workspace lock');
+        return { rows: [{ id: 'workspace', slug: 'sample' }] };
+      }
+      if (sql.includes('FROM sessions')) {
+        events.push('authorization');
+        return { rows: [{ id: 'viewer', role }] };
+      }
+      if (sql.includes('pg_advisory_xact_lock')) {
+        assert.deepEqual(args, ['workspace']);
+        events.push('delivery lock');
+        if (loseAdminWhileWaiting) role = 'customer';
+        return { rows: [] };
+      }
+      if (sql.includes('SELECT * FROM boards')) return { rows: [{ id: boardId, version: 1, audience: 'custom' }] };
+      if (sql.startsWith('DELETE FROM board_grants')) {
+        assert.deepEqual(args, [boardId, account]);
+        events.push('grant deleted');
+      } else assert.match(sql, /^(INSERT INTO activity|UPDATE boards)/);
+      return { rows: [] };
+    },
+    release() {},
+  }));
+
+  async function revoke() {
+    events.length = 0;
+    const req = new Request(`${origin}/api/echo/sample/${resource.join('/')}`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json', cookie: `echo_session=${'a'.repeat(43)}` },
+      body: JSON.stringify({ account, active: false, version: 1 }),
+    });
+    return POST(req, { params: Promise.resolve({ workspace: 'sample', resource }) });
+  }
+  const lockSequence = ['authorization', 'delivery lock', 'workspace lock', 'authorization'];
+  assert.equal((await revoke()).status, 403);
+  assert.deepEqual(events, ['authorization']);
+
+  role = 'admin';
+  loseAdminWhileWaiting = true;
+  assert.equal((await revoke()).status, 403);
+  assert.deepEqual(events, lockSequence);
+
+  role = 'admin';
+  loseAdminWhileWaiting = false;
+  assert.equal((await revoke()).status, 200);
+  assert.deepEqual(events, [...lockSequence, 'grant deleted']);
 });

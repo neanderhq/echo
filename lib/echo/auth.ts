@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { PoolClient } from 'pg';
-import { absent, insist, lockFeedbackDelivery, one, Problem, requireUser, type Context, validate, word } from './db';
+import { absent, lockFeedbackDelivery, one, Problem, requireUser, type Context, validate, word } from './db';
 import { hashPassword, verifyPassword } from './password.mjs';
 import type { Viewer } from './model';
 import { mailEnabled } from './mail';
@@ -71,14 +71,22 @@ export async function context(db: PoolClient, workspace: string, req: Request, w
   `, [row.id, token]) : null;
   return { db, workspace: row, viewer: viewer ?? null };
 }
-export async function feedbackEligibilityContext(db: PoolClient, workspace: string, req: Request, role?: Viewer['role']) {
+export async function protectedWriteContext(
+  db: PoolClient, workspace: string, req: Request,
+  { authorize = requireUser, changesFeedbackEligibility = false }: {
+    authorize?: (ctx: Context) => unknown;
+    changesFeedbackEligibility?: boolean;
+  } = {},
+): Promise<Context> {
   const initial = await context(db, workspace, req, false);
-  const viewer = requireUser(initial);
-  if (role) insist(viewer.role === role);
-  await lockFeedbackDelivery(db, initial.workspace.id);
-  // Resolve the session again under the normal write lock.
-  return context(db, workspace, req, true);
+  authorize(initial);
+  if (changesFeedbackEligibility) await lockFeedbackDelivery(db, initial.workspace.id);
+  // Session and membership can change while this transaction waits for the workspace lock.
+  const locked = await context(db, workspace, req, true);
+  authorize(locked);
+  return locked;
 }
+
 function cookie(req: Request, token: string, seconds: number) {
   const scheme = new URL(process.env.ECHO_APP_ORIGIN || req.url).protocol;
   return `${cookieName}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Lax${scheme === 'https:' ? '; Secure' : ''}`;
