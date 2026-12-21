@@ -158,7 +158,7 @@ test('attachment deletion checks membership before the workspace lock and again 
           assert.match(sql, /AND m\.active/);
           return { rows: memberActive ? [viewer] : [] };
         }
-        if (sql.includes('FROM attachments')) {
+        if (sql.includes('FROM attachments f JOIN posts p')) {
           assert.equal(locked, true);
           assert.deepEqual(params, [fileId, 'workspace']);
           return { rows: [{ post_id: postId, author_id: viewer.id }] };
