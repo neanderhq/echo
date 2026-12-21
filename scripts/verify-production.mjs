@@ -206,6 +206,7 @@ SchedulerClient.prototype.send = function (command, ...options) {
   check('built image startup probe returned HTTP 503 before migration and HTTP 200 afterward');
   check('production readiness requires the separate pre-rollout migration; web startup does not migrate');
   await checkOnboarding(selfServe,'http://'+mailboxHost,check,{
+    sql,
     pauseMail:()=>docker('stop',smtp),
     resumeMail:async()=>{docker('start',smtp);await startEmail();},
     expireMail:()=>sql("UPDATE onboarding_links SET expires_at=now()-interval '1 minute' WHERE email='expired@harbor.example'"),

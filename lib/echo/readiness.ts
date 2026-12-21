@@ -19,6 +19,11 @@ export async function dependenciesReady() {
             AND to_regclass('candidate_scores') IS NOT NULL
             AND to_regclass('support_observations') IS NOT NULL
             AND to_regclass('candidate_evidence') IS NOT NULL
+            AND to_regclass('onboarding_sign_in_key') IS NOT NULL
+            AND EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conrelid=to_regclass('onboarding_links') AND conname='onboarding_links_kind_with_sign_in'
+            )
       `));
     return Boolean(configured);
   } catch {
