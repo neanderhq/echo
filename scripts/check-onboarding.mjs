@@ -67,7 +67,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
       const row=data.messages.find(m=>m.Subject.includes(subject)&&m.To.some(a=>a.Address===email));
       if(row){
         const message=await (await fetch(mailbox+'/api/v1/message/'+row.ID)).json();
-        const link=new URL(message.Text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)?.[0]);
+        const link=new URL(message.Text.match(/https?:\/\/[^\s]+#token=[\w.-]+/)?.[0]);
         assert.equal(link.origin,origin);
         assert.equal(link.pathname,'/join');
         if(format){
@@ -370,19 +370,37 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
 
     const returning=await newActor();
     const digest=value=>createHash('sha256').update(value).digest('hex');
+    const otherBase='/api/echo/juniper-studio';
     const memberId=(await api(guest.ctx,base)).viewer.id;
     await sql(`INSERT INTO memberships (workspace_id,account_id,role)
       SELECT id,'${memberId}','customer' FROM workspaces WHERE slug='juniper-studio'`);
+    const harborId=await sql("SELECT id FROM workspaces WHERE slug='harbor-studio'");
+    const juniperId=await sql("SELECT id FROM workspaces WHERE slug='juniper-studio'");
     const passwordKey=digest('login:'+customerEmail);
     await sql(`INSERT INTO login_attempts VALUES (
-      (SELECT id FROM workspaces WHERE slug='harbor-studio'),'${passwordKey}',8,now()+interval '15 minutes')
-      ON CONFLICT (workspace_id,key) DO UPDATE SET attempts=8,expires_at=EXCLUDED.expires_at`);
-    const recipientKey=digest('sign-in-recipient:'+customerEmail);
-    await sql(`INSERT INTO onboarding_attempts VALUES ('${recipientKey}',4,now()+interval '15 minutes')`);
+      '${harborId}','${passwordKey}',7,now()+interval '15 minutes')
+      ON CONFLICT (workspace_id,key) DO UPDATE SET attempts=7,expires_at=EXCLUDED.expires_at`);
+    await api(phone.ctx,base+'/auth/login',{email:customerEmail,password},401);
+    const harborRecipient=digest('sign-in-recipient:'+harborId+':'+customerEmail);
+    const juniperRecipient=digest('sign-in-recipient:'+juniperId+':'+customerEmail);
+    await sql(`INSERT INTO onboarding_attempts VALUES
+      ('${harborRecipient}',4,now()+interval '15 minutes'),
+      ('${juniperRecipient}',5,now()+interval '15 minutes')`);
+    const requestLink='/api/onboarding/sign-in';
+    const linkCount=workspaceId=>sql(`SELECT count(*) FROM onboarding_links
+      WHERE kind='sign-in' AND email='${customerEmail}' AND workspace_id='${workspaceId}'`);
+    assert.deepEqual(await api(returning.ctx,requestLink,{email:customerEmail,workspace:'juniper-studio'},202),{accepted:true});
+    assert.equal(await linkCount(juniperId),'0');
     await api(returning.ctx,base+'/auth/login',{email:customerEmail,password:resetPassword},429);
     const finish='/api/onboarding/sign-in-complete';
+    const rejectedKey=digest('sign-in-rejected');
+    await sql(`INSERT INTO onboarding_attempts VALUES ('${rejectedKey}',299,now()+interval '15 minutes')`);
     await api(returning.ctx,finish,{},400);
-    await api(returning.ctx,finish,{token:randomBytes(32).toString('base64url')},410);
+    const invalidProof=[
+      randomBytes(32).toString('base64url'),Math.floor(Date.now()/1000)+60,randomBytes(32).toString('base64url'),
+    ].join('.');
+    await api(returning.ctx,finish,{token:invalidProof},410);
+    await api(returning.ctx,finish,{token:randomBytes(32).toString('base64url')},429);
     assert.equal((await api(returning.ctx,base)).viewer,null);
     await returning.page.goto(origin+boardPath);
     await expect(returning.page.getByRole('heading',{name:'Feature requests'})).toBeVisible();
@@ -393,9 +411,9 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await form.getByRole('button',{name:'Send sign-in link'}).click();
     await expect(form.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
     const signInLink=await mail(customerEmail,'Your Echo sign-in link');
-    assert.deepEqual(await api(returning.ctx,'/api/onboarding/sign-in',{email:customerEmail,workspace:'harbor-studio'},202),{accepted:true});
-    assert.equal(await sql(`SELECT count(*) FROM onboarding_links WHERE kind='sign-in' AND email='${customerEmail}'`),'1');
-    await api(returning.ctx,'/api/onboarding/complete',{token:signInLink.token,password:resetPassword},410);
+    assert.deepEqual(await api(returning.ctx,requestLink,{email:customerEmail,workspace:'harbor-studio'},202),{accepted:true});
+    assert.equal(await linkCount(harborId),'1');
+    await api(returning.ctx,'/api/onboarding/complete',{token:signInLink.token,password:resetPassword},400);
     const proofKey=digest('sign-in-confirm:'+signInLink.token);
     await sql(`INSERT INTO onboarding_attempts VALUES ('${proofKey}',10,now()+interval '15 minutes')`);
     await api(returning.ctx,finish,{token:signInLink.token},429);
@@ -412,7 +430,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await returning.page.getByRole('button',{name:'Sign in',exact:true}).click();
     await expect(returning.page).toHaveURL(origin+portal);
     assert.equal((await api(returning.ctx,base)).viewer.id,memberId);
-    assert.equal((await api(returning.ctx,'/api/echo/juniper-studio')).viewer,null);
+    assert.equal((await api(returning.ctx,otherBase)).viewer,null);
     await api(phone.ctx,finish,{token:signInLink.token},410);
     await api(phone.ctx,base+'/auth/login',{email:customerEmail,password:resetPassword},429);
     assert.equal((await api(phone.ctx,base)).viewer,null);

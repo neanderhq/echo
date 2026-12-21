@@ -11,3 +11,10 @@ BEGIN
   END IF;
 END;
 $$;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS onboarding_sign_in_key (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  secret text NOT NULL DEFAULT (gen_random_uuid()::text || gen_random_uuid()::text)
+);
+--> statement-breakpoint
+INSERT INTO onboarding_sign_in_key DEFAULT VALUES ON CONFLICT DO NOTHING;

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, legacyAccountKey, protectedWriteContext, startSession } from './auth';
@@ -18,7 +18,8 @@ type Account = { id: string; name: string; password_hash: string | null; verifie
 const emailInput = z.object({email: emailAddress}).strict();
 const workspaceEmailInput = emailInput.extend({workspace: slug, board: slug.optional()}).strict();
 const tokenInput = z.string().regex(/^[\w-]{43}$/);
-const linkProof = z.object({token: tokenInput}).strict();
+const signInTokenInput = z.string().regex(/^[\w-]{43}\.[0-9]{10}\.[\w-]{43}$/);
+const linkProof = z.object({token: z.union([tokenInput,signInTokenInput])}).strict();
 const confirmInput = z.object({
   token: tokenInput, password: z.string().min(1).max(128), name: word('Name', 80).optional(),
   workspacePassword: z.string().min(1).max(128).optional(),
@@ -31,13 +32,12 @@ const messages: Record<Kind, {subject:string;label:string}> = {
   reset: {subject:'Reset your Echo password',label:'Reset password'},
   'sign-in': {subject:'Your Echo sign-in link',label:'Sign in to Echo'},
 };
-const recipientQuota: Record<Kind, string> = {
+const recipientQuota = {
   company: 'mail:',
   customer: 'mail:',
   staff: 'invite-recipient:',
   reset: 'reset-recipient:',
-  'sign-in': 'sign-in-recipient:',
-};
+} satisfies Record<Exclude<Kind,'sign-in'>,string>;
 const signupQuota = {
   company: 100,
   customer: 200,
@@ -81,13 +81,13 @@ async function limit(db: PoolClient, key: string, max: number, window: 'signup' 
 
 export { limit as reserveAccountAttempt };
 
-async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: string|null = null, board: string|null = null, role: StaffRole|null = null) {
-  await limit(db, recipientQuota[kind] + email, 5);
+async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: string|null = null, board: string|null = null, role: StaffRole|null = null, token = randomBytes(32).toString('base64url')) {
+  const recipient = kind === 'sign-in' ? 'sign-in-recipient:'+workspaceId+':'+email : recipientQuota[kind]+email;
+  await limit(db,recipient,5);
   if (kind === 'staff') await limit(db, 'invite-mail', 100);
   if (kind === 'reset') await limit(db, 'reset-mail', 300);
   if (kind === 'sign-in') await limit(db, 'sign-in-mail', 300);
   await db.query("DELETE FROM onboarding_links WHERE expires_at < now()-interval '1 day'");
-  const token = randomBytes(32).toString('base64url');
   const link = await one<{id:string}>(db, `
     INSERT INTO onboarding_links(token_hash,kind,email,workspace_id,board_slug,staff_role,expires_at)
     VALUES ($1,$2,$3,$4,$5,$6,now()+$7::int*interval '1 minute') RETURNING id
@@ -142,14 +142,52 @@ function activeVerifiedMember(db: PoolClient, workspaceId: string, email: string
   `, [workspaceId,email]);
 }
 
+let signingKey: Promise<string> | undefined;
+function signInSigningKey() {
+  // This deployment key is persisted by the migration and is read-only at runtime.
+  return signingKey ??= transaction(false, async db => {
+    const row = await one<{secret:string}>(db,'SELECT secret FROM onboarding_sign_in_key');
+    if (!row) throw new Problem(503,'Email sign-in is unavailable. Try again later.');
+    return row.secret;
+  }).catch(error => {
+    signingKey = undefined;
+    throw error;
+  });
+}
+
+function signInSignature(key: string, proof: string) {
+  return createHmac('sha256',key).update(proof).digest('base64url');
+}
+
+async function newSignInToken() {
+  const expires = Math.floor(Date.now()/1000) + 30*60;
+  const proof = randomBytes(32).toString('base64url')+'.'+expires;
+  return proof+'.'+signInSignature(await signInSigningKey(),proof);
+}
+
+async function verifySignInToken(token: string) {
+  if (signInTokenInput.safeParse(token).success) {
+    const [nonce,expires,signature] = token.split('.');
+    if (Number(expires) > Math.floor(Date.now()/1000)) {
+      const expected = signInSignature(await signInSigningKey(),nonce+'.'+expires);
+      if (timingSafeEqual(Buffer.from(signature),Buffer.from(expected))) return;
+    }
+  }
+  // Unknown or expired proofs never reach the link lookup. The single rejection
+  // counter is independent of the budget for an issued link.
+  await transaction(true,db => limit(db,'sign-in-rejected',300));
+  throw usedLink();
+}
+
 async function requestSignIn({workspace,email}: z.infer<typeof workspaceEmailInput>) {
   try {
+    const token = await newSignInToken();
     const link = await budgetTransaction(async db => {
       const target = await one<{id:string;name:string}>(db, 'SELECT id,name FROM workspaces WHERE slug=$1', [workspace]);
       if (!target || !await activeVerifiedMember(db,target.id,email)) return null;
       // Serialize link issuance with password resets for this mailbox.
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[email]);
-      return { ...await issue(db,'sign-in',email,target.id), workspaceName: target.name };
+      return { ...await issue(db,'sign-in',email,target.id,null,null,token), workspaceName: target.name };
     });
     if (link) {
       await send(link, 'Use this link to sign in to ' + link.workspaceName + ' in Echo. It is valid for 30 minutes.').catch(() => undefined);
@@ -246,17 +284,21 @@ export async function cancelInvitation(ctx: Context, value: string) {
   return {cancelled:true};
 }
 
-async function activeLink(db: PoolClient, raw: string, lock = false) {
-  const row = await one<Link>(db, `
+function findActiveLink(db: PoolClient, raw: string, lock = false) {
+  return one<Link>(db, `
     SELECT l.id,l.kind,l.email,l.workspace_id,l.board_slug,l.staff_role,w.slug AS workspace_slug,w.name AS workspace_name
     FROM onboarding_links l LEFT JOIN workspaces w ON w.id=l.workspace_id
     WHERE l.token_hash=$1 AND l.expires_at>now() AND l.used_at IS NULL AND l.revoked_at IS NULL
   ` + (lock ? ' FOR UPDATE OF l' : ''), [digest(raw)]);
+}
+async function activeLink(db: PoolClient, raw: string, lock = false) {
+  const row = await findActiveLink(db,raw,lock);
   if (!row) throw usedLink();
   return row;
 }
 export async function inspectLink(value: unknown) {
   const {token} = validate(linkProof,value);
+  if (token.includes('.')) await verifySignInToken(token);
   return transaction(false,async db => {
     const link = await activeLink(db,token);
     const account = await one<{has_password:boolean}>(db,`
@@ -272,20 +314,21 @@ export async function inspectLink(value: unknown) {
 
 export async function completeSignIn(req: Request, value: unknown) {
   const {token} = validate(linkProof,value);
+  await verifySignInToken(token);
   const initial = await budgetTransaction(async db => {
-    const link = await activeLink(db,token);
-    if (link.kind !== 'sign-in' || !link.workspace_id) throw usedLink();
     await limit(db,'sign-in-confirm:'+token,10);
-    return { email:link.email, workspaceId:link.workspace_id };
+    return findActiveLink(db,token);
   });
+  if (initial?.kind !== 'sign-in' || !initial.workspace_id) throw usedLink();
+  const workspaceId = initial.workspace_id;
   return transaction(true,async db => {
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[initial.email]);
-    await db.query('SELECT id FROM workspaces WHERE id=$1 FOR UPDATE',[initial.workspaceId]);
+    await db.query('SELECT id FROM workspaces WHERE id=$1 FOR UPDATE',[workspaceId]);
     const link = await activeLink(db,token,true);
-    const viewer = await activeVerifiedMember(db,initial.workspaceId,initial.email);
+    const viewer = await activeVerifiedMember(db,workspaceId,initial.email);
     if (!viewer) throw usedLink();
     await db.query('UPDATE onboarding_links SET used_at=now() WHERE id=$1',[link.id]);
-    return startSession(db,initial.workspaceId,req,viewer,{path:'/w/'+link.workspace_slug});
+    return startSession(db,workspaceId,req,viewer,{path:'/w/'+link.workspace_slug});
   });
 }
 
