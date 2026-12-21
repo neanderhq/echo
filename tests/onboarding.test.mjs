@@ -119,8 +119,15 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
         rows(/^COMMIT$/);
         rows(/^BEGIN$/);
         rows(/^SELECT pg_advisory_xact_lock/, args => { assert.deepEqual(args, [email]); });
-        rows(/^SELECT w.id FROM workspaces[\s\S]+ORDER BY w.id FOR UPDATE OF w/, args => {
+        rows(/^SELECT w.id FROM workspaces[\s\S]+ORDER BY w.id$/, args => {
           assert.deepEqual(args, [workspace.id,email,'legacy:'+email]);
+          return [{id:workspace.id}];
+        });
+        rows(/^SELECT pg_advisory_xact_lock\(hashtextextended\('feedback-delivery:/, args => {
+          assert.deepEqual(args, [workspace.id]);
+        });
+        rows(/^SELECT id FROM workspaces WHERE id=ANY/, args => {
+          assert.deepEqual(args, [[workspace.id]]);
         });
         readLink();
         if (kind === 'customer') rows(/^SELECT 1 FROM boards/, () => [{}]);
