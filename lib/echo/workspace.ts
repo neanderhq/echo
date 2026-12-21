@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { context, demoAccountKey, digest, hasIndependentAdminPassword, legacyAccountKey, mailboxAddress, uniquePasswordAccount } from './auth';
+import { context, demoAccountKey, digest, hasIndependentAdminPassword, legacyAccountKey, mailboxAddress, protectedWriteContext, uniquePasswordAccount } from './auth';
 import { absent,audit,current,insist,one,Problem,requireUser,slug,transaction,uuid,validate,version,word,type Context } from './db';
 import { boardAccess,canonical,visibility } from './feedback-read';
 import { audiences,manager,staff,roles,raisesRole,releaseKinds,type Activity,type Board,type Member,type Notice,type Release,type Viewer } from './model';
@@ -131,20 +131,25 @@ async function needsUniquePassword(ctx:Context,email:string) {
     [workspaceId,demoAccountKey(workspaceId,email),legacyAccountKey(email)]));
 }
 
+function requireAdmin(ctx:Context) {
+  const admin=requireUser(ctx);
+  insist(admin.role==='admin');
+  return admin;
+}
+
 export async function editMember(workspace:string,req:Request,id:string,value:unknown) {
   const input=validate(memberInput,value),memberId=validate(uuid,id);
   // Record the attempt before the edit transaction so failed confirmation cannot roll it back.
   const attemptAccountId=input.password ? await transaction(true,async db=>{
-    const admin=requireUser(await context(db,workspace,req,false));
-    insist(admin.role==='admin');
+    const admin=requireAdmin(await context(db,workspace,req,false));
     await reserveAccountAttempt(db,administratorConfirmationKey(admin.id),8);
     return admin.id;
   }) : undefined;
-  return transaction(true,async db=>changeMember(await context(db,workspace,req,true),memberId,input,attemptAccountId));
+  return transaction(true,async db=>changeMember(
+    await protectedWriteContext(db,workspace,req,requireAdmin),memberId,input,attemptAccountId));
 }
 
 async function changeMember(ctx:Context,memberId:string,input:z.infer<typeof memberInput>,attemptAccountId?:string) {
-  insist(requireUser(ctx).role==='admin');
   const found=await one<{active:boolean;role:Member['role'];version:number;replaced:boolean;email:string}>(ctx.db,`
     SELECT m.active,m.role,m.version,m.onboarding_replaced_at IS NOT NULL AS replaced,a.email
     FROM memberships m JOIN accounts a ON a.id=m.account_id

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { context, demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, legacyAccountKey, startSession } from './auth';
+import { demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, legacyAccountKey, protectedWriteContext, startSession } from './auth';
 import { absent, audit, insist, one, Problem, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
 import { deliverLink, mailConfig } from './mail';
 import { hashPassword, verifyPassword } from './password.mjs';
@@ -163,8 +163,7 @@ export async function invite(workspace: string, req: Request, value: unknown) {
   const input = validate(emailInput.extend({role:staffRoles}).strict(), value);
   mailConfig();
   const outcome = await budgetTransaction(async db => {
-    const ctx = await context(db,workspace,req,true);
-    invitationsContext(ctx);
+    const ctx = await protectedWriteContext(db,workspace,req,invitationsContext);
     const existing = await one(db, `
       SELECT 1 FROM memberships m JOIN accounts a ON a.id=m.account_id
       WHERE m.workspace_id=$1 AND (
