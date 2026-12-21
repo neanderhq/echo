@@ -35,6 +35,12 @@ const recipientQuota: Record<Kind, string> = {
   staff: 'invite-recipient:',
   reset: 'reset-recipient:',
 };
+const signupQuota = {
+  company: 100,
+  customer: 200,
+  workspace: 25,
+  provider: 300,
+};
 const usedLink = () => new Problem(410, 'This link has expired or has already been used. Request a new link from Echo.');
 const newPassword = z.string().min(12, 'Use at least 12 characters.').max(128);
 
@@ -53,10 +59,12 @@ async function budgetTransaction<T>(work: (db: PoolClient) => Promise<T>) {
   });
 }
 
-async function limit(db: PoolClient, key: string, max: number) {
+async function limit(db: PoolClient, key: string, max: number, window: 'signup' | 'first-attempt' = 'first-attempt') {
   const row = await one(db, `
     INSERT INTO onboarding_attempts (key, attempts, expires_at)
-    VALUES ($1,1,now()+interval '15 minutes')
+    VALUES ($1,1,CASE WHEN $3='signup'
+      THEN date_bin(interval '15 minutes',now(),timestamptz 'epoch')+interval '15 minutes'
+      ELSE now()+interval '15 minutes' END)
     ON CONFLICT(key) DO UPDATE SET
       attempts=CASE WHEN onboarding_attempts.expires_at <= now()
         THEN 1 ELSE onboarding_attempts.attempts+1 END,
@@ -64,7 +72,7 @@ async function limit(db: PoolClient, key: string, max: number) {
         THEN EXCLUDED.expires_at ELSE onboarding_attempts.expires_at END
     WHERE onboarding_attempts.expires_at <= now() OR onboarding_attempts.attempts < $2
     RETURNING attempts
-  `, [digest(key), max]);
+  `, [digest(key), max, window]);
   if (!row) throw new Problem(429, 'Too many requests. Try again in 15 minutes.');
 }
 
@@ -127,7 +135,9 @@ export async function requestLink(operation: 'company'|'customer'|'reset', value
   if (operation === 'company') {
     const {email} = validate(emailInput, value);
     const link = await budgetTransaction(async db => {
-      await limit(db, 'public-mail', 300);
+      // Align admission and provider windows so the two signup budgets partition the ceiling.
+      await limit(db, 'company-signup-mail', signupQuota.company, 'signup');
+      await limit(db, 'public-mail', signupQuota.provider, 'signup');
       return issue(db, 'company', email);
     });
     await send(link, 'Verify this email address to create your company’s Echo workspace. This link is valid for 30 minutes.');
@@ -136,10 +146,12 @@ export async function requestLink(operation: 'company'|'customer'|'reset', value
   const input = validate(workspaceEmailInput, value);
   if (operation === 'reset') return requestReset(input);
   const outcome = await budgetTransaction(async db => {
-    await limit(db, 'public-mail', 300);
     const workspace = await one<{id:string;name:string}>(db, 'SELECT id,name FROM workspaces WHERE slug=$1', [input.workspace]);
     if (!workspace) throw absent();
     await eligibleBoard(db,workspace.id,input.board);
+    await limit(db, 'customer-signup-workspace:' + workspace.id, signupQuota.workspace, 'signup');
+    await limit(db, 'customer-signup-mail', signupQuota.customer, 'signup');
+    await limit(db, 'public-mail', signupQuota.provider, 'signup');
     return { workspace, link: await issue(db, 'customer', input.email, workspace.id,input.board ?? null) };
   });
   await send(outcome.link, 'Verify your email to contribute feedback to ' + outcome.workspace.name + '. This link is valid for 30 minutes.');
