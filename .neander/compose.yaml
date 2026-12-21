@@ -47,6 +47,11 @@ x-neander:
       source: user
       provider: null
     - service: web
+      name: ECHO_TRUSTED_CLIENT_IP_HEADER
+      required: false
+      source: user
+      provider: null
+    - service: web
       name: ECHO_EMAIL_DISPATCH_ARN
       required: true
       source: provisioned

@@ -52,12 +52,12 @@ test('concurrent attachment uploads respect workspace and uploader byte limits',
             unlock?.();
             return {rows:[]};
           }
-          if(sql.endsWith(' FOR UPDATE')) {
+          if(sql.endsWith(' FOR NO KEY UPDATE')) {
             // Model the workspace row lock until the production transaction ends.
             const previous=locks.get(args[0]);
             locks.set(args[0],new Promise(resolve=>{unlock=resolve;}));
             await previous;
-            sql=sql.slice(0,-' FOR UPDATE'.length);
+            sql=sql.slice(0,-' FOR NO KEY UPDATE'.length);
           }
           if(sql.includes('FROM sessions s')) return {rows:[viewer]};
           const params=Object.fromEntries(args.map((value,index)=>[

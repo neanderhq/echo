@@ -12,7 +12,7 @@ const hooks = registerHooks({
     return nextResolve(specifier, context);
   },
 });
-const { authenticate, context, cookieName, digest } = await import('../lib/echo/auth.ts');
+const { authenticate, context, cookieName, digest, loginWithPassword } = await import('../lib/echo/auth.ts');
 const { completeLink, inspectLink } = await import('../lib/echo/onboarding.ts');
 hooks.deregister();
 
@@ -119,7 +119,7 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
         rows(/^COMMIT$/);
         rows(/^BEGIN$/);
         rows(/^SELECT pg_advisory_xact_lock/, args => { assert.deepEqual(args, [email]); });
-        rows(/^SELECT w.id FROM workspaces[\s\S]+ORDER BY w.id FOR UPDATE OF w/, args => {
+        rows(/^SELECT w.id FROM workspaces[\s\S]+ORDER BY w.id FOR NO KEY UPDATE OF w/, args => {
           assert.deepEqual(args, [workspace.id,email,'legacy:'+email]);
         });
         readLink();
@@ -306,22 +306,31 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
   assert.equal((await readDemoSession()).viewer, null);
 
   function signIn(candidate, expectedId) {
-    rows(/^DELETE FROM login_attempts WHERE expires_at/);
-    rows(/^INSERT INTO login_attempts/, () => [{ attempts: 1 }]);
-    rows(/^SELECT a.id,a.name,a.password_hash,m.role/, args => {
+    const candidates = args => {
       assert.deepEqual(args, [demoEmail,source.id,demoKey,'legacy:'+demoEmail,true]);
       if (verifiedMember) return [{ ...verifiedMember, email: demoEmail, password_hash: accounts.get(demoEmail).password_hash, active: true }];
       return demoActive ? [{ ...accounts.get(demoKey), email: demoKey, role: 'customer', active: true }] : [];
-    });
+    };
+    rows(/^BEGIN$/);
+    rows(/^SELECT id FROM workspaces WHERE slug/, () => [source]);
+    rows(/^COMMIT$/);
+    rows(/^BEGIN$/);
+    rows(/^WITH expired AS \([\s\S]*INSERT INTO login_attempts/, () => [{ attempts: 1 }]);
+    rows(/^SELECT a.id,a.name,a.password_hash,m.role/,candidates);
+    rows(/^COMMIT$/);
     if (expectedId) {
+      rows(/^BEGIN$/);
+      rows(/^SELECT id FROM workspaces WHERE id=\$1 FOR NO KEY UPDATE/, () => [source]);
+      rows(/^SELECT a.id,a.name,a.password_hash,m.role/,candidates);
       rows(/^DELETE FROM login_attempts WHERE workspace_id/);
       rows(/^DELETE FROM sessions WHERE expires_at/);
       rows(/^INSERT INTO sessions/, ([token, workspaceId, id]) => {
         assert.deepEqual([workspaceId, id], [source.id, expectedId]);
         if (id === 'demo') demoSessions.set(token, { id, name, role: 'customer' });
       });
+      rows(/^COMMIT$/);
     }
-    return authenticate({ db, workspace: source, viewer: null }, request, 'login', { email: demoEmail, password: candidate });
+    return loginWithPassword(source.slug,request,{email:demoEmail,password:candidate});
   }
   assert.equal((await signIn(demoPassword)).status, 401);
   const signedIn = await signIn(password, verified.id);
