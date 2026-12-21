@@ -75,7 +75,7 @@ export async function feedbackEligibilityContext(db: PoolClient, workspace: stri
   const initial = await context(db, workspace, req, false);
   const viewer = requireUser(initial);
   if (role) insist(viewer.role === role);
-  await lockFeedbackDelivery(db, initial.workspace.id, 'change');
+  await lockFeedbackDelivery(db, initial.workspace.id);
   // Resolve the session again under the normal write lock.
   return context(db, workspace, req, true);
 }

@@ -386,7 +386,7 @@ export async function completeLink(req: Request, value: unknown) {
     // Take all delivery locks before workspace locks and order both by workspace ID.
     // Password resets change neither delivery access nor the destination address.
     if (initial.kind !== 'reset') {
-      for (const {id} of affected) await lockFeedbackDelivery(db,id,'change');
+      for (const {id} of affected) await lockFeedbackDelivery(db,id);
     }
     await db.query('SELECT id FROM workspaces WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE',
       [affected.map(({id})=>id)]);

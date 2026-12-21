@@ -372,8 +372,8 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
       await mode('normal');
       await Promise.allSettled(pending);
     }
-    const [,optOut]=await Promise.all(pending);
-    assert.equal(optOut.enabled,false);
+    const [,revokedPreference]=await Promise.all(pending);
+    assert.equal(revokedPreference.enabled,false);
     assert.deepEqual(states(slowPost),{accepted:1});
     await api(author,'/email-preference',{enabled:true});
     check('an unrelated workspace write commits during feedback email delivery while opt-out waits');
