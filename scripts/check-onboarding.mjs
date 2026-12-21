@@ -370,6 +370,9 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
 
     const returning=await newActor();
     const digest=value=>createHash('sha256').update(value).digest('hex');
+    const memberId=(await api(guest.ctx,base)).viewer.id;
+    await sql(`INSERT INTO memberships (workspace_id,account_id,role)
+      SELECT id,'${memberId}','customer' FROM workspaces WHERE slug='juniper-studio'`);
     const passwordKey=digest('login:'+customerEmail);
     await sql(`INSERT INTO login_attempts VALUES (
       (SELECT id FROM workspaces WHERE slug='harbor-studio'),'${passwordKey}',8,now()+interval '15 minutes')
@@ -382,6 +385,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await api(returning.ctx,finish,{token:randomBytes(32).toString('base64url')},410);
     assert.equal((await api(returning.ctx,base)).viewer,null);
     await returning.page.goto(origin+boardPath);
+    await expect(returning.page.getByRole('heading',{name:'Feature requests'})).toBeVisible();
     await returning.page.getByRole('button',{name:'Sign in',exact:true}).click();
     form=returning.page.getByRole('dialog');
     await form.getByRole('button',{name:'Sign in by email'}).click();
@@ -397,11 +401,17 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await api(returning.ctx,finish,{token:signInLink.token},429);
     assert.equal((await api(returning.ctx,base)).viewer,null);
     await sql(`DELETE FROM onboarding_attempts WHERE key='${proofKey}'`);
+    const harborMember=`WHERE account_id='${memberId}'
+      AND workspace_id=(SELECT id FROM workspaces WHERE slug='harbor-studio')`;
+    await sql('UPDATE memberships SET active=false '+harborMember);
+    await api(returning.ctx,finish,{token:signInLink.token},410);
+    await sql('UPDATE memberships SET active=true '+harborMember);
+    assert.equal((await api(returning.ctx,base)).viewer,null);
     await returning.page.goto(signInLink.url);
     await expect(returning.page.getByRole('heading',{name:'Sign in to Echo'})).toBeVisible();
     await returning.page.getByRole('button',{name:'Sign in',exact:true}).click();
     await expect(returning.page).toHaveURL(origin+portal);
-    assert.equal((await api(returning.ctx,base)).viewer.id,(await api(guest.ctx,base)).viewer.id);
+    assert.equal((await api(returning.ctx,base)).viewer.id,memberId);
     assert.equal((await api(returning.ctx,'/api/echo/juniper-studio')).viewer,null);
     await api(phone.ctx,finish,{token:signInLink.token},410);
     await api(phone.ctx,base+'/auth/login',{email:customerEmail,password:resetPassword},429);
