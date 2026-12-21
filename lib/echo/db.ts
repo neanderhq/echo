@@ -32,6 +32,12 @@ export async function transaction<T>(write: boolean, work: (db: PoolClient) => P
 export async function one<T extends QueryResultRow>(db: PoolClient, sql: string, parameters: unknown[] = []): Promise<T | undefined> {
   return (await db.query<T>(sql, parameters)).rows[0];
 }
+export async function lockFeedbackDelivery(db: PoolClient, workspaceId: string, mode: 'send' | 'change') {
+  // Eligibility changes take the exclusive lock before any workspace write lock.
+  // Sending only takes the shared lock, so ordinary product writes can continue.
+  const lock = mode === 'send' ? 'pg_advisory_xact_lock_shared' : 'pg_advisory_xact_lock';
+  await db.query(`SELECT ${lock}(hashtextextended('feedback-delivery:' || $1::uuid::text, 0))`, [workspaceId]);
+}
 export const uuid = z.uuid();
 export const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{1,45}$/, 'Use 2–46 lowercase letters, numbers or hyphens.');
 export const version = z.number().int().positive().max(2147483646);

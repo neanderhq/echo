@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { PoolClient } from 'pg';
-import { absent, one, Problem, type Context, validate, word } from './db';
+import { absent, insist, lockFeedbackDelivery, one, Problem, requireUser, type Context, validate, word } from './db';
 import { hashPassword, verifyPassword } from './password.mjs';
 import type { Viewer } from './model';
 import { mailEnabled } from './mail';
@@ -70,6 +70,14 @@ export async function context(db: PoolClient, workspace: string, req: Request, w
     WHERE s.workspace_id=$1 AND s.token_hash=$2 AND s.expires_at>now() AND m.active
   `, [row.id, token]) : null;
   return { db, workspace: row, viewer: viewer ?? null };
+}
+export async function feedbackEligibilityContext(db: PoolClient, workspace: string, req: Request, role?: Viewer['role']) {
+  const initial = await context(db, workspace, req, false);
+  const viewer = requireUser(initial);
+  if (role) insist(viewer.role === role);
+  await lockFeedbackDelivery(db, initial.workspace.id, 'change');
+  // Resolve the session again under the normal write lock.
+  return context(db, workspace, req, true);
 }
 function cookie(req: Request, token: string, seconds: number) {
   const scheme = new URL(process.env.ECHO_APP_ORIGIN || req.url).protocol;

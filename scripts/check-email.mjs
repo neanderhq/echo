@@ -26,6 +26,11 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.equal(response.status,200);
     return response.json();
   }
+  async function heldResponses(){
+    const response=await fetch(awsFixture,{signal:AbortSignal.timeout(1000)});
+    assert.equal(response.status,200);
+    return (await response.json()).heldResponses;
+  }
   async function runSchedule(){
     process.env.ECHO_DISPATCH_URL=origin+'/api/email/dispatch';
     const response=await handler(JSON.parse(schedule.Target.Input));
@@ -342,6 +347,36 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.equal((await feedback()).length,priorLength);
     await api(voter,'/email-preference',undefined,403);
     check('email-privacy');
+    check('feedback email rechecks committed preference and access revocation before sending');
+
+    const slowPost=(await addPost(author,board,'Feedback with a pending provider receipt')).id;
+    assert.equal((await status(admin,slowPost,'planned')).emailQueued,1);
+    await mode('hold-response');
+    const pending=[runSchedule()];
+    void pending[0].catch(()=>{});
+    try {
+      await expect.poll(heldResponses,{timeout:2000}).toBe(1);
+      const optOut=api(author,'/email-preference',{enabled:false});
+      pending.push(optOut);
+      void optOut.catch(()=>{});
+      await expect.poll(()=>sql("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted)"),
+        {timeout:1500}).toBe('t');
+      const write=addPost(author,board,'Independent feedback during delivery');
+      pending.push(write);
+      const saved=await Promise.race([write,setTimeout(2000,null,{ref:false})]);
+      assert(saved?.id,'An unrelated workspace write must commit before the provider responds.');
+      assert.equal((await api(author,'/email-preference')).enabled,true);
+      assert.equal(await heldResponses(),1);
+      assert.deepEqual(states(slowPost),{sending:1});
+    } finally {
+      await mode('normal');
+      await Promise.allSettled(pending);
+    }
+    const [,optOut]=await Promise.all(pending);
+    assert.equal(optOut.enabled,false);
+    assert.deepEqual(states(slowPost),{accepted:1});
+    await api(author,'/email-preference',{enabled:true});
+    check('an unrelated workspace write commits during feedback email delivery while opt-out waits');
 
     await mode('schedule-unavailable');
     assert.equal((await api(admin,'/email-delivery')).scheduled,false);

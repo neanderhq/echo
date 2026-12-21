@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFile } from 'node:fs/promises';
 
 const schedules = new Map();
+const heldResponses = new Set();
 let mode = 'normal';
 let scheduleWrites = 0;
 // Mailpit orders messages by their SMTP dates. Advance one second per delivery.
@@ -72,8 +73,11 @@ const server=createServer(async(req,res)=>{
     if(url.pathname==='/fixture') {
       const schedule=schedules.get('feedback-email');
       if(req.method==='POST' && body.mode==='disable-schedule' && schedule) schedule.State='DISABLED';
-      else if(req.method==='POST') mode=body.mode;
-      return respond(200,{mode,schedule:schedule??null,scheduleWrites});
+      else if(req.method==='POST') {
+        mode=body.mode;
+        if(mode!=='hold-response') for(const release of heldResponses) release();
+      }
+      return respond(200,{mode,schedule:schedule??null,scheduleWrites,heldResponses:heldResponses.size});
     }
     if(!req.headers.authorization?.startsWith('AWS4-HMAC-SHA256 ') ||
        !req.headers.authorization.includes('Credential=echo-fixture/')) return respond(403,{},'AccessDeniedException');
@@ -91,6 +95,15 @@ const server=createServer(async(req,res)=>{
       try { await receiveInMailbox(body,id); }
       catch { return respond(400,{message:'Fixture inbox unavailable'},'MessageRejected'); }
       if(mode==='lose-response') return res.destroy();
+      if(mode==='hold-response' && !res.destroyed) await new Promise(resolve=>{
+        const release=()=>{
+          heldResponses.delete(release);
+          res.off('close',release);
+          resolve();
+        };
+        heldResponses.add(release);
+        res.once('close',release);
+      });
       return respond(200,{MessageId:id});
     }
     const schedule=url.pathname.match(/^\/schedules\/([^/]+)$/)?.[1];

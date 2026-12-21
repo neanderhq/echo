@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { context, demoAccountKey, digest, hasIndependentAdminPassword, legacyAccountKey, mailboxAddress, uniquePasswordAccount } from './auth';
+import { context, demoAccountKey, digest, feedbackEligibilityContext, hasIndependentAdminPassword, legacyAccountKey, mailboxAddress, uniquePasswordAccount } from './auth';
 import { absent,audit,current,insist,one,Problem,requireUser,slug,transaction,uuid,validate,version,word,type Context } from './db';
 import { boardAccess,canonical,visibility } from './feedback-read';
 import { audiences,manager,staff,roles,raisesRole,releaseKinds,type Activity,type Board,type Member,type Notice,type Release,type Viewer } from './model';
@@ -140,7 +140,7 @@ export async function editMember(workspace:string,req:Request,id:string,value:un
     await reserveAccountAttempt(db,administratorConfirmationKey(admin.id),8);
     return admin.id;
   }) : undefined;
-  return transaction(true,async db=>changeMember(await context(db,workspace,req,true),memberId,input,attemptAccountId));
+  return transaction(true,async db=>changeMember(await feedbackEligibilityContext(db,workspace,req,'admin'),memberId,input,attemptAccountId));
 }
 
 async function changeMember(ctx:Context,memberId:string,input:z.infer<typeof memberInput>,attemptAccountId?:string) {

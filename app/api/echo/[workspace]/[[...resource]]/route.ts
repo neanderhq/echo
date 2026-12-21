@@ -1,7 +1,7 @@
 import { after } from 'next/server';
 import { drainFeedbackEmail, emailCounts, emailPreference } from '../../../../../lib/echo/feedback-email';
 import { emailScheduleStatus,ensureEmailSchedule,publishedEmailRuntime } from '../../../../../lib/echo/email-schedule';
-import { authenticate,context,sameOrigin } from '../../../../../lib/echo/auth';
+import { authenticate,context,feedbackEligibilityContext,sameOrigin } from '../../../../../lib/echo/auth';
 import { absent,insist,Problem,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
 import { boards,csvCell,detail,listPosts } from '../../../../../lib/echo/feedback-read';
 import { archive,authorizeUpload,comment,createPost,feedbackPreference,file,merge,statusEmailPreview,triage,upload } from '../../../../../lib/echo/feedback-write';
@@ -113,8 +113,16 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       const scheduled=retry?await ensureEmailSchedule(true):await emailScheduleStatus();
       return Response.json({counts,scheduled,preview},{headers});
     }
+    // These mutations can invalidate a queued recipient while dispatch is using it.
+    const boardAccessChange=resource==='boards' && id && (!action || action==='grants');
+    const voteRemoval=action==='vote' && typeof body==='object' && body!==null && 'active' in body && body.active===false;
+    const postEligibilityChange=resource==='posts' && id && (voteRemoval || action==='merge' || action==='unmerge' || action==='archive');
+    const preferenceChange=resource==='email-preference' && !id;
+    const eligibilityChange=req.method==='POST' && parts.length<=3 && (boardAccessChange || postEligibilityChange || preferenceChange);
     const result=await transaction(mutate,async db=>{
-      const ctx=await context(db,workspace,req,mutate);
+      const ctx=eligibilityChange
+        ? await feedbackEligibilityContext(db,workspace,req,boardAccessChange?'admin':preferenceChange?'customer':undefined)
+        : await context(db,workspace,req,mutate);
       if(uploadId) return upload(ctx,uploadId,body);
       return mutate?write(ctx,req,parts,body):read(ctx,parts,new URL(req.url).searchParams);
     });
