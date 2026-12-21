@@ -96,6 +96,13 @@ function setup(t) {
             }
           } else if (statement.startsWith('SELECT id,slug,name FROM workspaces')) {
             return { rows: [{ id: args[0], slug: args[0], name: 'Fixture workspace' }] };
+          } else if (statement.startsWith('SELECT id,name FROM workspaces')) {
+            const [slug] = args;
+            return { rows: [{ id: 'workspace-' + slug, name: 'Fixture workspace' }] };
+          } else if (statement.startsWith('SELECT 1 FROM boards WHERE')) {
+            assert.match(statement, /audience='public'/);
+            const [, board] = args;
+            return { rows: board === 'private' ? [] : [{ '?column?': 1 }] };
           } else if (statement.startsWith('SELECT a.id,a.name,m.role FROM sessions')) {
             const account = sessions.get(args.find(arg => sessions.has(arg)));
             assert.ok(account, 'Expected a fixture admin session');
@@ -106,7 +113,7 @@ function setup(t) {
             const [workspace, email] = args;
             return { rows: verifiedMembers.get(email) === workspace ? [{ id: workspace }] : [] };
           } else if (statement.startsWith('INSERT INTO onboarding_attempts')) {
-            const [key, max] = args;
+            const [key, max, window] = args;
             assert.match(statement, /ON CONFLICT\(key\) DO UPDATE SET/);
             assert.match(statement, /attempts=CASE WHEN onboarding_attempts\.expires_at <= now\(\)\s+THEN 1/);
             assert.match(statement, /expires_at=CASE WHEN onboarding_attempts\.expires_at <= now\(\)\s+THEN EXCLUDED\.expires_at/);
@@ -118,7 +125,12 @@ function setup(t) {
             const active = current && current.expiresAt > now;
             const count = active ? current.count + 1 : 1;
             if (count > max) return { rows: [] };
-            attempts.set(key, { count, expiresAt: active ? current.expiresAt : now + windowMs });
+            let expiresAt = now + windowMs;
+            if (window === 'signup') {
+              assert.match(statement, /date_bin\(interval '15 minutes',now\(\),timestamptz 'epoch'\)\+interval '15 minutes'/);
+              expiresAt -= now % windowMs;
+            }
+            attempts.set(key, { count, expiresAt: active ? current.expiresAt : expiresAt });
             return { rows: [{ attempts: count }] };
           } else if (statement.startsWith('WITH expired AS (')) {
             assert.match(statement, /WHERE expires_at <= now\(\)\s+LIMIT 100 FOR UPDATE SKIP LOCKED/);
@@ -166,6 +178,14 @@ function setup(t) {
     expected.push(email);
   }
 
+  function post(operation, body) {
+    const origin = env.ECHO_APP_ORIGIN;
+    const request = new Request(`${origin}/api/onboarding/${operation}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body),
+    });
+    return POST(request, { params: Promise.resolve({ operation }) });
+  }
+
   async function fill(workspace, account) {
     for (let i = 0; i < 20; i++) {
       await submit(workspace, `${workspace}-${i}@example.com`, account);
@@ -211,7 +231,11 @@ function setup(t) {
     counters.set(digest(key), { count, expiresAt: clock + windowMs });
   }
 
-  return { submit, verify, fill, assertBlocked, assertIssued, overlapAtRollover, count, seedQuota, verifiedMembers, tokens, sent, sendEmail };
+  function advanceClock(ms) {
+    clock += ms;
+  }
+
+  return { submit, verify, post, fill, assertBlocked, assertIssued, overlapAtRollover, count, seedQuota, advanceClock, verifiedMembers, tokens, sent, sendEmail };
 }
 
 test('concurrent invitations roll over exhausted budgets and each issue once', { timeout: 5000 }, async t => {
@@ -257,14 +281,14 @@ test('exhausted invitation budgets prevent token creation and delivery', async t
 
 test('the global invitation ceiling preserves public verification capacity', async t => {
   const workspaces = ['harbor', 'juniper', 'spruce', 'cedar', 'willow'];
-  const { submit, verify, fill, assertBlocked } = setup(t);
+  const { submit, verify, fill, assertBlocked, seedQuota } = setup(t);
 
   for (const workspace of workspaces) await fill(workspace, `admin-${workspace}`);
   await assertBlocked(() => submit('maple', 'extra@example.com', 'admin-maple'));
 
-  for (let i = 0; i < 300; i++) {
-    await verify(`verification-${i}@example.com`);
-  }
+  seedQuota('company-signup-mail', 99);
+  seedQuota('public-mail', 99);
+  await verify('last-company-slot@example.com');
   await assertBlocked(() => verify('extra@example.com'));
 });
 
@@ -287,8 +311,74 @@ test('invitations and public verification each have a recipient budget', async t
   assertIssued();
 });
 
+test('company and workspace signup limits preserve verification in another workspace', async t => {
+  const { post, count, seedQuota, tokens, sent, sendEmail } = setup(t);
+  seedQuota('company-signup-mail', 100);
+  seedQuota('customer-signup-workspace:workspace-harbor', 24);
+  seedQuota('customer-signup-mail', 24);
+  seedQuota('public-mail', 124);
+
+  const harbor = 'harbor-customer@example.com';
+  const juniper = 'juniper-customer@example.com';
+  assert.equal((await post('company', { email: 'company@example.com' })).status, 429);
+  assert.equal((await post('customer', { workspace: 'harbor', board: 'private', email: harbor })).status, 403);
+  assert.equal(count('customer-signup-workspace:workspace-harbor'), 24);
+  assert.equal((await post('customer', { workspace: 'harbor', board: 'requests', email: harbor })).status, 202);
+  assert.equal((await post('customer', { workspace: 'harbor', board: 'feedback', email: 'extra@example.com' })).status, 429);
+  assert.equal((await post('customer', { workspace: 'juniper', board: 'requests', email: juniper })).status, 202);
+
+  assert.deepEqual(tokens, [harbor, juniper]);
+  assert.deepEqual(sent, [harbor, juniper]);
+  assert.match(sendEmail.mock.calls[1].arguments[0].input.Content.Simple.Body.Text.Data, /\/join#token=[\w-]{43}\n/);
+  assert.equal(count('customer-signup-workspace:workspace-harbor'), 25);
+  assert.equal(count('customer-signup-workspace:workspace-juniper'), 1);
+  assert.equal(count('public-mail'), 126);
+});
+
+test('customer signup reserves company capacity and both honor an exhausted provider ceiling', async t => {
+  const { post, count, seedQuota, tokens, sent } = setup(t);
+  seedQuota('customer-signup-mail', 200);
+  seedQuota('public-mail', 200);
+
+  const company = 'company@example.com';
+  const customer = { workspace: 'juniper', email: 'customer@example.com' };
+  assert.equal((await post('customer', customer)).status, 429);
+  assert.equal((await post('company', { email: company })).status, 202);
+  assert.equal(count('customer-signup-workspace:workspace-juniper'), undefined);
+  assert.equal(count('public-mail'), 201);
+
+  // An active provider counter can also contain reservations made before the separate quotas.
+  seedQuota('customer-signup-mail', 199);
+  seedQuota('public-mail', 300);
+  assert.equal((await post('customer', customer)).status, 429);
+  assert.equal((await post('company', { email: 'another-company@example.com' })).status, 429);
+  assert.equal(count('customer-signup-workspace:workspace-juniper'), undefined);
+  assert.equal(count('customer-signup-mail'), 199);
+  assert.equal(count('company-signup-mail'), 1);
+  assert.deepEqual(tokens, [company]);
+  assert.deepEqual(sent, [company]);
+});
+
+test('signup windows roll over together while the recipient limit keeps its own window', async t => {
+  const { post, count, advanceClock } = setup(t);
+  const email = 'customer@example.com';
+  advanceClock(60_000);
+  assert.equal((await post('company', { email })).status, 202);
+  advanceClock(60_000);
+  const customer = { workspace: 'harbor', email };
+  assert.equal((await post('customer', customer)).status, 202);
+
+  advanceClock(13 * 60_000);
+  assert.equal((await post('customer', customer)).status, 202);
+  assert.equal(count('company-signup-mail'), undefined);
+  assert.equal(count('customer-signup-workspace:workspace-harbor'), 1);
+  assert.equal(count('customer-signup-mail'), 1);
+  assert.equal(count('public-mail'), 1);
+  assert.equal(count('mail:' + email), 3);
+});
+
 test('recovery delivers from the same source after signup and rejected resets reach their quotas', async t => {
-  const { count, seedQuota, verifiedMembers, tokens, sent, sendEmail } = setup(t);
+  const { post, count, seedQuota, verifiedMembers, tokens, sent, sendEmail } = setup(t);
   const email = 'member@example.com';
   const workspace = 'harbor';
   verifiedMembers.set(email, workspace);
@@ -296,14 +386,6 @@ test('recovery delivers from the same source after signup and rejected resets re
   seedQuota('mail:' + email, 5);
   seedQuota('reset-rejected', 299);
 
-  const origin = process.env.ECHO_APP_ORIGIN;
-  const headers = { 'content-type': 'application/json', origin, 'x-forwarded-for': '192.0.2.10' };
-  async function post(operation, body) {
-    const request = new Request(`${origin}/api/onboarding/${operation}`, {
-      method: 'POST', headers, body: JSON.stringify(body),
-    });
-    return POST(request, { params: Promise.resolve({ operation }) });
-  }
   async function assertAccepted(workspace, address = email) {
     const response = await post('reset', { workspace, email: address });
     assert.equal(response.status, 202);
