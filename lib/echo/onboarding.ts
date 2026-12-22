@@ -1,15 +1,15 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { context, demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, legacyAccountKey, startSession } from './auth';
-import { absent, audit, insist, one, Problem, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
+import { demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, legacyAccountKey, protectedWriteContext, startSession } from './auth';
+import { absent, audit, insist, lockFeedbackDelivery, one, Problem, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
 import { deliverLink, mailConfig } from './mail';
 import { hashPassword, verifyPassword } from './password.mjs';
-import type { Role } from './model';
+import type { Role, Viewer } from './model';
 
 const staffRoles = z.enum(['admin', 'manager', 'contributor']);
 type StaffRole = z.infer<typeof staffRoles>;
-type Kind = 'company' | 'customer' | 'staff' | 'reset';
+type Kind = 'company' | 'customer' | 'staff' | 'reset' | 'sign-in';
 type Link = {
   id: string; kind: Kind; email: string; workspace_id: string | null; board_slug: string | null;
   staff_role: StaffRole | null; workspace_slug: string | null; workspace_name: string | null;
@@ -18,6 +18,8 @@ type Account = { id: string; name: string; password_hash: string | null; verifie
 const emailInput = z.object({email: emailAddress}).strict();
 const workspaceEmailInput = emailInput.extend({workspace: slug, board: slug.optional()}).strict();
 const tokenInput = z.string().regex(/^[\w-]{43}$/);
+const signInTokenInput = z.string().regex(/^[\w-]{43}\.[0-9]{10}\.[\w-]{43}$/);
+const linkProof = z.object({token: z.union([tokenInput,signInTokenInput])}).strict();
 const confirmInput = z.object({
   token: tokenInput, password: z.string().min(1).max(128), name: word('Name', 80).optional(),
   workspacePassword: z.string().min(1).max(128).optional(),
@@ -28,13 +30,14 @@ const messages: Record<Kind, {subject:string;label:string}> = {
   customer: {subject:'Verify your email to join a Customer Feedback portal',label:'Verify email'},
   staff: {subject:'You’re invited to a Customer Feedback workspace',label:'Accept invitation'},
   reset: {subject:'Reset your Customer Feedback password',label:'Reset password'},
+  'sign-in': {subject:'Your Customer Feedback sign-in link',label:'Sign in to Customer Feedback'},
 };
-const recipientQuota: Record<Kind, string> = {
+const recipientQuota = {
   company: 'mail:',
   customer: 'mail:',
   staff: 'invite-recipient:',
   reset: 'reset-recipient:',
-};
+} satisfies Record<Exclude<Kind,'sign-in'>,string>;
 const signupQuota = {
   company: 100,
   customer: 200,
@@ -78,12 +81,13 @@ async function limit(db: PoolClient, key: string, max: number, window: 'signup' 
 
 export { limit as reserveAccountAttempt };
 
-async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: string|null = null, board: string|null = null, role: StaffRole|null = null) {
-  await limit(db, recipientQuota[kind] + email, 5);
+async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: string|null = null, board: string|null = null, role: StaffRole|null = null, token = randomBytes(32).toString('base64url')) {
+  const recipient = kind === 'sign-in' ? 'sign-in-recipient:'+workspaceId+':'+email : recipientQuota[kind]+email;
+  await limit(db,recipient,5);
   if (kind === 'staff') await limit(db, 'invite-mail', 100);
   if (kind === 'reset') await limit(db, 'reset-mail', 300);
+  if (kind === 'sign-in') await limit(db, 'sign-in-mail', 300);
   await db.query("DELETE FROM onboarding_links WHERE expires_at < now()-interval '1 day'");
-  const token = randomBytes(32).toString('base64url');
   const link = await one<{id:string}>(db, `
     INSERT INTO onboarding_links(token_hash,kind,email,workspace_id,board_slug,staff_role,expires_at)
     VALUES ($1,$2,$3,$4,$5,$6,now()+$7::int*interval '1 minute') RETURNING id
@@ -130,7 +134,71 @@ async function requestReset(input: z.infer<typeof workspaceEmailInput>) {
   return {accepted: true};
 }
 
-export async function requestLink(operation: 'company'|'customer'|'reset', value: unknown) {
+function activeVerifiedMember(db: PoolClient, workspaceId: string, email: string) {
+  return one<Viewer>(db, `
+    SELECT a.id,a.name,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
+    WHERE m.workspace_id=$1 AND a.email=$2 AND a.email_verified_at IS NOT NULL
+      AND a.password_hash IS NOT NULL AND m.active AND NOT m.pending_signin AND m.onboarding_replaced_at IS NULL
+  `, [workspaceId,email]);
+}
+
+let signingKey: Promise<string> | undefined;
+function signInSigningKey() {
+  // This deployment key is persisted by the migration and is read-only at runtime.
+  return signingKey ??= transaction(false, async db => {
+    const row = await one<{secret:string}>(db,'SELECT secret FROM onboarding_sign_in_key');
+    if (!row) throw new Problem(503,'Email sign-in is unavailable. Try again later.');
+    return row.secret;
+  }).catch(error => {
+    signingKey = undefined;
+    throw error;
+  });
+}
+
+function signInSignature(key: string, proof: string) {
+  return createHmac('sha256',key).update(proof).digest('base64url');
+}
+
+async function newSignInToken() {
+  const expires = Math.floor(Date.now()/1000) + 30*60;
+  const proof = randomBytes(32).toString('base64url')+'.'+expires;
+  return proof+'.'+signInSignature(await signInSigningKey(),proof);
+}
+
+async function verifySignInToken(token: string) {
+  if (signInTokenInput.safeParse(token).success) {
+    const [nonce,expires,signature] = token.split('.');
+    if (Number(expires) > Math.floor(Date.now()/1000)) {
+      const expected = signInSignature(await signInSigningKey(),nonce+'.'+expires);
+      if (timingSafeEqual(Buffer.from(signature),Buffer.from(expected))) return;
+    }
+  }
+  // Unknown or expired proofs never reach the link lookup. The single rejection
+  // counter is independent of the budget for an issued link.
+  await transaction(true,db => limit(db,'sign-in-rejected',300));
+  throw usedLink();
+}
+
+async function requestSignIn({workspace,email}: z.infer<typeof workspaceEmailInput>) {
+  try {
+    const token = await newSignInToken();
+    const link = await budgetTransaction(async db => {
+      const target = await one<{id:string;name:string}>(db, 'SELECT id,name FROM workspaces WHERE slug=$1', [workspace]);
+      if (!target || !await activeVerifiedMember(db,target.id,email)) return null;
+      // Serialize link issuance with password resets for this mailbox.
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[email]);
+      return { ...await issue(db,'sign-in',email,target.id,null,null,token), workspaceName: target.name };
+    });
+    if (link) {
+      await send(link, 'Use this link to sign in to ' + link.workspaceName + ' in Customer Feedback. It is valid for 30 minutes.').catch(() => undefined);
+    }
+  } catch (error) {
+    if (!(error instanceof Problem && error.status === 429)) throw error;
+  }
+  return {accepted:true};
+}
+
+export async function requestLink(operation: 'company'|'customer'|'reset'|'sign-in', value: unknown) {
   mailConfig();
   if (operation === 'company') {
     const {email} = validate(emailInput, value);
@@ -145,6 +213,7 @@ export async function requestLink(operation: 'company'|'customer'|'reset', value
   }
   const input = validate(workspaceEmailInput, value);
   if (operation === 'reset') return requestReset(input);
+  if (operation === 'sign-in') return requestSignIn(input);
   const outcome = await budgetTransaction(async db => {
     const workspace = await one<{id:string;name:string}>(db, 'SELECT id,name FROM workspaces WHERE slug=$1', [input.workspace]);
     if (!workspace) throw absent();
@@ -175,8 +244,7 @@ export async function invite(workspace: string, req: Request, value: unknown) {
   const input = validate(emailInput.extend({role:staffRoles}).strict(), value);
   mailConfig();
   const outcome = await budgetTransaction(async db => {
-    const ctx = await context(db,workspace,req,true);
-    invitationsContext(ctx);
+    const ctx = await protectedWriteContext(db,workspace,req,{authorize:invitationsContext});
     const existing = await one(db, `
       SELECT 1 FROM memberships m JOIN accounts a ON a.id=m.account_id
       WHERE m.workspace_id=$1 AND (
@@ -216,17 +284,21 @@ export async function cancelInvitation(ctx: Context, value: string) {
   return {cancelled:true};
 }
 
-async function activeLink(db: PoolClient, raw: string, lock = false) {
-  const row = await one<Link>(db, `
+function findActiveLink(db: PoolClient, raw: string, lock = false) {
+  return one<Link>(db, `
     SELECT l.id,l.kind,l.email,l.workspace_id,l.board_slug,l.staff_role,w.slug AS workspace_slug,w.name AS workspace_name
     FROM onboarding_links l LEFT JOIN workspaces w ON w.id=l.workspace_id
     WHERE l.token_hash=$1 AND l.expires_at>now() AND l.used_at IS NULL AND l.revoked_at IS NULL
   ` + (lock ? ' FOR UPDATE OF l' : ''), [digest(raw)]);
+}
+async function activeLink(db: PoolClient, raw: string, lock = false) {
+  const row = await findActiveLink(db,raw,lock);
   if (!row) throw usedLink();
   return row;
 }
 export async function inspectLink(value: unknown) {
-  const {token} = validate(z.object({token:tokenInput}).strict(),value);
+  const {token} = validate(linkProof,value);
+  if (token.includes('.')) await verifySignInToken(token);
   return transaction(false,async db => {
     const link = await activeLink(db,token);
     const account = await one<{has_password:boolean}>(db,`
@@ -237,6 +309,26 @@ export async function inspectLink(value: unknown) {
       Boolean(await grantedWorkspaceCustomer(db,link.workspace_id!,link.email));
     return {kind:link.kind,email:link.email,workspace:link.workspace_name,workspaceSlug:link.workspace_slug,
       role:link.staff_role,hasPassword:Boolean(account?.has_password),requiresWorkspacePassword};
+  });
+}
+
+export async function completeSignIn(req: Request, value: unknown) {
+  const {token} = validate(linkProof,value);
+  await verifySignInToken(token);
+  const initial = await budgetTransaction(async db => {
+    await limit(db,'sign-in-confirm:'+token,10);
+    return findActiveLink(db,token);
+  });
+  if (initial?.kind !== 'sign-in' || !initial.workspace_id) throw usedLink();
+  const workspaceId = initial.workspace_id;
+  return transaction(true,async db => {
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[initial.email]);
+    await db.query('SELECT id FROM workspaces WHERE id=$1 FOR UPDATE',[workspaceId]);
+    const link = await activeLink(db,token,true);
+    const viewer = await activeVerifiedMember(db,workspaceId,initial.email);
+    if (!viewer) throw usedLink();
+    await db.query('UPDATE onboarding_links SET used_at=now() WHERE id=$1',[link.id]);
+    return startSession(db,workspaceId,req,viewer,{path:'/w/'+link.workspace_slug});
   });
 }
 
@@ -380,23 +472,29 @@ export async function completeLink(req: Request, value: unknown) {
   const input = validate(confirmInput,value);
   const initial = await budgetTransaction(async db => {
     const link = await activeLink(db,input.token);
+    if (link.kind === 'sign-in') throw usedLink();
     await limit(db,'confirm:'+input.token,10);
     return link;
   });
   return transaction(true,async db => {
     // Serialize claims of a mailbox across workspaces, and recheck the link under lock.
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[initial.email]);
-    // Lock each affected workspace in the same order used by overlapping mailbox claims.
-    // People changes take the same workspace lock before changing a membership.
-    await db.query(`
+    const {rows: affected} = await db.query<{id:string}>(`
       SELECT w.id FROM workspaces w JOIN (
         SELECT $1::uuid AS id
         UNION
         SELECT m.workspace_id FROM memberships m JOIN accounts a ON a.id=m.account_id
         WHERE a.email IN ($2,$3) AND a.email_verified_at IS NULL
       ) affected ON affected.id=w.id
-      ORDER BY w.id FOR UPDATE OF w
+      ORDER BY w.id
     `,[initial.workspace_id,initial.email,legacyAccountKey(initial.email)]);
+    // Take all delivery locks before workspace locks and order both by workspace ID.
+    // Password resets change neither delivery access nor the destination address.
+    if (initial.kind !== 'reset') {
+      for (const {id} of affected) await lockFeedbackDelivery(db,id);
+    }
+    await db.query('SELECT id FROM workspaces WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE',
+      [affected.map(({id})=>id)]);
     const link = await activeLink(db,input.token,true);
     const used = () => db.query('UPDATE onboarding_links SET used_at=now() WHERE id=$1',[link.id]);
     const portal = '/w/' + link.workspace_slug;
@@ -426,7 +524,7 @@ export async function completeLink(req: Request, value: unknown) {
       `,[link.email,pass,link.workspace_id]);
       if (!updated) throw usedLink();
       await used();
-      await db.query("UPDATE onboarding_links SET revoked_at=now() WHERE email=$1 AND kind='reset' AND used_at IS NULL",[link.email]);
+      await db.query("UPDATE onboarding_links SET revoked_at=now() WHERE email=$1 AND kind IN ('reset','sign-in') AND used_at IS NULL AND revoked_at IS NULL",[link.email]);
       await db.query('DELETE FROM sessions WHERE account_id=$1',[updated.id]);
       return {path:portal,reset:true};
     }

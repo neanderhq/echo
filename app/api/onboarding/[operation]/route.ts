@@ -1,6 +1,6 @@
 import { sameOrigin } from '../../../../lib/echo/auth';
 import { absent, Problem, readBody } from '../../../../lib/echo/db';
-import { completeLink, inspectLink, requestLink } from '../../../../lib/echo/onboarding';
+import { completeLink, completeSignIn, inspectLink, requestLink } from '../../../../lib/echo/onboarding';
 
 const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' };
 
@@ -10,8 +10,10 @@ export async function POST(req: Request, {params}: {params: Promise<{operation:s
     const {operation} = await params;
     const body = await readBody(req,8192);
     switch (operation) {
-      case 'company': case 'customer': case 'reset':
+      case 'company': case 'customer': case 'reset': case 'sign-in':
         return Response.json(await requestLink(operation,body),{headers,status:202});
+      case 'sign-in-complete':
+        return await completeSignIn(req,body);
       case 'inspect':
         return Response.json(await inspectLink(body),{headers});
       case 'complete': {

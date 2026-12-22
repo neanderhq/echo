@@ -1,7 +1,7 @@
 import { after } from 'next/server';
 import { drainFeedbackEmail, emailCounts, emailPreference } from '../../../../../lib/echo/feedback-email';
 import { emailScheduleStatus,ensureEmailSchedule,publishedEmailRuntime } from '../../../../../lib/echo/email-schedule';
-import { authenticate,context,sameOrigin } from '../../../../../lib/echo/auth';
+import { authenticate,context,protectedWriteContext,sameOrigin } from '../../../../../lib/echo/auth';
 import { absent,insist,Problem,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
 import { boards,csvCell,detail,listPosts } from '../../../../../lib/echo/feedback-read';
 import { archive,authorizeUpload,comment,createPost,feedbackPreference,file,merge,statusEmailPreview,triage,upload } from '../../../../../lib/echo/feedback-write';
@@ -54,8 +54,6 @@ async function read(ctx:Context,parts:string[],query:URLSearchParams) {
 async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
   const [resource,id,action,child]=parts;
   if(parts.length>4) throw absent();
-  if(resource==='auth' && id && !action && req.method==='POST') return authenticate(ctx,req,id,value);
-  requireUser(ctx);
   if(resource==='email-preference' && !id && req.method==='POST') return emailPreference(ctx,value);
   if(resource==='prioritization' && id==='settings' && !action && req.method==='POST') return savePrioritizationSettings(ctx,value);
   if(resource==='posts') {
@@ -98,6 +96,10 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       && resource==='posts' && id && action==='files'?id:undefined;
     if(uploadId) await transaction(false,async db=>authorizeUpload(await context(db,workspace,req,false),uploadId));
     const body=mutate && req.method!=='DELETE'?await readBody(req,uploadId?2_820_000:32768):undefined;
+    if(mutate && req.method==='POST' && resource==='auth' && id && parts.length===2) {
+      if(id!=='login' && id!=='signup' && id!=='logout') throw absent();
+      return await transaction(true,async db=>authenticate(await context(db,workspace,req,true),req,id,body));
+    }
     if(mutate&&req.method==='POST'&&parts.length===1&&parts[0]==='invitations')
       return Response.json(await invite(workspace,req,body),{headers,status:202});
     if(mutate&&req.method==='POST'&&resource==='members'&&id&&parts.length===2)
@@ -105,7 +107,12 @@ async function handle(req:Request,params:Params,mutate:boolean) {
     if(parts.length===1 && parts[0]==='email-delivery') {
       const retry=req.method==='POST';
       if(req.method==='DELETE') throw absent();
-      const counts=await transaction(retry,async db=>emailCounts(await context(db,workspace,req,retry),retry));
+      const counts=await transaction(retry,async db=>{
+        const ctx=retry
+          ? await protectedWriteContext(db,workspace,req,{authorize:ctx=>insist(manager(requireUser(ctx).role))})
+          : await context(db,workspace,req,false);
+        return emailCounts(ctx,retry);
+      });
       const preview=!publishedEmailRuntime();
       if(preview && retry && mailEnabled()) after(async()=>{
         await drainFeedbackEmail().catch(()=>console.error('Echo could not drain preview feedback email.'));
@@ -113,8 +120,20 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       const scheduled=retry?await ensureEmailSchedule(true):await emailScheduleStatus();
       return Response.json({counts,scheduled,preview},{headers});
     }
+    // These mutations can invalidate a queued recipient while dispatch is using it.
+    const boardAccessChange=resource==='boards' && id && (!action || action==='grants');
+    const voteRemoval=action==='vote' && typeof body==='object' && body!==null && 'active' in body && body.active===false;
+    const postEligibilityChange=resource==='posts' && id && (voteRemoval || action==='merge' || action==='unmerge' || action==='archive');
+    const preferenceChange=resource==='email-preference' && !id;
+    const changesFeedbackEligibility=req.method==='POST' && parts.length<=3 && Boolean(boardAccessChange || postEligibilityChange || preferenceChange);
+    const requiredRole=boardAccessChange?'admin':preferenceChange?'customer':undefined;
     const result=await transaction(mutate,async db=>{
-      const ctx=await context(db,workspace,req,mutate);
+      const ctx=mutate && !uploadId
+        ? await protectedWriteContext(db,workspace,req,{
+          changesFeedbackEligibility,
+          authorize:changesFeedbackEligibility && requiredRole ? ctx=>insist(requireUser(ctx).role===requiredRole) : undefined,
+        })
+        : await context(db,workspace,req,mutate);
       if(uploadId) return upload(ctx,uploadId,body);
       return mutate?write(ctx,req,parts,body):read(ctx,parts,new URL(req.url).searchParams);
     });
