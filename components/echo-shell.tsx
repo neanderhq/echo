@@ -58,7 +58,7 @@ function Authentication({base,close,refresh,workspace,board,verified,allowSignup
   </AuthDialog>;
 }
 function Brand({href}:{href:string}){
-  return <Link className="brand" href={href} aria-label="Neander Customer Feedback feedback home">
+  return <Link className="brand" href={href} aria-label="Neander Customer Feedback home">
     <EchoMark/><strong data-ui="brand-name">Neander Customer Feedback</strong>
   </Link>;
 }
