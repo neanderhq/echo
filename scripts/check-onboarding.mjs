@@ -130,8 +130,8 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await admin.page.getByRole('button',{name:'Email me a link'}).click();
     await expect(admin.page.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
     await api(guest.ctx,base,undefined,404);
-    const company=await mail(companyEmail,'create a Customer Feedback workspace',[
-      'company-verification','Verify email','Verify this email address to create your company’s Customer Feedback workspace. This link is valid for 30 minutes.',
+    const company=await mail(companyEmail,'create a Neander Customer Feedback workspace',[
+      'company-verification','Verify email','Verify this email address to create your company’s Neander Customer Feedback workspace. This link is valid for 30 minutes.',
     ]);
     if(recordDir){await admin.page.goto(mailbox+'/view/'+company.id);await hold();}
     await admin.page.goto(company.url);
@@ -177,8 +177,8 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await expect(admin.page.getByText('Invitation sent.')).toBeVisible();
     await expect(admin.page.getByRole('heading',{name:staffEmail})).toBeVisible();
     await hold();
-    const invite=await mail(staffEmail,'invited to a Customer Feedback workspace',[
-      'staff-invitation','Accept invitation','You’ve been invited to join Harbor Studio in Customer Feedback as manager. The invitation is valid for 48 hours.',
+    const invite=await mail(staffEmail,'invited to a Neander Customer Feedback workspace',[
+      'staff-invitation','Accept invitation','You’ve been invited to join Harbor Studio in Neander Customer Feedback as manager. The invitation is valid for 48 hours.',
     ]);
     chapter(staff,'Invited manager | Accept the scoped invitation');
     await staff.page.goto(invite.url);
@@ -203,7 +203,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     const cancelEmail='cancelled@harbor.example';
     await api(admin.ctx,base+'/invitations',{email:cancelEmail,role:'contributor'},202);
     const pending=(await api(admin.ctx,base+'/invitations')).find(invite=>invite.email===cancelEmail);
-    const cancelled=await mail(cancelEmail,'invited to a Customer Feedback workspace');
+    const cancelled=await mail(cancelEmail,'invited to a Neander Customer Feedback workspace');
     await api(admin.ctx,base+'/invitations/'+pending.id+'/cancel',{});
     await api(guest.ctx,'/api/onboarding/inspect',{token:cancelled.token},410);
     check('staff invitation, role boundaries and cancellation');
@@ -219,16 +219,16 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await keyboardActivate(phone.page,phone.page.getByRole('button',{name:'New post'}));
     form=phone.page.getByRole('dialog');
     await expect(form).toHaveAttribute('data-slot','dialog-content');
-    await keyboardActivate(phone.page,form.getByRole('button',{name:'New to Customer Feedback? Create an account'}));
+    await keyboardActivate(phone.page,form.getByRole('button',{name:'New to Neander Customer Feedback? Create an account'}));
     await form.getByLabel('Email').fill(customerEmail);
     await form.getByRole('button',{name:'Email me a link'}).click();
     await expect(form.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
-    const verify=await mail(customerEmail,'join a Customer Feedback portal',[
+    const verify=await mail(customerEmail,'join a Neander Customer Feedback portal',[
       'customer-verification','Verify email','Verify your email to contribute feedback to Harbor Studio. This link is valid for 30 minutes.',
     ]);
     if(recordDir){await phone.page.goto(mailbox+'/view/'+verify.id);await hold();}
     await phone.page.goto(verify.url);
-    await expect(phone.page.getByRole('heading',{name:'Create your Customer Feedback account'})).toBeVisible();
+    await expect(phone.page.getByRole('heading',{name:'Create your Neander Customer Feedback account'})).toBeVisible();
     assert(await phone.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await phone.page.screenshot({path:'test-results/onboarding-customer-phone.png',animations:'disabled'});
     await hold();
@@ -308,7 +308,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
 
     const second=await newActor();
     await api(second.ctx,'/api/onboarding/company',{email:companyEmail},202);
-    const newMail=await mail(companyEmail,'create a Customer Feedback workspace');
+    const newMail=await mail(companyEmail,'create a Neander Customer Feedback workspace');
     assert.notEqual(newMail.token,company.token);
     const next={token:newMail.token,password,workspaceName:longWorkspace,slug:'juniper-studio'};
     await api(second.ctx,'/api/onboarding/complete',{...next,slug:'harbor-studio'},409);
@@ -320,8 +320,8 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await api(staff.ctx,'/api/echo/juniper-studio/invitations',{email:'isolated@harbor.example',role:'contributor'},401);
     const longInvite='long-invite@harbor.example';
     await api(second.ctx,'/api/echo/juniper-studio/invitations',{email:longInvite,role:'contributor'},202);
-    const longMail=await mail(longInvite,'invited to a Customer Feedback workspace',[
-      'staff-invitation-long','Accept invitation','You’ve been invited to join '+longWorkspace+' in Customer Feedback as contributor. The invitation is valid for 48 hours.',
+    const longMail=await mail(longInvite,'invited to a Neander Customer Feedback workspace',[
+      'staff-invitation-long','Accept invitation','You’ve been invited to join '+longWorkspace+' in Neander Customer Feedback as contributor. The invitation is valid for 48 hours.',
     ]);
     const longPreview=await api(second.ctx,'/api/onboarding/inspect',{token:longMail.token});
     assert.equal(longPreview.workspace,longWorkspace);
@@ -331,7 +331,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     const hidden=await api(admin.ctx,base+'/boards',{name:'Temporary public board',slug:'temporary',description:'Changes audience during onboarding.',audience:'public'});
     const blockedAddress='blocked@customer.example';
     await api(guest.ctx,'/api/onboarding/customer',{workspace:'harbor-studio',board:'temporary',email:blockedAddress},202);
-    const blocked=await mail(blockedAddress,'join a Customer Feedback portal');
+    const blocked=await mail(blockedAddress,'join a Neander Customer Feedback portal');
     const hiddenPath=base+'/boards/'+hidden.id;
     await api(admin.ctx,hiddenPath,{name:'Private now',slug:'temporary',description:'Private board',audience:'staff',version:1});
     await api(guest.ctx,'/api/onboarding/complete',{token:blocked.token,password,name:'Blocked'},403);
@@ -341,7 +341,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await api(guest.ctx,'/api/onboarding/company',{email:'blocked-origin@harbor.example'},403,'https://another.example');
     const expiredEmail='expired@harbor.example';
     await api(guest.ctx,'/api/onboarding/company',{email:expiredEmail},202);
-    const expired=await mail(expiredEmail,'create a Customer Feedback workspace');
+    const expired=await mail(expiredEmail,'create a Neander Customer Feedback workspace');
     expireMail();
     await api(guest.ctx,'/api/onboarding/inspect',{token:expired.token},410);
     check('expired links and board access are enforced at acceptance');
@@ -353,8 +353,8 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await form.getByLabel('Email').fill(customerEmail);
     await form.getByRole('button',{name:'Send reset link'}).click();
     await expect(form.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
-    const reset=await mail(customerEmail,'Reset your Customer Feedback password',[
-      'password-reset','Reset password','Use this link to set a new password for your Customer Feedback account. It is valid for 30 minutes.',
+    const reset=await mail(customerEmail,'Reset your Neander Customer Feedback password',[
+      'password-reset','Reset password','Use this link to set a new password for your Neander Customer Feedback account. It is valid for 30 minutes.',
     ]);
     await guest.page.goto(reset.url);
     await guest.page.getByLabel('New password').fill(resetPassword);
@@ -410,7 +410,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await form.getByLabel('Email').fill(customerEmail);
     await form.getByRole('button',{name:'Send sign-in link'}).click();
     await expect(form.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
-    const signInLink=await mail(customerEmail,'Your Customer Feedback sign-in link');
+    const signInLink=await mail(customerEmail,'Your Neander Customer Feedback sign-in link');
     assert.deepEqual(await api(returning.ctx,requestLink,{email:customerEmail,workspace:'harbor-studio'},202),{accepted:true});
     assert.equal(await linkCount(harborId),'1');
     await api(returning.ctx,'/api/onboarding/complete',{token:signInLink.token,password:resetPassword},400);
@@ -426,7 +426,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await sql('UPDATE memberships SET active=true '+harborMember);
     assert.equal((await api(returning.ctx,base)).viewer,null);
     await returning.page.goto(signInLink.url);
-    await expect(returning.page.getByRole('heading',{name:'Sign in to Customer Feedback'})).toBeVisible();
+    await expect(returning.page.getByRole('heading',{name:'Sign in to Neander Customer Feedback'})).toBeVisible();
     await returning.page.getByRole('button',{name:'Sign in',exact:true}).click();
     await expect(returning.page).toHaveURL(origin+portal);
     assert.equal((await api(returning.ctx,base)).viewer.id,memberId);
@@ -443,7 +443,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
       await api(second.ctx,'/api/echo/retry-company',undefined,404);
     } finally { await resumeMail(); }
     await api(second.ctx,'/api/onboarding/company',{email:retryEmail},202);
-    const retry=await mail(retryEmail,'create a Customer Feedback workspace');
+    const retry=await mail(retryEmail,'create a Neander Customer Feedback workspace');
     await api(second.ctx,'/api/onboarding/inspect',{token:retry.token});
     assert.deepEqual(browserErrors,[]);
     check('account email rejection offers a working retry');

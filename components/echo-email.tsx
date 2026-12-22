@@ -104,10 +104,10 @@ export function UnsubscribeFeedback() {
     <h1 className="text-2xl font-semibold tracking-tight">{result?.changed?'You’re unsubscribed':'Unsubscribe from feedback emails'}</h1>
     {result ? <>
       <p role="status">{result.changed?'Feedback emails are off for this workspace. Sign-in emails and in-app notices still work.':'This link has already been used or your email settings have changed.'}</p>
-      <Button asChild variant="outline"><Link href="/">Back to Customer Feedback</Link></Button>
+      <Button asChild variant="outline"><Link href="/">Back to Neander Customer Feedback</Link></Button>
     </> : ready && !token ? <>
       <NoticeBox error="Open the unsubscribe link from a feedback email."/>
-      <Button asChild variant="outline"><Link href="/">Back to Customer Feedback</Link></Button>
+      <Button asChild variant="outline"><Link href="/">Back to Neander Customer Feedback</Link></Button>
     </> : <>
       <p>Turn off feedback emails for the workspace that sent this message. You can turn them back on in Notifications.</p>
       <NoticeBox error={action.error}/>

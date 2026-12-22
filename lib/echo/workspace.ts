@@ -119,7 +119,7 @@ async function requireAdministratorSignIn(ctx:Context,password?:string,attemptAc
   if (!credential) throw new Problem(409,'Ask another administrator to make this change and confirm their sign-in.');
   if (!password||attemptAccountId!==admin.id) throw new Problem(428,'Confirm your password to keep an administrator who can sign in.');
   const account = await uniquePasswordAccount(ctx.db,workspaceId,mailboxAddress(workspaceId,credential.email),password);
-  if (account?.id!==admin.id) throw new Problem(409,'Customer Feedback could not confirm that you can sign in after this change. Check your password or reset it.');
+  if (account?.id!==admin.id) throw new Problem(409,'Neander Customer Feedback could not confirm that you can sign in after this change. Check your password or reset it.');
   await ctx.db.query('DELETE FROM onboarding_attempts WHERE key=$1',[digest(administratorConfirmationKey(admin.id))]);
 }
 

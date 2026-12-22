@@ -7,7 +7,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 
 export const metadata:Metadata={
-  title:'Customer Feedback · Feedback workspace',
+  title:'Neander Customer Feedback · Feedback workspace',
   description:'Share product feedback, follow progress, and explore release notes.',
   robots:{index:false,follow:false},
 };
