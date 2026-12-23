@@ -17,7 +17,7 @@ features:
   - Workspace roles and per-board access
   - Managed transactional email and feedback notifications
 included:
-  - Customer Feedback application and publishing recipe
+  - Neander Customer Feedback application and publishing recipe
   - Database migrations
   - Fictional customer feedback sample data
 thumbnail: template/thumbnail.png
