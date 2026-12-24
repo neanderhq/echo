@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { certify } from '../.neander/certify.mjs';
 
-const config = { origin: 'https://echo.staging-apps.neander.ai', inbox: 'customer@mail.test', mailToken: 'customer-token' };
+const config = { origin: 'https://echo.staging-apps.neander.ai', inbox: 'customer@mail.test', mailToken: 'customer-token',
+  people: { owner: { address: 'owner@mail.test', token: 'owner-token' } } };
 
 // Protocol fixture only: these checks do not claim live provider delivery.
 function fixture({ wrongInbox = false, foreignMessage = false, queued = 1 } = {}) {
-  const state = { calls: [], ownerMessages: [], customerMessages: [], secrets: [], deleted: false };
+  const state = { calls: [], ownerMessages: [], customerMessages: [], secrets: [] };
   const response = (body, status = 200, headers) => new Response(body === null ? null : JSON.stringify(body), { status, headers });
   const message = (id, subject, address, text) => ({ id, subject, to: [{ address }], text, html: ['<p>Fictional mail</p>'] });
   const request = async (url, options) => {
@@ -17,18 +18,7 @@ function fixture({ wrongInbox = false, foreignMessage = false, queued = 1 } = {}
     state.calls.push([url.origin, path, options.method]);
     if (url.origin === 'https://api.mail.tm') {
       if (path === '/me') return response({ address: wrongInbox ? 'someone-else@mail.test' : config.inbox });
-      if (path === '/domains') return response({ 'hydra:member': [{ domain: 'disposable.test', isActive: true, isPrivate: false }] });
-      if (path === '/accounts') {
-        state.ownerAddress = body.address;
-        state.secrets.push(body.password);
-        return response({ id: 'owned-mailbox', address: body.address }, 201);
-      }
-      if (path === '/token') return response({ token: 'owner-token' });
-      if (path === '/accounts/owned-mailbox' && options.method === 'DELETE') {
-        assert.equal(token, 'Bearer owner-token');
-        state.deleted = true;
-        return response(null, 204);
-      }
+      assert.equal(options.method, 'GET', 'The probe only reads its inboxes');
       const messages = token === 'Bearer owner-token' ? state.ownerMessages : state.customerMessages;
       if (path === '/messages') return response({ 'hydra:member': messages });
       if (path.startsWith('/messages/')) return response(messages.find(row => row.id === path.slice(10)));
@@ -36,8 +26,9 @@ function fixture({ wrongInbox = false, foreignMessage = false, queued = 1 } = {}
     assert.equal(url.origin, config.origin);
     if (path === '/api/ready') return response({ status: 'ready' });
     if (path === '/api/onboarding/company') {
+      assert.equal(body.email, config.people.owner.address);
       state.ownerMessages.push(message('company-mail', 'Verify your email to create an Echo workspace',
-        state.ownerAddress, config.origin + '/join#token=' + 'c'.repeat(43)));
+        config.people.owner.address, config.origin + '/join#token=' + 'c'.repeat(43)));
       return response({ sent: true }, 202);
     }
     if (path === '/api/onboarding/customer') {
@@ -95,7 +86,6 @@ test('certifier requires distinct verified roles, persisted feedback and schedul
   assert.deepEqual(Object.keys(result).sort(), ['database', 'email', 'functions', 'scheduling']);
   assert.ok(Object.values(result).every(row => row.status === 'passed'));
   assert.equal(result.email.reference, 'message:scheduled-mail');
-  assert.equal(state.deleted, true, 'Remove only the temporary administrator mailbox');
   assert.ok(state.calls.every(([, path, method]) => path !== '/api/email/dispatch'
     && !(path.endsWith('/email-delivery') && method === 'POST')));
   for (const secret of state.secrets) assert.ok(!JSON.stringify(result).includes(secret));
@@ -107,17 +97,21 @@ test('a mailbox identity mismatch stops before any account creation or applicati
   assert.deepEqual(state.calls, [['https://api.mail.tm', '/me', 'GET']]);
 });
 
+test('a missing administrator inbox stops before any application request', async () => {
+  const { state, request } = fixture();
+  await assert.rejects(certify({ ...config, people: {} }, request), /run-scoped owner inbox/);
+  assert.ok(state.calls.every(([origin]) => origin === 'https://api.mail.tm'));
+});
+
 test('configured scheduling without a queued customer message cannot pass', async () => {
-  const { state, request } = fixture({ queued: 0 });
+  const { request } = fixture({ queued: 0 });
   await assert.rejects(certify(config, request), /normal status change queues/);
-  assert.equal(state.deleted, true);
 });
 
 test('a receipt from another deployment cannot qualify scheduling or functions', async t => {
-  const { state, request } = fixture({ foreignMessage: true });
+  const { request } = fixture({ foreignMessage: true });
   const expired = Date.now() + 181_000;
   await assert.rejects(certify(config, request, async () => {
     t.mock.method(Date, 'now', () => expired);
   }), /No matching message/);
-  assert.equal(state.deleted, true);
 });
