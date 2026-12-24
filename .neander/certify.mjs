@@ -4,23 +4,26 @@ import { writeFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-// The runner supplies one disposable customer inbox. The second, temporary
-// mailbox keeps the workspace administrator and customer as distinct accounts.
-export async function certify({ origin: address, inbox, mailToken, reviewBrowser }, request = fetch, wait = pause) {
+// The runner supplies a separate run-scoped inbox for each person, so the
+// workspace administrator and customer are distinct accounts.
+export async function certify({ origin: address, inbox, mailToken, people = {}, reviewBrowser }, request = fetch, wait = pause) {
   const origin = new URL(address);
   assert.equal(origin.protocol, 'https:');
   assert.equal(origin.href, origin.origin + '/');
   assert.ok(inbox && mailToken, 'Require the dedicated certification inbox');
 
-  async function mail(path, token, body, expected = 200, method = body ? 'POST' : 'GET') {
+  async function mail(path, token) {
     const response = await request(new URL(path, 'https://api.mail.tm'), {
-      method, redirect: 'error', signal: AbortSignal.timeout(15_000),
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
+      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: `Bearer ${token}` },
     });
-    assert.equal(response.status, expected, 'Certification mailbox request');
-    return expected === 204 ? null : response.json();
+    assert.equal(response.status, 200, 'Certification mailbox request');
+    return response.json();
+  }
+  function mailbox(role) {
+    const box = people[role];
+    assert.ok(box?.address && box.token, `Require the run-scoped ${role} inbox`);
+    return box;
   }
   const customerBox = { address: inbox, token: mailToken };
   assert.equal((await mail('/me', mailToken)).address, inbox, 'The inbox belongs to the supplied token');
@@ -75,23 +78,11 @@ export async function certify({ origin: address, inbox, mailToken, reviewBrowser
   const workspace = 'cert-' + run;
   const base = '/api/echo/' + workspace;
   const password = 'Echo-certification-' + randomUUID();
-  const domain = (await mail('/domains'))['hydra:member'].find(row => row.isActive && !row.isPrivate)?.domain;
-  assert.ok(domain, 'Require an available Mail.tm test domain');
-  const temporaryMailboxes = [];
+  const ownerBox = mailbox('owner');
   const sessions = [[customer, base], [admin, base]];
-  async function mailbox(label) {
-    const credentials = { address: `echo-cert-${label}-${run}@${domain}`, password: randomUUID() };
-    const record = await mail('/accounts', null, credentials, 201);
-    const box = { address: credentials.address, id: record.id, credentials, token: null };
-    temporaryMailboxes.push(box);
-    box.token = (await mail('/token', null, credentials)).token;
-    assert.ok(box.token);
-    return box;
-  }
   try {
     const ready = await (await app('/api/ready')).json();
     assert.equal(ready.status, 'ready');
-    const ownerBox = await mailbox('owner');
     await join('company', ownerBox, admin, { workspaceName: 'Fictional Echo certification', slug: workspace });
     assert.equal((await (await app(base, admin)).json()).viewer.role, 'admin');
     const board = await (await app(base + '/boards', admin, {
@@ -129,10 +120,10 @@ export async function certify({ origin: address, inbox, mailToken, reviewBrowser
     assert.equal((await (await app(postPath, customer)).json()).post.status, 'planned');
     let databaseReference = `post:${post.id}`;
     if (reviewBrowser) {
-      const secondBox = await mailbox('customer');
-      const optedOutBox = await mailbox('opted-out');
-      const managerBox = await mailbox('manager');
-      const contributorBox = await mailbox('contributor');
+      const secondBox = mailbox('second');
+      const optedOutBox = mailbox('optedOut');
+      const managerBox = mailbox('manager');
+      const contributorBox = mailbox('contributor');
       const second = { cookie: '' }, optedOut = { cookie: '' }, reviewer = { cookie: '' }, contributor = { cookie: '' }, outsider = { cookie: '' };
       const outside = 'isolation-' + run;
       const outsiderBase = '/api/echo/' + outside;
@@ -161,12 +152,7 @@ export async function certify({ origin: address, inbox, mailToken, reviewBrowser
   } finally {
     const logouts = await Promise.allSettled(sessions.map(([actor, path]) =>
       actor.cookie ? app(path + '/auth/logout', actor, {}) : undefined));
-    const deletions = await Promise.allSettled(temporaryMailboxes.map(async box => {
-      box.token ??= (await mail('/token', null, box.credentials)).token;
-      await mail('/accounts/' + encodeURIComponent(box.id), box.token, undefined, 204, 'DELETE');
-    }));
-    if ([...logouts, ...deletions].some(result => result.status === 'rejected')) throw new Error('Disposable Echo sessions or mailboxes could not be cleaned up');
-
+    if (logouts.some(result => result.status === 'rejected')) throw new Error('Disposable Echo sessions could not be cleaned up');
   }
 }
 
@@ -363,7 +349,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const browserPath = '/clone-browser.mjs';
   const reviewBrowser = process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE
     ? (await import(browserPath)).checkHostedCandidateReview : undefined;
-  const checks = await certify({ origin: process.env.NEANDER_CERTIFICATION_ORIGIN,
-    inbox: process.env.NEANDER_CERTIFICATION_INBOX, mailToken: process.env.NEANDER_CERTIFICATION_MAIL_TOKEN, reviewBrowser });
+  const env = process.env;
+  // The runner looks for these names in this file and supplies each inbox.
+  const people = {
+    owner: { address: env.NEANDER_CERTIFICATION_OWNER_INBOX, token: env.NEANDER_CERTIFICATION_OWNER_MAIL_TOKEN },
+    second: { address: env.NEANDER_CERTIFICATION_SECOND_INBOX, token: env.NEANDER_CERTIFICATION_SECOND_MAIL_TOKEN },
+    optedOut: { address: env.NEANDER_CERTIFICATION_OPTED_OUT_INBOX, token: env.NEANDER_CERTIFICATION_OPTED_OUT_MAIL_TOKEN },
+    manager: { address: env.NEANDER_CERTIFICATION_MANAGER_INBOX, token: env.NEANDER_CERTIFICATION_MANAGER_MAIL_TOKEN },
+    contributor: { address: env.NEANDER_CERTIFICATION_CONTRIBUTOR_INBOX, token: env.NEANDER_CERTIFICATION_CONTRIBUTOR_MAIL_TOKEN },
+  };
+  const checks = await certify({ origin: env.NEANDER_CERTIFICATION_ORIGIN,
+    inbox: env.NEANDER_CERTIFICATION_INBOX, mailToken: env.NEANDER_CERTIFICATION_MAIL_TOKEN, people, reviewBrowser });
   await writeFile(process.argv[2], JSON.stringify(checks));
 }
