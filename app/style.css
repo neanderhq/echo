@@ -476,3 +476,6 @@ dd { font-weight: 500; }
 @media (max-width: 640px) {
   .auth-label-row { flex-wrap: wrap; row-gap: 4px; }
 }
+
+/* Product identity */
+.brand-mark { background: #166534; color: #fff; }
