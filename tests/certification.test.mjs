@@ -27,12 +27,12 @@ function fixture({ wrongInbox = false, foreignMessage = false, queued = 1 } = {}
     if (path === '/api/ready') return response({ status: 'ready' });
     if (path === '/api/onboarding/company') {
       assert.equal(body.email, config.people.owner.address);
-      state.ownerMessages.push(message('company-mail', 'Verify your email to create an Echo workspace',
+      state.ownerMessages.push(message('company-mail', 'Verify your email to create a Neander Customer Feedback workspace',
         config.people.owner.address, config.origin + '/join#token=' + 'c'.repeat(43)));
       return response({ sent: true }, 202);
     }
     if (path === '/api/onboarding/customer') {
-      state.customerMessages.push(message('customer-mail', 'Verify your email to join an Echo feedback portal',
+      state.customerMessages.push(message('customer-mail', 'Verify your email to join a Neander Customer Feedback portal',
         config.inbox, config.origin + '/join#token=' + 'v'.repeat(43)));
       return response({ sent: true }, 202);
     }

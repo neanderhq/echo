@@ -26,11 +26,11 @@ const confirmInput = z.object({
   workspaceName: word('Company name', 80, 2).optional(), slug: slug.optional(),
 }).strict();
 const messages: Record<Kind, {subject:string;label:string}> = {
-  company: {subject:'Verify your email to create an Echo workspace',label:'Verify email'},
-  customer: {subject:'Verify your email to join an Echo feedback portal',label:'Verify email'},
-  staff: {subject:'You’re invited to an Echo workspace',label:'Accept invitation'},
-  reset: {subject:'Reset your Echo password',label:'Reset password'},
-  'sign-in': {subject:'Your Echo sign-in link',label:'Sign in to Echo'},
+  company: {subject:'Verify your email to create a Neander Customer Feedback workspace',label:'Verify email'},
+  customer: {subject:'Verify your email to join a Neander Customer Feedback portal',label:'Verify email'},
+  staff: {subject:'You’re invited to a Neander Customer Feedback workspace',label:'Accept invitation'},
+  reset: {subject:'Reset your Neander Customer Feedback password',label:'Reset password'},
+  'sign-in': {subject:'Your Neander Customer Feedback sign-in link',label:'Sign in to Neander Customer Feedback'},
 };
 const recipientQuota = {
   company: 'mail:',
@@ -44,7 +44,7 @@ const signupQuota = {
   workspace: 25,
   provider: 300,
 };
-const usedLink = () => new Problem(410, 'This link has expired or has already been used. Request a new link from Echo.');
+const usedLink = () => new Problem(410, 'This link has expired or has already been used. Request a new link from Neander Customer Feedback.');
 const newPassword = z.string().min(12, 'Use at least 12 characters.').max(128);
 
 async function budgetTransaction<T>(work: (db: PoolClient) => Promise<T>) {
@@ -126,7 +126,7 @@ async function requestReset(input: z.infer<typeof workspaceEmailInput>) {
       return issue(db, 'reset', input.email, workspace.id);
     });
     if (link) {
-      await send(link, 'Use this link to set a new password for your Echo account. It is valid for 30 minutes.').catch(() => undefined);
+      await send(link, 'Use this link to set a new password for your Neander Customer Feedback account. It is valid for 30 minutes.').catch(() => undefined);
     }
   } catch (error) {
     if (!(error instanceof Problem && error.status === 429)) throw error;
@@ -190,7 +190,7 @@ async function requestSignIn({workspace,email}: z.infer<typeof workspaceEmailInp
       return { ...await issue(db,'sign-in',email,target.id,null,null,token), workspaceName: target.name };
     });
     if (link) {
-      await send(link, 'Use this link to sign in to ' + link.workspaceName + ' in Echo. It is valid for 30 minutes.').catch(() => undefined);
+      await send(link, 'Use this link to sign in to ' + link.workspaceName + ' in Neander Customer Feedback. It is valid for 30 minutes.').catch(() => undefined);
     }
   } catch (error) {
     if (!(error instanceof Problem && error.status === 429)) throw error;
@@ -208,7 +208,7 @@ export async function requestLink(operation: 'company'|'customer'|'reset'|'sign-
       await limit(db, 'public-mail', signupQuota.provider, 'signup');
       return issue(db, 'company', email);
     });
-    await send(link, 'Verify this email address to create your company’s Echo workspace. This link is valid for 30 minutes.');
+    await send(link, 'Verify this email address to create your company’s Neander Customer Feedback workspace. This link is valid for 30 minutes.');
     return {sent: true};
   }
   const input = validate(workspaceEmailInput, value);
@@ -268,7 +268,7 @@ export async function invite(workspace: string, req: Request, value: unknown) {
     await audit(ctx,'invitation.create',link.id);
     return {name:ctx.workspace.name,link};
   });
-  await send(outcome.link,'You’ve been invited to join ' + outcome.name + ' in Echo as ' + input.role + '. The invitation is valid for 48 hours.');
+  await send(outcome.link,'You’ve been invited to join ' + outcome.name + ' in Neander Customer Feedback as ' + input.role + '. The invitation is valid for 48 hours.');
   return {sent: true};
 }
 
@@ -376,7 +376,7 @@ async function linkGrantedWorkspaceCustomer(db: PoolClient, workspaceId: string,
   const scoped = await grantedWorkspaceCustomer(db,workspaceId,email,true);
   if (!account || !scoped || !await verifyPassword(password,account.password_hash) ||
       !await verifyPassword(workspacePassword,scoped.password_hash)) {
-    throw new Problem(401,'Enter the passwords for your Echo account and this workspace.');
+    throw new Problem(401,'Enter the passwords for your Neander Customer Feedback account and this workspace.');
   }
   await db.query("INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,'customer') ON CONFLICT DO NOTHING",[workspaceId,account.id]);
   const member = await one<{role:Role;active:boolean}>(db,
@@ -402,7 +402,7 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
       if (!old.verified) await db.query('UPDATE accounts SET email_verified_at=now() WHERE id=$1',[old.id]);
       return old;
     }
-    if (old.verified) throw new Problem(401,'Use the password for your existing Echo account.');
+    if (old.verified) throw new Problem(401,'Use the password for your existing Neander Customer Feedback account.');
   }
   const label = validate(word('Name',80),name);
   const hash = await hashPassword(validate(newPassword,password));
@@ -415,7 +415,7 @@ async function accountFor(db: PoolClient, email: string, password: string, name?
           AND NOT (${hasBoardGrant})
           AND NOT EXISTS (SELECT 1 FROM memberships other WHERE other.account_id=m.account_id AND other.workspace_id<>m.workspace_id)
       `,[old.id,workspaceId]);
-      if (!firstPassword) throw new Problem(409,'Use your existing Echo password or ask an administrator for a new invitation.');
+      if (!firstPassword) throw new Problem(409,'Use your existing Neander Customer Feedback password or ask an administrator for a new invitation.');
       return (await one<Account>(db,`
         UPDATE accounts SET name=$2,password_hash=$3,email_verified_at=now() WHERE id=$1 RETURNING id,name
       `,[old.id,label,hash]))!;
@@ -455,7 +455,7 @@ async function retireDemoMembership(db: PoolClient, workspaceId: string, email: 
   const demo = await one<{id:string}>(db, 'SELECT id FROM accounts WHERE email=$1', [demoAccountKey(workspaceId,email)]);
   if (!demo) return;
   if (staffEnrollment && await one(db,'SELECT 1 FROM memberships WHERE workspace_id=$1 AND account_id=$2 AND active',[workspaceId,demo.id])) {
-    throw new Problem(409,'Use your existing Echo password or ask an administrator for a new invitation.');
+    throw new Problem(409,'Use your existing Neander Customer Feedback password or ask an administrator for a new invitation.');
   }
   if (await one(db, `SELECT 1 FROM memberships m WHERE m.account_id=$1 AND m.workspace_id=$2
     AND (m.role<>'customer' OR ${hasBoardGrant})`,

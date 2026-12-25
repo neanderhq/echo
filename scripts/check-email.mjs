@@ -61,7 +61,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await request(person.ctx,'/api/onboarding/'+kind,kind==='company'?{email:email(handle)}:
       {email:email(handle),workspace:targetWorkspace, ...(kind==='customer'?{board:'feature-requests'}:{})},202);
     const mail=(await messages()).find(row=>row.To.some(a=>a.Address===email(handle))&&
-      row.Subject.includes(kind==='company'?'create an Echo workspace':'join an Echo feedback portal'));
+      row.Subject.includes(kind==='company'?'create a Neander Customer Feedback workspace':'join a Neander Customer Feedback portal'));
     assert(mail,'missing verification email for '+handle);
     const text=(await readMessage(mail.ID)).Text;
     const link=new URL(text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)[0]);

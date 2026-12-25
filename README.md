@@ -1,21 +1,21 @@
-# Echo
+# Neander Customer Feedback
 
-Echo is a customer feedback workspace. Customers can submit requests, vote,
+Neander Customer Feedback is a customer feedback workspace. Customers can submit requests, vote,
 follow and discuss them. Product staff can assign and organize ideas, merge
 duplicates, share a roadmap and publish release notes.
 
 ## Interface foundation
 
-Echo uses Neander’s shadcn foundation 1.0.0. The shared components live in
+Neander Customer Feedback uses Neander’s shadcn foundation 1.0.0. The shared components live in
 `components/ui` and are wired through `app/globals.css` and `components.json`.
-Echo’s main job is collecting and triaging customer feedback. No catalog
+Neander Customer Feedback’s main job is collecting and triaging customer feedback. No catalog
 framework covers it (Linear is for engineering issues and Attio for customer
-records), so Echo uses the stock shadcn/ui fallback: the
+records), so Neander Customer Feedback uses the stock shadcn/ui fallback: the
 official neutral theme (new-york-v4, upstream `4aaea19d`), the system font at
 16px and Lucide icons. `app/globals.css` is foundation-owned and unchanged; the
 stock tokens override it at the top of the app-owned `app/style.css`. The theme
 is monochrome: statuses are text in a stock Badge, and only `destructive` keeps
-its color. Echo composes those controls for its board, roadmap, onboarding, and
+its color. Neander Customer Feedback composes those controls for its board, roadmap, onboarding, and
 staff layouts.
 See the [pinned Neander release](https://github.com/neanderhq/neander_backend/tree/50f71d04329ec8fc9fd54b641e606c233f1c603d/agent-runtime/neander_agent_runtime/foundations/shadcn/1.0.0)
 and the [third-party notices](public/neander-foundation-LICENSE.txt).
@@ -55,11 +55,11 @@ self-service at the homepage.
    schema and email configuration. These probes do not establish provider access
    or inbox delivery.
 2. On the homepage, verify a work email and create a workspace in the browser.
-   Echo creates the initial admin. In **Boards**, create a public board and copy
+   Neander Customer Feedback creates the initial admin. In **Boards**, create a public board and copy
    its link using **Share**. In **People**, use **Invite teammate** for staff.
 3. A customer follows the board link, verifies their email and returns to the
    same board to submit feedback. Existing users keep their accounts, passwords,
-   memberships and board grants after an upgrade. Echo sends transactional account
+   memberships and board grants after an upgrade. Neander Customer Feedback sends transactional account
    mail through the same managed sender.
 
 ## Feedback workflow
@@ -83,13 +83,13 @@ self-service at the homepage.
   change a request’s status, **Email eligible voters** selects whether to email
   verified voters. Customers can save their preference under **Notifications**
   or confirm an opt-out from the message. Restricted board details, internal notes
-  and comment text stay inside Echo.
+  and comment text stay inside Neander Customer Feedback.
 
 ## Feedback email operation
 
-Echo writes one database queue entry per recipient and event in the same
+Neander Customer Feedback writes one database queue entry per recipient and event in the same
 transaction as the feedback change. It rechecks the contribution, account
-verification, role, preference and board access before sending. Published Echo
+verification, role, preference and board access before sending. Published Neander Customer Feedback
 uses one recurring managed schedule. Its function calls the web app with an origin-bound key generated
 from that database. The web app owns all recipient and queue logic. Restarting
 the web container preserves queue entries and rechecks the schedule.
@@ -100,8 +100,8 @@ In **Notifications → Feedback email delivery**, managers and admins can see
 queued, accepted, failed, skipped and unconfirmed counts. A rate-limited request
 gets up to five attempts with backoff. After correcting a definite rejection,
 staff can retry failed items. A lost response or an interrupted send remains
-unconfirmed for review. SES tags each send with its Echo queue ID for correlation
-with provider records. Echo does not retry an unconfirmed send. An acceptance
+unconfirmed for review. SES tags each send with its Neander Customer Feedback queue ID for correlation
+with provider records. Neander Customer Feedback does not retry an unconfirmed send. An acceptance
 receipt only establishes that the provider accepted the request.
 
 ## Verification
@@ -124,7 +124,7 @@ GitHub settings and checks follow [technical kickoff](docs/kickoff.md).
 
 ## Reusable template
 
-`.neander/template.yaml` owns Echo's catalog description, gallery and verification
+`.neander/template.yaml` owns Neander Customer Feedback's catalog description, gallery and verification
 commands. `pnpm db:seed:template` runs the normal Drizzle migrations and adds
 the fictional Lumen Labs feedback workspace. Sample accounts have no password
 and cannot sign in. Users create their own verified workspace from the homepage;
@@ -139,7 +139,7 @@ production/rollback compatibility require their own release evidence.
 
 Staging certification runs `.neander/certify.mjs` against a fresh, disposable
 published project. It uses the separate customer and administrator inboxes that the
-runner makes for the run. Through normal Echo
+runner makes for the run. Through normal Neander Customer Feedback
 requests it verifies both accounts, saves and reads customer feedback, and waits
 for a status email delivered by the scheduled function. It never manually drains
 the queue. The report contains only non-secret record and message references;

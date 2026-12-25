@@ -428,7 +428,9 @@ dd { font-weight: 500; }
   .staff-location .workspace-crumb { display:none; }
   .staff-location a { flex-shrink:0; }
   .staff-layout[data-rail] { grid-template-columns:minmax(0,1fr); }
-  .staff-brand[data-rail] { width:auto; }
+  .staff-brand[data-rail] { width:auto; min-width:0; flex:0 1 auto; }
+  .staff-brand .brand strong { overflow-wrap:anywhere; }
+  .staff-brand .brand-mark { flex:none; }
   .staff-brand[data-rail] .brand { display:flex; }
   .staff-app .header-inner:has(.staff-brand) { gap:8px; flex-wrap:nowrap; }
 }

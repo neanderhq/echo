@@ -406,7 +406,7 @@ test('recovery delivers from the same source after signup and rejected resets re
   assert.deepEqual(tokens, [email]);
   assert.deepEqual(sent, [email]);
   const message = sendEmail.mock.calls[0].arguments[0].input.Content.Simple;
-  assert.equal(message.Subject.Data, 'Reset your Echo password');
+  assert.equal(message.Subject.Data, 'Reset your Neander Customer Feedback password');
   assert.match(message.Body.Text.Data, /\/join#token=[\w-]{43}\n/);
   assert.equal(count('reset-mail'), 1);
   assert.equal(count('reset-recipient:' + email), 1);

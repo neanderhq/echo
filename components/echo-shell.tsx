@@ -53,13 +53,13 @@ function Authentication({base,close,refresh,workspace,board,verified,allowSignup
       <Button className="auth-submit" disabled={action.pending} aria-busy={action.pending}>{action.pending&&<LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none"/>}{signup?'Create customer account':'Sign in'}</Button>
       {verified&&!signup&&<Button variant="outline" type="button" onClick={()=>switchMode('sign-in')}>Sign in by email</Button>}
       {(allowSignup||signup)&&<div className="auth-alt"><Button variant="secondary" type="button" onClick={()=>switchMode(signup?'signin':'signup')}>
-        {signup?'Already have an account? Sign in':'New to Echo? Create an account'}</Button></div>}
+        {signup?'Already have an account? Sign in':'New to Neander Customer Feedback? Create an account'}</Button></div>}
     </form>}
   </AuthDialog>;
 }
 function Brand({href}:{href:string}){
-  return <Link className="brand" href={href} aria-label="Echo feedback home">
-    <EchoMark/><strong data-ui="brand-name">Echo</strong>
+  return <Link className="brand" href={href} aria-label="Neander Customer Feedback home">
+    <EchoMark/><strong data-ui="brand-name">Neander Customer Feedback</strong>
   </Link>;
 }
 function Inbox({base,href,close,revision,refresh,viewer}:{base:string;href:string;close:()=>void;revision:number;refresh:()=>void;viewer:Viewer}){
@@ -203,7 +203,7 @@ export function EchoShell({slug,view}:{slug:string;view:string[]}){
       {showStaff&&<aside className="staff-side" aria-label="Staff workspace">{destinations}</aside>}
       <main id="main-content" tabIndex={-1} className={staffView?'staff-main':'public-main'}><NoticeBox error={action.error}/>{content}</main>
     </div>
-    {!staffView&&<footer className="site-footer"><span>Echo · {state?.data?.workspace.name??'Feedback workspace'}</span>{staff(viewer?.role)&&<Link href={href+'/staff'}>Staff workspace <ArrowUpRight size={14}/></Link>}</footer>}
+    {!staffView&&<footer className="site-footer"><span>Neander Customer Feedback · {state?.data?.workspace.name??'Feedback workspace'}</span>{staff(viewer?.role)&&<Link href={href+'/staff'}>Staff workspace <ArrowUpRight size={14}/></Link>}</footer>}
     {auth&&state?.data&&<Authentication base={base} workspace={slug} board={board?.slug} verified={verified} allowSignup={allowSignup}
       refresh={refresh} close={()=>setAuth(false)}/>}
     {inbox&&viewer&&<Inbox base={base} href={href} viewer={viewer} close={()=>setInbox(false)} revision={revision} refresh={refresh}/>}

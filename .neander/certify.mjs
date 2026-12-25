@@ -61,8 +61,8 @@ export async function certify({ origin: address, inbox, mailToken, people = {}, 
     if (staffRole) await app(base + '/invitations', admin, { email: box.address, role: staffRole }, 202);
     else await app('/api/onboarding/' + kind, null,
       kind === 'company' ? { email: box.address } : { email: box.address, workspace, board: 'requests' }, 202);
-    const subject = staffRole ? 'You’re invited to an Echo workspace' : kind === 'company'
-      ? 'Verify your email to create an Echo workspace' : 'Verify your email to join an Echo feedback portal';
+    const subject = staffRole ? 'You’re invited to a Neander Customer Feedback workspace' : kind === 'company'
+      ? 'Verify your email to create a Neander Customer Feedback workspace' : 'Verify your email to join a Neander Customer Feedback portal';
     const message = await received(box, subject, before, origin.origin + '/join#token=');
     const link = new URL(message.text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)?.[0]);
     assert.equal(link.origin, origin.origin);
