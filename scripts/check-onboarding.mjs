@@ -469,8 +469,9 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
       await api(staleSession,base+'/staff',undefined,401);
       await api(linkSession,finish,{token:staleLink.token},410);
       await api(linkSession,base+'/staff',undefined,401);
-      assert.equal((await api(separateSession,otherBase)).viewer.id,customer.id);
-      assert.equal((await api(separateSession,otherBase)).viewer.role,'customer');
+      const {viewer: separateViewer}=await api(separateSession,otherBase);
+      assert.equal(separateViewer.id,customer.id);
+      assert.equal(separateViewer.role,'customer');
 
       await api(linkSession,requestLink,{workspace:'harbor-studio',email},202);
       const freshLink=await mail(email,signInSubject,undefined,staleLink.id);

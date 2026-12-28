@@ -134,12 +134,12 @@ async function requestReset(input: z.infer<typeof workspaceEmailInput>) {
   return {accepted: true};
 }
 
-function activeVerifiedMember(db: PoolClient, workspaceId: string, email: string, lockMembership = false) {
+function activeVerifiedMember(db: PoolClient, workspaceId: string, email: string) {
   return one<Viewer>(db, `
     SELECT a.id,a.name,m.role FROM accounts a JOIN memberships m ON m.account_id=a.id
     WHERE m.workspace_id=$1 AND a.email=$2 AND a.email_verified_at IS NOT NULL
       AND a.password_hash IS NOT NULL AND m.active AND NOT m.pending_signin AND m.onboarding_replaced_at IS NULL
-  ` + (lockMembership ? ' FOR SHARE OF m' : ''), [workspaceId,email]);
+  `, [workspaceId,email]);
 }
 
 let signingKey: Promise<string> | undefined;
@@ -187,8 +187,9 @@ async function requestSignIn({workspace,email}: z.infer<typeof workspaceEmailInp
       if (!target || !await activeVerifiedMember(db,target.id,email)) return null;
       // Serialize link issuance with password resets for this mailbox.
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[email]);
-      // Hold the membership through issuance so a concurrent role update includes this link in revocation.
-      if (!await activeVerifiedMember(db,target.id,email,true)) return null;
+      // Use the same workspace lock order as redemption. Role updates take FOR UPDATE.
+      await db.query('SELECT id FROM workspaces WHERE id=$1 FOR KEY SHARE',[target.id]);
+      if (!await activeVerifiedMember(db,target.id,email)) return null;
       return { ...await issue(db,'sign-in',email,target.id,null,null,token), workspaceName: target.name };
     });
     if (link) {
