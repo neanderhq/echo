@@ -104,33 +104,25 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
   }
   const states=post=>Object.fromEntries(sql("SELECT state,count(*) FROM feedback_emails WHERE post_id='"+post+"' GROUP BY state")
     .split('\n').filter(Boolean).map(line=>{const [state,count]=line.split('|');return [state,Number(count)];}));
-  async function checkWriteDuringDelivery(post, revoke, assertStillEligible, write) {
+  async function checkWriteDuringDelivery(post, checkWhileHeld) {
     await mode('hold-response');
     const drain=runSchedule();
     const pending=[drain];
     void drain.catch(()=>{});
-    let revocation;
     try {
       await expect.poll(heldResponses,{timeout:2000}).toBe(1);
-      revocation=revoke();
-      pending.push(revocation);
-      void revocation.catch(()=>{});
-      await expect.poll(()=>sql("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted)"),
-        {timeout:1500}).toBe('t');
-      const unrelatedWrite=write();
-      pending.push(unrelatedWrite);
-      const saved=await Promise.race([unrelatedWrite,setTimeout(2000,null,{ref:false})]);
-      assert(saved?.id,'An unrelated workspace write must commit before the provider responds.');
-      await assertStillEligible();
+      const checks=checkWhileHeld();
+      pending.push(checks);
+      const completed=await Promise.race([checks.then(()=>true),setTimeout(2000,false,{ref:false})]);
+      assert(completed,'Requests must complete promptly while feedback delivery is held.');
       assert.equal(await heldResponses(),1);
       assert.deepEqual(states(post),{sending:1});
     } finally {
       await mode('normal');
       await Promise.allSettled(pending);
     }
-    const [,result]=await Promise.all([drain,revocation]);
+    await drain;
     assert.deepEqual(states(post),{accepted:1});
-    return result;
   }
   const setWorkspaceName=name=>sql("UPDATE workspaces SET name='"+name+"' WHERE slug='"+workspace+"'");
   try {
@@ -296,7 +288,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     check('email-phone');
     check('email-keyboard');
 
-    const grant=(person,active,version)=>api(admin,'/boards/'+restricted+'/grants',{account:accountIds[person],active,version});
+    const grant=(person,active,version,status)=>api(admin,'/boards/'+restricted+'/grants',{account:accountIds[person],active,version},status);
     await grant('author',true,1);
     await grant('voter',true,2);
     const restrictedPost=(await addPost(author,restricted,'Confidential prototype fixture')).id;
@@ -379,20 +371,36 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
 
     const slowPost=(await addPost(author,board,'Feedback with a pending provider receipt')).id;
     assert.equal((await status(admin,slowPost,'planned')).emailQueued,1);
-    const revokedPreference=await checkWriteDuringDelivery(slowPost,()=>api(author,'/email-preference',{enabled:false}),async()=>{
+    const optOutAuthor=(status)=>api(author,'/email-preference',{enabled:false},status);
+    await checkWriteDuringDelivery(slowPost,async()=>{
+      const [first,second,third,otherPreference]=await Promise.all([
+        optOutAuthor(503),optOutAuthor(503),optOutAuthor(503),
+        foreignApi(voterElsewhere,'/email-preference'),
+      ]);
+      for(const busy of [first,second,third]) assert.match(busy.error,/Try again shortly/);
+      assert.equal(typeof otherPreference.enabled,'boolean');
       assert.equal((await api(author,'/email-preference')).enabled,true);
-    },()=>addPost(author,board,'Independent feedback during delivery'));
-    assert.equal(revokedPreference.enabled,false);
+      assert((await addPost(author,board,'Independent feedback during delivery')).id);
+    });
+    const laterPost=(await addPost(author,board,'Feedback queued before retrying opt-out')).id;
+    assert.equal((await status(admin,laterPost,'planned')).emailQueued,1);
+    assert.equal((await optOutAuthor(200)).enabled,false);
+    await runSchedule();
+    assert.deepEqual(states(laterPost),{suppressed:1});
     await api(author,'/email-preference',{enabled:true});
-    check('an unrelated workspace write commits during feedback email delivery while opt-out waits');
+    check('concurrent opt-outs return promptly during feedback delivery and another workspace can read');
+    check('an opt-out retried after delivery suppresses a later queued email');
 
     const slowRestrictedPost=(await addPost(author,restricted,'Restricted feedback with a pending provider receipt')).id;
     assert.equal((await status(admin,slowRestrictedPost,'planned')).emailQueued,1);
-    await checkWriteDuringDelivery(slowRestrictedPost,()=>grant('author',false,4),
-      ()=>api(author,'/posts/'+slowRestrictedPost),
-      ()=>addPost(author,board,'Independent feedback during board access revocation'));
+    await checkWriteDuringDelivery(slowRestrictedPost,async()=>{
+      assert.match((await grant('author',false,4,503)).error,/Try again shortly/);
+      await api(author,'/posts/'+slowRestrictedPost);
+      assert((await addPost(author,board,'Independent feedback during board access revocation')).id);
+    });
+    await grant('author',false,4);
     await api(author,'/posts/'+slowRestrictedPost,undefined,404);
-    check('board grant revocation waits for feedback email delivery while unrelated writes commit');
+    check('board grant revocation can retry after feedback delivery while unrelated writes commit');
 
     await mode('schedule-unavailable');
     assert.equal((await api(admin,'/email-delivery')).scheduled,false);

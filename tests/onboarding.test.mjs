@@ -123,8 +123,9 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
           assert.deepEqual(args, [workspace.id,email,'legacy:'+email]);
           return [{id:workspace.id}];
         });
-        rows(/^SELECT pg_advisory_xact_lock\(hashtextextended\('feedback-delivery:/, args => {
+        rows(/^SELECT pg_try_advisory_xact_lock\(hashtextextended\('feedback-delivery:/, args => {
           assert.deepEqual(args, [workspace.id]);
+          return [{acquired: true}];
         });
         rows(/^SELECT id FROM workspaces WHERE id=ANY/, args => {
           assert.deepEqual(args, [[workspace.id]]);

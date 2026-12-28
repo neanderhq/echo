@@ -32,10 +32,16 @@ export async function transaction<T>(write: boolean, work: (db: PoolClient) => P
 export async function one<T extends QueryResultRow>(db: PoolClient, sql: string, parameters: unknown[] = []): Promise<T | undefined> {
   return (await db.query<T>(sql, parameters)).rows[0];
 }
+const feedbackDeliveryLockKey = "hashtextextended('feedback-delivery:' || $1::uuid::text, 0)";
 export async function lockFeedbackDelivery(db: PoolClient, workspaceId: string) {
-  // Eligibility changes take this lock before any workspace write lock.
   // Sends serialize within a workspace without taking its write lock.
-  await db.query("SELECT pg_advisory_xact_lock(hashtextextended('feedback-delivery:' || $1::uuid::text, 0))", [workspaceId]);
+  await db.query(`SELECT pg_advisory_xact_lock(${feedbackDeliveryLockKey})`, [workspaceId]);
+}
+export async function requireFeedbackDeliveryLock(db: PoolClient, workspaceId: string) {
+  // Eligibility changes take this lock before any workspace write lock.
+  const result = await one<{acquired: boolean}>(db,
+    `SELECT pg_try_advisory_xact_lock(${feedbackDeliveryLockKey}) AS acquired`, [workspaceId]);
+  if (!result?.acquired) throw new Problem(503, 'Feedback email delivery is in progress. Try again shortly.');
 }
 export const uuid = z.uuid();
 export const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{1,45}$/, 'Use 2–46 lowercase letters, numbers or hyphens.');
