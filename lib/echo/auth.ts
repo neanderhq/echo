@@ -60,6 +60,13 @@ export function sessionToken(req: Request) {
   const token = req.headers.get('cookie')?.split(';').map(cookie => cookie.trim()).find(x => x.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
   return token && /^[\w-]{43}$/.test(token) ? digest(token) : null;
 }
+
+export async function revokeWorkspaceSignIn(db: PoolClient, workspaceId: string, accountId: string, email: string) {
+  await db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2', [workspaceId,accountId]);
+  await db.query(`UPDATE onboarding_links SET revoked_at=now()
+    WHERE workspace_id=$1 AND email=$2 AND kind='sign-in' AND used_at IS NULL AND revoked_at IS NULL`, [workspaceId,email]);
+}
+
 export async function context(db: PoolClient, workspace: string, req: Request, write: boolean): Promise<Context> {
   const row = await one<Context['workspace']>(db, 'SELECT id,slug,name FROM workspaces WHERE slug=$1' + (write ? ' FOR UPDATE' : ''), [workspace]);
   if (!row) throw absent();

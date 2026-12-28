@@ -60,11 +60,11 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     assert.equal(res.status(),status,JSON.stringify({path,result}));
     return result;
   }
-  async function mail(email,subject,format) {
+  async function mail(email,subject,format,previousId) {
     for(let attempt=0;attempt<60;attempt++){
       const response=await fetch(mailbox+'/api/v1/messages',{signal:AbortSignal.timeout(3000)});
       const data=await response.json();
-      const row=data.messages.find(m=>m.Subject.includes(subject)&&m.To.some(a=>a.Address===email));
+      const row=data.messages.find(m=>m.ID!==previousId&&m.Subject.includes(subject)&&m.To.some(a=>a.Address===email));
       if(row){
         const message=await (await fetch(mailbox+'/api/v1/message/'+row.ID)).json();
         const link=new URL(message.Text.match(/https?:\/\/[^\s]+#token=[\w.-]+/)?.[0]);
@@ -435,6 +435,51 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await api(phone.ctx,base+'/auth/login',{email:customerEmail,password:resetPassword},429);
     assert.equal((await api(phone.ctx,base)).viewer,null);
     check('a one-time email sign-in works for the intended workspace while password sign-in stays limited');
+
+    for (const change of ['people', 'invitation']) {
+      const email=`role-${change}@harbor.example`;
+      const staleSession=(await newActor()).ctx;
+      const separateSession=(await newActor()).ctx;
+      const linkSession=(await newActor()).ctx;
+      await api(staleSession,'/api/onboarding/customer',{workspace:'harbor-studio',board:'feature-requests',email},202);
+      const join=await mail(email,'join a Neander Customer Feedback portal');
+      const {viewer: customer}=await api(staleSession,'/api/onboarding/complete',{token:join.token,password,name:'Role test member'});
+      assert.equal(customer.role,'customer');
+      await api(staleSession,base+'/staff',undefined,403);
+      await sql(`INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${juniperId}','${customer.id}','customer')`);
+      await api(separateSession,otherBase+'/auth/login',{email,password});
+
+      await api(linkSession,requestLink,{workspace:'harbor-studio',email},202);
+      const signInSubject='Your Neander Customer Feedback sign-in link';
+      const staleLink=await mail(email,signInSubject);
+      await api(linkSession,'/api/onboarding/inspect',{token:staleLink.token});
+
+      if (change==='people') {
+        await api(admin.ctx,base+'/members/'+customer.id,{role:'contributor',active:true,version:1});
+      } else {
+        const inviteSession=(await newActor()).ctx;
+        await api(admin.ctx,base+'/invitations',{email,role:'contributor'},202);
+        const invitation=await mail(email,'invited to a Neander Customer Feedback workspace');
+        const accepted=await api(inviteSession,'/api/onboarding/complete',{token:invitation.token,password});
+        assert.equal(accepted.viewer.id,customer.id);
+        assert.equal(accepted.viewer.role,'contributor');
+        await api(inviteSession,base+'/staff');
+      }
+
+      await api(staleSession,base+'/staff',undefined,401);
+      await api(linkSession,finish,{token:staleLink.token},410);
+      await api(linkSession,base+'/staff',undefined,401);
+      assert.equal((await api(separateSession,otherBase)).viewer.id,customer.id);
+      assert.equal((await api(separateSession,otherBase)).viewer.role,'customer');
+
+      await api(linkSession,requestLink,{workspace:'harbor-studio',email},202);
+      const freshLink=await mail(email,signInSubject,undefined,staleLink.id);
+      const signedIn=await api(linkSession,finish,{token:freshLink.token});
+      assert.equal(signedIn.viewer.id,customer.id);
+      assert.equal(signedIn.viewer.role,'contributor');
+      await api(linkSession,base+'/staff');
+      check(`${change} role increase requires fresh workspace authentication`);
+    }
 
     const retryEmail='retry@harbor.example';
     await pauseMail();
