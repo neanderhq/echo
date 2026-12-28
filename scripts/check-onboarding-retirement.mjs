@@ -225,16 +225,23 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   await post(member(scopedVerified),{role:'contributor',active:true,version:staffVersion()},200,ownerSession);
   assert.equal((await post(api+'/auth/login',{email:scopedAddress,password},200)).viewer.id,scopedOriginal);
   assert.equal((await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},200)).viewer.id,scopedVerified);
-  const proofLogin=await fetch(origin+api+'/auth/login',{
-    method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
-    body:JSON.stringify({email:scopedAddress,password:replacementPassword}),
-  });
-  assert.equal(proofLogin.status,200);
-  const proofSession=proofLogin.headers.get('set-cookie').split(';')[0].split('=')[1];
-  sql(`UPDATE accounts SET password_hash='${scopedVerifiedHash}' WHERE id='${scopedOriginal}'`);
-  await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},401);
+  async function signInAdmin(email, secret, accountId) {
+    const login=await fetch(origin+api+'/auth/login',{
+      method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:JSON.stringify({email,password:secret}),
+    });
+    assert.equal(login.status,200);
+    const {viewer}=await login.json();
+    assert.equal(viewer.id,accountId);
+    assert.equal(viewer.role,'admin');
+    return login.headers.get('set-cookie').split(';')[0].split('=')[1];
+  }
   await post(member(scopedVerified),{role:'admin',active:true,version:staffVersion()},200,ownerSession);
   const ownerChange={role:'contributor',active:true,version:1};
+  await post(member(owner),ownerChange,401,verifiedSession);
+  const proofSession=await signInAdmin(scopedAddress,replacementPassword,scopedVerified);
+  sql(`UPDATE accounts SET password_hash='${scopedVerifiedHash}' WHERE id='${scopedOriginal}'`);
+  await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},401);
   await post(member(owner),ownerChange,409,ownerSession);
   await post(member(owner),ownerChange,428,proofSession);
   const ownerDemotion=await post(member(owner),{...ownerChange,password:replacementPassword},409,proofSession);
@@ -297,7 +304,8 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
       await admin.close();
     }
   } finally { await handoff.close(); }
-  await post(member(scopedVerified),{role:'contributor',active:true,version:staffVersion()},200,ownerSession);
+  const restoredOwnerSession=await signInAdmin(owner+'@example.test',password,owner);
+  await post(member(scopedVerified),{role:'contributor',active:true,version:staffVersion()},200,restoredOwnerSession);
 
   const assignmentWorkspace=randomUUID(), assignmentSlug='assignment-'+assignmentWorkspace.slice(0,8);
   const assignmentAdmin=randomUUID(), assignmentCustomer=randomUUID(), assignmentVerified=randomUUID();

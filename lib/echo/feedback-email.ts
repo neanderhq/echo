@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { PoolClient } from 'pg';
-import { absent, insist, lockFeedbackDelivery, one, Problem, requireUser, transaction, uuid, validate, type Context } from './db';
+import { absent, insist, lockFeedbackDelivery, one, Problem, requireFeedbackDeliveryLock, requireUser, transaction, uuid, validate, type Context } from './db';
 import { mailConfig, sendEmail } from './mail';
 import { emailHtml } from './email-content';
 import { manager, statusNames, type Status, type StatusEmailOutcome } from './model';
@@ -136,7 +136,7 @@ export async function unsubscribeFeedbackEmail(db:PoolClient, value:unknown) {
     WHERE unsubscribe_key=$1 AND state IN ('sending','accepted','uncertain')
   `,[token]);
   if(!job) throw new Problem(404,'This unsubscribe link is unavailable. Sign in to manage email settings.');
-  await lockFeedbackDelivery(db,job.workspace_id);
+  await requireFeedbackDeliveryLock(db,job.workspace_id);
   await db.query('SELECT id FROM workspaces WHERE id=$1 FOR UPDATE',[job.workspace_id]);
   const result = await db.query(`
     UPDATE memberships

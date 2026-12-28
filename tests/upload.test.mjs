@@ -228,6 +228,7 @@ test('board grant revocation checks administrator access around the delivery and
   const events = [];
   let role = 'customer';
   let loseAdminWhileWaiting = false;
+  let deliveryBusy = false;
   t.mock.method(Pool.prototype, 'connect', async () => ({
     async query(sql, args) {
       if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [] };
@@ -239,11 +240,11 @@ test('board grant revocation checks administrator access around the delivery and
         events.push('authorization');
         return { rows: [{ id: 'viewer', role }] };
       }
-      if (sql.includes('pg_advisory_xact_lock')) {
+      if (sql.includes('pg_try_advisory_xact_lock')) {
         assert.deepEqual(args, ['workspace']);
         events.push('delivery lock');
         if (loseAdminWhileWaiting) role = 'customer';
-        return { rows: [] };
+        return { rows: [{ acquired: !deliveryBusy }] };
       }
       if (sql.includes('SELECT * FROM boards')) return { rows: [{ id: boardId, version: 1, audience: 'custom' }] };
       if (sql.startsWith('DELETE FROM board_grants')) {
@@ -269,6 +270,13 @@ test('board grant revocation checks administrator access around the delivery and
   assert.deepEqual(events, ['authorization']);
 
   role = 'admin';
+  deliveryBusy = true;
+  const busy = await revoke();
+  assert.equal(busy.status, 503);
+  assert.match((await busy.json()).error, /Try again shortly/);
+  assert.deepEqual(events, ['authorization', 'delivery lock']);
+
+  deliveryBusy = false;
   loseAdminWhileWaiting = true;
   assert.equal((await revoke()).status, 403);
   assert.deepEqual(events, lockSequence);

@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, legacyAccountKey, protectedWriteContext, revokeWorkspaceSignIn, startSession } from './auth';
-import { absent, audit, insist, lockFeedbackDelivery, one, Problem, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
+import { absent, audit, insist, one, Problem, requireFeedbackDeliveryLock, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
 import { deliverLink, mailConfig } from './mail';
 import { hashPassword, verifyPassword } from './password.mjs';
 import type { Role, Viewer } from './model';
@@ -494,7 +494,7 @@ export async function completeLink(req: Request, value: unknown) {
     // Take all delivery locks before workspace locks and order both by workspace ID.
     // Password resets change neither delivery access nor the destination address.
     if (initial.kind !== 'reset') {
-      for (const {id} of affected) await lockFeedbackDelivery(db,id);
+      for (const {id} of affected) await requireFeedbackDeliveryLock(db,id);
     }
     await db.query('SELECT id FROM workspaces WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE',
       [affected.map(({id})=>id)]);
