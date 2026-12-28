@@ -13,7 +13,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   const slug = 'retirement-' + workspace.slice(0, 8);
   const legacy = randomUUID();
   const owner = randomUUID();
-  const ownerSession = token();
+  let ownerSession = token();
   const legacySession = token();
   const staffInvite = token();
   const portalLink = token();
@@ -224,17 +224,24 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
   await complete(scopedReset,400,password);
   await post(member(scopedVerified),{role:'contributor',active:true,version:staffVersion()},200,ownerSession);
   assert.equal((await post(api+'/auth/login',{email:scopedAddress,password},200)).viewer.id,scopedOriginal);
-  assert.equal((await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},200)).viewer.id,scopedVerified);
-  const proofLogin=await fetch(origin+api+'/auth/login',{
-    method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
-    body:JSON.stringify({email:scopedAddress,password:replacementPassword}),
-  });
-  assert.equal(proofLogin.status,200);
-  const proofSession=proofLogin.headers.get('set-cookie').split(';')[0].split('=')[1];
-  sql(`UPDATE accounts SET password_hash='${scopedVerifiedHash}' WHERE id='${scopedOriginal}'`);
-  await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},401);
+  async function signInSession(email, secret, accountId, role) {
+    const login=await fetch(origin+api+'/auth/login',{
+      method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:JSON.stringify({email,password:secret}),
+    });
+    assert.equal(login.status,200);
+    const {viewer}=await login.json();
+    assert.equal(viewer.id,accountId);
+    assert.equal(viewer.role,role);
+    return login.headers.get('set-cookie').split(';')[0].split('=')[1];
+  }
+  const contributorSession=await signInSession(scopedAddress,replacementPassword,scopedVerified,'contributor');
   await post(member(scopedVerified),{role:'admin',active:true,version:staffVersion()},200,ownerSession);
   const ownerChange={role:'contributor',active:true,version:1};
+  await post(member(owner),ownerChange,401,contributorSession);
+  const proofSession=await signInSession(scopedAddress,replacementPassword,scopedVerified,'admin');
+  sql(`UPDATE accounts SET password_hash='${scopedVerifiedHash}' WHERE id='${scopedOriginal}'`);
+  await post(api+'/auth/login',{email:scopedAddress,password:replacementPassword},401);
   await post(member(owner),ownerChange,409,ownerSession);
   await post(member(owner),ownerChange,428,proofSession);
   const ownerDemotion=await post(member(owner),{...ownerChange,password:replacementPassword},409,proofSession);
@@ -297,6 +304,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
       await admin.close();
     }
   } finally { await handoff.close(); }
+  ownerSession=await signInSession(owner+'@example.test',password,owner,'admin');
   await post(member(scopedVerified),{role:'contributor',active:true,version:staffVersion()},200,ownerSession);
 
   const assignmentWorkspace=randomUUID(), assignmentSlug='assignment-'+assignmentWorkspace.slice(0,8);

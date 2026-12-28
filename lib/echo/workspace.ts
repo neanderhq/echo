@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { context, demoAccountKey, digest, hasIndependentAdminPassword, legacyAccountKey, mailboxAddress, protectedWriteContext, uniquePasswordAccount } from './auth';
+import { context, demoAccountKey, digest, hasIndependentAdminPassword, legacyAccountKey, mailboxAddress, protectedWriteContext, revokeWorkspaceSignIn, uniquePasswordAccount } from './auth';
 import { absent,audit,current,insist,one,Problem,requireUser,slug,transaction,uuid,validate,version,word,type Context } from './db';
 import { boardAccess,canonical,visibility } from './feedback-read';
 import { audiences,manager,staff,roles,raisesRole,releaseKinds,type Activity,type Board,type Member,type Notice,type Release,type Viewer } from './model';
@@ -162,7 +162,8 @@ async function changeMember(ctx:Context,memberId:string,input:z.infer<typeof mem
   const scopedPrefix='demo:'+ctx.workspace.id+':';
   const retired=found.email.startsWith(retiredPrefix);
   const scoped=found.email.startsWith(scopedPrefix);
-  const addsStaffAccess=input.role!=='customer' && (raisesRole(found.role,input.role) || (!found.active && input.active));
+  const roleIncreased=raisesRole(found.role,input.role);
+  const addsStaffAccess=input.role!=='customer' && (roleIncreased || (!found.active && input.active));
   const scopedEmail=found.email.slice(scopedPrefix.length);
   const scopedOwner=addsStaffAccess && scoped && await one(ctx.db,
     'SELECT id FROM accounts WHERE email=$1 AND email_verified_at IS NOT NULL AND password_hash IS NOT NULL',[scopedEmail]);
@@ -198,7 +199,8 @@ async function changeMember(ctx:Context,memberId:string,input:z.infer<typeof mem
   await ctx.db.query('UPDATE memberships SET role=$3,active=$4,pending_signin=$5,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
     [ctx.workspace.id,memberId,input.role,input.active&&!pending,pending]);
   if (found.active&&found.role==='admin'&&(!input.active||input.role!=='admin')) await requireAdministratorSignIn(ctx,input.password,attemptAccountId);
-  if(!input.active) await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
+  if(roleIncreased) await revokeWorkspaceSignIn(ctx.db,ctx.workspace.id,memberId,found.email);
+  else if(!input.active) await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
   await audit(ctx,input.active?'Updated member access':'Deactivated member',memberId);
   return {id:memberId};
 }

@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, legacyAccountKey, protectedWriteContext, startSession } from './auth';
+import { demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, legacyAccountKey, protectedWriteContext, revokeWorkspaceSignIn, startSession } from './auth';
 import { absent, audit, insist, one, Problem, requireFeedbackDeliveryLock, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
 import { deliverLink, mailConfig } from './mail';
 import { hashPassword, verifyPassword } from './password.mjs';
@@ -187,6 +187,9 @@ async function requestSignIn({workspace,email}: z.infer<typeof workspaceEmailInp
       if (!target || !await activeVerifiedMember(db,target.id,email)) return null;
       // Serialize link issuance with password resets for this mailbox.
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[email]);
+      // Use the same workspace lock order as redemption. Role updates take FOR UPDATE.
+      await db.query('SELECT id FROM workspaces WHERE id=$1 FOR KEY SHARE',[target.id]);
+      if (!await activeVerifiedMember(db,target.id,email)) return null;
       return { ...await issue(db,'sign-in',email,target.id,null,null,token), workspaceName: target.name };
     });
     if (link) {
@@ -566,8 +569,12 @@ export async function completeLink(req: Request, value: unknown) {
     if (member && (!member.active || (link.kind === 'staff' && member.role !== 'customer'))) throw usedLink();
     if (link.kind === 'staff') {
       const role = link.staff_role!;
-      if (member) await db.query('UPDATE memberships SET role=$3,version=version+1 WHERE workspace_id=$1 AND account_id=$2',[link.workspace_id,id,role]);
-      else await db.query('INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,$3)',[link.workspace_id,id,role]);
+      if (member) {
+        await db.query('UPDATE memberships SET role=$3,version=version+1 WHERE workspace_id=$1 AND account_id=$2',[link.workspace_id,id,role]);
+        await revokeWorkspaceSignIn(db,link.workspace_id!,id,link.email);
+      } else {
+        await db.query('INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,$3)',[link.workspace_id,id,role]);
+      }
       await retireDemoMembership(db,link.workspace_id!,link.email,true);
       await used();
       return startSession(db,link.workspace_id!,req,{id,name,role},{path:portal+'/staff'});

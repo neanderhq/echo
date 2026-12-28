@@ -365,7 +365,12 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await runSchedule();
     assert.deepEqual(states(suppressed),{suppressed:3});
     assert.equal((await feedback()).length,priorLength);
+    await api(voter,'/email-preference',undefined,401);
+    const {viewer: promotedVoter}=await api(voter,'/auth/login',{email:email('voter'),password});
+    assert.equal(promotedVoter.id,accountIds.voter);
+    assert.equal(promotedVoter.role,'contributor');
     await api(voter,'/email-preference',undefined,403);
+    assert.equal((await foreignApi(voterElsewhere,'/email-preference')).enabled,true);
     check('email-privacy');
     check('feedback email rechecks committed preference and access revocation before sending');
 
