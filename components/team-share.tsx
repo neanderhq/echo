@@ -36,7 +36,7 @@ function CustomerSignin({ base, page, embed, slug, revision }: { base: string; p
   };
   return <section className="content-panel">
     <PanelHeading title="Recognise your customers" description="People already signed in to your product take part here without confirming their email." >
-      {keys && keys.length < data.most && <Button variant={keys.length ? 'outline' : 'default'} disabled={action.pending} onClick={create}>
+      {keys && keys.length < data.most && <Button variant="outline" disabled={action.pending} onClick={create}>
         <Plus size={16} /> {keys.length ? 'Create a replacement' : 'Create secret'}</Button>}
     </PanelHeading>
     <NoticeBox error={error ?? action.error} retry={error ? retry : undefined} />
