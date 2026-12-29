@@ -391,9 +391,25 @@ body [data-inline-field] > textarea, body [data-inline-field] > textarea:focus {
   [data-setting-row] { padding: 16px; }
   [data-setting-row=""] { grid-template: auto / minmax(0, 1fr); row-gap: 8px; }
   [data-setting-row=""] > [data-setting-value] { font-size: 16px; line-height: 24px; text-align: start; }
+  [data-setting-row=""] > [data-setting-value] > button { font-size: 14px; }
   [data-inline-text] { --buttons: 92px; gap: 0; justify-content: flex-start; }
   [data-inline-text] > button { width: 44px; height: 44px; margin-block: -10px; }
   [data-inline-text] > button + button { margin-inline: 0; }
+}
+
+/* Fields and the button of a panel that is saved together. */
+[data-setting-value] > :is([data-slot="input"], [data-slot="select-trigger"], [data-secret]) { width: 360px; max-width: 100%; }
+[data-setting-value] > [data-slot="input"][type="number"] { width: 120px; }
+[data-setting-row="wide"] > [data-setting-value] > :is([data-slot="input"], [data-slot="textarea"]) { width: 100%; }
+[data-setting-foot] { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px 8px; padding: 16px 24px; border-top: 1px solid var(--edge); font-size: 14px; line-height: 20px; }
+/* What was saved or went wrong, or a consent, stands at the left of the button. */
+[data-setting-foot] > :is(p, label) { flex: 1 1 320px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+[data-setting-rows] + [data-setting-rows]:not([data-panel]) { border-top: 1px solid var(--edge); }
+@media (max-width: 767px) {
+  [data-setting-value] > :is([data-slot="input"]:not([type="number"]), [data-slot="select-trigger"], [data-secret]) { width: 100%; }
+  [data-setting-foot] { padding: 16px; }
+  [data-setting-foot] > :is(p, label) { flex-basis: 100%; }
+  [data-setting-foot] > button { flex: 1; }
 }
 
 /* Numbers in equal columns. Each cell draws its upper and left line, and the outer ones fall outside the panel. summary-numbers.tsx */
@@ -418,6 +434,14 @@ body [data-inline-field] > textarea, body [data-inline-field] > textarea:focus {
   [data-summary] > dl[data-count="5"] > :last-child { grid-column: auto; }
 }
 @container (min-width: 832px) { [data-summary] > dl[data-count="6"] { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+/* The whole column opens what is behind its number. */
+[data-summary] dl > div:has(dd > button) { position: relative; transition: background-color 200ms; }
+[data-summary] dl > div:has(dd > button:hover) { background: color-mix(in srgb, var(--muted) 50%, var(--card)); }
+[data-summary] dd > button { float: right; display: grid; place-items: center; width: 28px; height: 28px; margin-inline-end: -8px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer; }
+[data-summary] dd > button::after { content: ""; position: absolute; inset: 0; }
+[data-summary] dd > button:focus-visible { outline: 0; }
+[data-summary] dd > button:focus-visible::after { outline: 2px solid var(--focus-soft, rgb(37 99 235 / 45%)); outline-offset: -3px; }
+[data-summary] dd > button > svg { width: 16px; height: 16px; }
 
 /* A dropdown that takes several values. multi-select.tsx */
 [data-multi-select] { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; height: 36px; padding: 0 12px; border: 1px solid var(--input); background: var(--card); color: var(--foreground); font-size: 14px; line-height: 20px; white-space: nowrap; cursor: pointer; }
