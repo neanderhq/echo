@@ -1,4 +1,4 @@
-import { authenticate, portalContext, portalCookie, protectedWriteContext, sameOrigin } from '../../../../../lib/echo/auth';
+import { authenticate, embedVisit, portalContext, portalSurface, protectedWriteContext, sameOrigin } from '../../../../../lib/echo/auth';
 import { exchangeSigninToken } from '../../../../../lib/echo/customer-signin';
 import { absent, readBody, slug, transaction, validate } from '../../../../../lib/echo/db';
 import { authorizeUpload, upload } from '../../../../../lib/echo/feedback-write';
@@ -35,7 +35,7 @@ async function write(req: Request, { params }: Params) {
     const body = req.method === 'DELETE' ? undefined : await readBody(req);
     if (resource === 'auth') {
       if (req.method !== 'POST' || parts.length !== 2) throw absent();
-      if (id === 'identify') return Response.json(await requestVisitorLink(workspace, body), { status: 202, headers: resultHeaders });
+      if (id === 'identify') return Response.json(await requestVisitorLink(workspace, body, req.headers.has(embedVisit)), { status: 202, headers: resultHeaders });
       if (id === 'inspect') return answer(await inspectVisitorLink(workspace, body));
       if (id === 'token') return await exchangeSigninToken(req, workspace, body);
       if (id === 'confirm') {
@@ -45,7 +45,7 @@ async function write(req: Request, { params }: Params) {
       }
       if (!['login', 'signup', 'logout'].includes(id)) throw absent();
       return await transaction(true, async db =>
-        authenticate(await portalContext(db, workspace, req, true), req, id, body, portalCookie));
+        authenticate(await portalContext(db, workspace, req, true), req, id, body, portalSurface(req)));
     }
     // These can make a queued recipient ineligible while delivery is using it.
     const changesFeedbackEligibility = resource === 'email-preference' || action === 'archive' ||

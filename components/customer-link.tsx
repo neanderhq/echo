@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import type { Viewer } from '../lib/echo/model';
-import { Closing, Modal, NoticeBox, send, useAction } from './echo-ui';
+import { api, Closing, Modal, NoticeBox, send, useAction } from './echo-ui';
 import { Button } from './ui/button';
 
 type Result = { viewer?: Viewer; switchTo?: string; current?: string };
@@ -13,7 +13,7 @@ function takeToken() {
 }
 
 /** Someone who arrives from the client's own product is recognised without a form. */
-export function useCustomerLink(base: string, company: string, signedIn: () => void) {
+export function useCustomerLink(base: string, company: string, signedIn: () => void, embedded: boolean) {
   const [working, setWorking] = useState(true);
   const [asking, setAsking] = useState<{ token: string; name: string; current: string }>();
   const [error, setError] = useState<string>();
@@ -25,10 +25,12 @@ export function useCustomerLink(base: string, company: string, signedIn: () => v
       if (result.switchTo) setAsking({ token, name: result.switchTo, current: result.current ?? '' });
       else signedIn();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'We could not sign you in. Go back and open the page again.');
+      // A reload of the client's page brings the same used link. The visit it began is still here.
+      if (embedded && (await api<{ viewer: Viewer | null }>(base).catch(() => null))?.viewer) signedIn();
+      else setError(reason instanceof Error ? reason.message : 'We could not sign you in. Go back and open the page again.');
     }
     setWorking(false);
-  }, [base, signedIn]);
+  }, [base, signedIn, embedded]);
   useEffect(() => {
     const arrive = () => { const token = takeToken(); if (token) void exchange(token); else setWorking(false); };
     const start = setTimeout(arrive);

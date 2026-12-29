@@ -118,6 +118,16 @@ sends them to the public page, which recognises them without an email. Share sho
 - These customers take part in public boards. They receive email only after they confirm their address on the page.
 - Two secrets can overlap while you change them. Revoking one also ends every visit that began with it.
 
+## Showing the page on your website
+
+Share lists the websites that may show the page inside theirs and gives the code to paste. The embedded page lives
+under `/embed/<workspace>`; `proxy.ts` tells browsers which websites may frame it, and `next.config.ts` refuses framing
+for everything else, so the team app can never be shown inside another website.
+
+Browsers may block cookies there, so the embedded page neither reads nor sets one. It keeps its own visit for as long as
+the tab is open, for one day at most, and sends it in the `X-Echo-Embed` header. Visitors confirm their email with an
+8-digit code instead of a link. Customers you already know arrive with the same token as on the public page.
+
 ## Feedback workflow
 
 - The portal lists readable boards and allows searching, filters, pagination,

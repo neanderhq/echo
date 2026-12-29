@@ -9,9 +9,13 @@ import { mailEnabled } from './mail';
 export const cookieName = 'echo_session';
 // The public page has its own cookie, so it can neither use nor replace a team session.
 export const portalCookie = 'echo_visitor';
-type Surface = typeof cookieName | typeof portalCookie;
+// Inside another website the browser may block cookies. There the page itself holds the visit and sends it in this header.
+export const embedVisit = 'x-echo-embed';
+type Surface = typeof cookieName | typeof portalCookie | typeof embedVisit;
+/** The header decides alone: an embedded page never uses, changes or ends the visit in the cookie. */
+export const portalSurface = (req: Request): Surface => req.headers.has(embedVisit) ? embedVisit : portalCookie;
 // Visitors are remembered for longer than the team, whose sessions open the workspace.
-const sessionDays: Record<Surface, number> = { [cookieName]: 7, [portalCookie]: 90 };
+const sessionDays: Record<Surface, number> = { [cookieName]: 7, [portalCookie]: 90, [embedVisit]: 1 };
 export const emailAddress = z.email().max(254).transform(email => email.toLowerCase());
 const login = z.object({ email: emailAddress, password: z.string().min(1).max(128) }).strict();
 const signup = z.object({ email: emailAddress, name: word('Name', 80), password: z.string().min(12, 'Use at least 12 characters.').max(128) }).strict();
@@ -61,11 +65,13 @@ export async function uniquePasswordAccount(db: PoolClient, workspaceId: string,
 }
 
 export function sessionToken(req: Request, name: Surface = cookieName) {
+  if (name === embedVisit) return hashedToken(req.headers.get(embedVisit) ?? undefined, name);
   const token = req.headers.get('cookie')?.split(';').map(cookie => cookie.trim()).find(x => x.startsWith(name + '='))?.slice(name.length + 1);
   return hashedToken(token, name);
 }
-// The two kinds of token hash differently, so one never works in place of the other.
-const sessionHash = (token: string, name: Surface) => digest(name === portalCookie ? 'portal:' + token : token);
+// Each kind of token hashes differently, so one never works in place of another.
+const tokenKind: Record<Surface, string> = { [cookieName]: '', [portalCookie]: 'portal:', [embedVisit]: 'embed:' };
+const sessionHash = (token: string, name: Surface) => digest(tokenKind[name] + token);
 export const hashedToken = (token?: string, name: Surface = cookieName) => token && /^[\w-]{43}$/.test(token) ? sessionHash(token, name) : null;
 
 export async function revokeWorkspaceSignIn(db: PoolClient, workspaceId: string, accountId: string, email: string) {
@@ -79,7 +85,7 @@ export async function context(db: PoolClient, workspace: string, req: Request, w
 }
 /** The public page. Everyone is a customer here, whatever their role in the team is. */
 export async function portalContext(db: PoolClient, workspace: string, req: Request, write: boolean): Promise<Context> {
-  const ctx = await sessionContext(db, workspace, req, write, portalCookie);
+  const ctx = await sessionContext(db, workspace, req, write, portalSurface(req));
   // Someone who only confirmed an email takes part in public boards. Invited boards need a full sign-in.
   return { ...ctx, viewer: ctx.viewer && { ...ctx.viewer, role: 'customer' }, access: ctx.viewer && !ctx.emailOnly ? 'granted' : 'public' };
 }
@@ -122,6 +128,7 @@ export function sameOrigin(req: Request) {
   if (req.headers.get('origin') !== canonical) throw new Problem(403, 'Open this workspace directly and retry.');
 }
 function reply(req: Request, token: string, viewer: Viewer | null, extra = {}, surface: Surface = cookieName) {
+  if (surface === embedVisit) return Response.json({ viewer, ...extra, visit: token || null }, { headers: { 'Cache-Control': 'no-store' } });
   return Response.json({ viewer, ...extra }, { headers: { 'Set-Cookie': cookie(req, token, viewer ? sessionDays[surface] * 24 * 60 * 60 : 0, surface), 'Cache-Control': 'no-store' } });
 }
 export async function authenticate(ctx: Context, req: Request, operation: string, data: unknown, surface: Surface = cookieName) {

@@ -9,6 +9,7 @@ import { checkCandidateReviewLocally } from './check-candidate-review.mjs';
 import { checkFeedback, demoPassword } from './check-feedback.mjs';
 import { checkBrowser } from './check-browser.mjs';
 import { checkCustomerSignin } from './check-customer-signin.mjs';
+import { checkEmbed } from './check-embed.mjs';
 import { checkPortal } from './check-portal.mjs';
 import { checkVisitor } from './check-visitor.mjs';
 import { checkPreviewEmail } from './check-preview-email.mjs';
@@ -242,14 +243,16 @@ SchedulerClient.prototype.send = function (command, ...options) {
   await checkPreviewEmail(previewOrigin,'http://'+mailboxHost,awsFixture,check,statement=>databaseSql(previewDb,statement));
   docker('run','--rm','--network',network,...credentialsFor(previewDb),'--env','ECHO_DEMO_PASSWORD='+demoPassword,
     '--entrypoint','node',image,'scripts/seed.mjs','--demo');
-  await checkVisitor(previewOrigin,async address=>{
+  const latestMail=async address=>{
     const inbox='http://'+mailboxHost+'/api/v1/';
     const {messages}=await (await fetch(inbox+'messages?limit=200',{signal:AbortSignal.timeout(3000)})).json();
     const row=messages.find(message=>message.To.some(to=>to.Address===address));
     if(!row)return undefined;
     const message=await (await fetch(inbox+'message/'+row.ID,{signal:AbortSignal.timeout(3000)})).json();
     return {subject:message.Subject,text:message.Text,html:message.HTML};
-  },statement=>databaseSql(previewDb,statement),check);
+  };
+  await checkVisitor(previewOrigin,latestMail,statement=>databaseSql(previewDb,statement),check);
+  await checkEmbed(previewOrigin,latestMail,statement=>databaseSql(previewDb,statement),check);
   await checkCustomerSignin(previewOrigin,statement=>databaseSql(previewDb,statement),check);
 
   await checkPortal(origin,check);

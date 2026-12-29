@@ -1,9 +1,11 @@
 type EmailLink = { label: string; url: string };
+/** Typed into the page the person came from, where a link would open somewhere else. */
+type EmailCode = { code: string };
 type EmailLayout = {
   brand: string;
   heading: string;
   message: string;
-  action: EmailLink;
+  action: EmailLink | EmailCode;
   footer: string | EmailLink;
   preview?: string;
 };
@@ -32,7 +34,7 @@ export function emailHtml({brand, heading, message, action, footer, preview}: Em
           <p style="margin:0 0 20px;color:#171717;font-weight:bold;overflow-wrap:anywhere;word-wrap:break-word">${escapeHtml(brand)}</p>
           <h1 style="font-size:24px;line-height:1.25;margin:0 0 12px;overflow-wrap:anywhere">${escapeHtml(heading)}</h1>
           <p style="margin:0 0 22px;line-height:1.5">${body}</p>
-          <a href="${escapeHtml(action.url)}" style="display:inline-block;border-radius:6px;background:#171717;color:#fafafa;padding:12px 16px;font-weight:bold">${escapeHtml(action.label)}</a>
+          ${'code' in action ? `<p style="margin:0;font-size:28px;font-weight:bold;letter-spacing:4px">${escapeHtml(action.code)}</p>` : `<a href="${escapeHtml(action.url)}" style="display:inline-block;border-radius:6px;background:#171717;color:#fafafa;padding:12px 16px;font-weight:bold">${escapeHtml(action.label)}</a>`}
           <p style="font-size:14px;line-height:1.5;border-top:1px solid #e5e5e5;margin:24px 0 0;padding-top:16px">
             ${footerContent}</p>
         </div>
@@ -40,10 +42,10 @@ export function emailHtml({brand, heading, message, action, footer, preview}: Em
     </body></html>`;
 }
 
-export function accountEmail(subject: string, introduction: string, action: EmailLink, brand = 'Neander Customer Feedback') {
+export function accountEmail(subject: string, introduction: string, action: EmailLink | EmailCode, brand = 'Neander Customer Feedback') {
   const footer = 'If you did not request this, you can ignore this email.';
   return {
-    text: introduction + '\n\n' + action.url + '\n\n' + footer,
+    text: introduction + '\n\n' + ('code' in action ? action.code : action.url) + '\n\n' + footer,
     html: emailHtml({brand,heading:subject,message:introduction,preview:introduction,action,footer}),
   };
 }

@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { demoAccountKey, digest, portalContext, portalCookie, startSession } from './auth';
+import { demoAccountKey, digest, portalContext, portalSurface, startSession } from './auth';
 import { absent, audit, insist, one, Problem, requireUser, transaction, uuid, validate, type Context } from './db';
 import { createSigninKey, readSigninToken, type Claims, type SigninKey } from './signin-token';
 import { findVisitor, workspaceFor } from './visitor';
@@ -109,6 +109,6 @@ export async function exchangeSigninToken(req: Request, slug: string, value: unk
     const viewer = { id: person.id, name: person.name, role: 'customer' as const };
     // A full sign-in reaches invited boards, so a link never replaces it with less.
     if (now.viewer?.id === person.id && !now.emailOnly) return Response.json({ viewer }, { headers: { 'Cache-Control': 'no-store' } });
-    return startSession(db, id, req, viewer, {}, portalCookie, true, key);
+    return startSession(db, id, req, viewer, {}, portalSurface(req), true, key);
   });
 }

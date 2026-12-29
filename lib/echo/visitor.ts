@@ -1,6 +1,7 @@
+import { randomBytes, randomInt } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { demoAccountKey, digest, emailAddress, legacyAccountKey, portalCookie, startSession } from './auth';
+import { demoAccountKey, digest, emailAddress, legacyAccountKey, portalSurface, startSession } from './auth';
 import { absent, one, Problem, validate, word, type Context } from './db';
 import { canonical, getBoard } from './feedback-read';
 import { comment, createPost, feedbackPreference, visitorActionInput } from './feedback-write';
@@ -13,8 +14,17 @@ type Workspace = Context['workspace'];
 type Link = { id: string; email: string; action: VisitorAction };
 
 const identifyInput = z.object({ email: emailAddress, action: visitorActionInput }).strict();
-const inspectInput = z.object({ token: tokenInput }).strict();
-const confirmInput = z.object({ token: tokenInput, name: word('Name', 80).optional() }).strict();
+// A link carries its whole proof. An embedded page keeps half of it and asks for the code from the email.
+const linkProof = z.object({ token: tokenInput, name: word('Name', 80).optional() }).strict();
+const codeProof = z.object({ request: tokenInput, code: z.string().regex(/^\d{8}$/, 'Enter the 8 digits from the email.'), name: word('Name', 80).optional() }).strict();
+async function readProof(value: unknown) {
+  const entered = typeof value === 'object' && value !== null && 'code' in value;
+  if (!entered) return validate(linkProof, value);
+  const { request, code, name } = validate(codeProof, value);
+  // Counted before the code is looked at, and kept when it is wrong.
+  await budgetTransaction(db => reserveAccountAttempt(db, 'visitor-code:' + request, 10));
+  return { token: request + ':' + code, name };
+}
 const purposes = { vote: 'add your vote', follow: 'follow this idea', post: 'share your idea', comment: 'add your comment' };
 
 export async function workspaceFor(db: PoolClient, slug: string, lock = false) {
@@ -24,20 +34,22 @@ export async function workspaceFor(db: PoolClient, slug: string, lock = false) {
 }
 
 /** Sends a confirmation link. The answer is the same whether or not the address is known. */
-export async function requestVisitorLink(slug: string, value: unknown) {
+export async function requestVisitorLink(slug: string, value: unknown, embedded = false) {
   mailConfig();
   const { email, action } = validate(identifyInput, value);
+  const request = embedded ? randomBytes(32).toString('base64url') : undefined;
+  const code = embedded ? String(randomInt(1e8)).padStart(8, '0') : undefined;
   const { workspace, link } = await budgetTransaction(async db => {
     const workspace = await workspaceFor(db, slug);
     const ctx: Context = { db, workspace, viewer: null, access: 'public' };
     if (action.kind === 'post') await getBoard(ctx, action.board);
     else await canonical(ctx, action.post);
     await limitCustomerMail(db, workspace.id);
-    return { workspace, link: await issue(db, 'visitor', email, workspace.id, { action }) };
+    return { workspace, link: await issue(db, 'visitor', email, workspace.id, { action, ...(embedded ? { token: request + ':' + code } : {}) }) };
   });
   // What the visitor wrote stays out of the email, so nobody can use it to send text to strangers.
-  await send(link, `Confirm your email address to ${purposes[action.kind]} on the ${workspace.name} feedback page. This link is valid for 30 minutes.`, workspace);
-  return { sent: true };
+  await send(link, `Confirm your email address to ${purposes[action.kind]} on the ${workspace.name} feedback page. ${embedded ? 'Type this code there. It works once and' : 'This link'} is valid for 30 minutes.`, workspace, code);
+  return { sent: true, request };
 }
 
 async function openLink(db: PoolClient, workspace: Workspace, token: string, lock = false) {
@@ -45,7 +57,7 @@ async function openLink(db: PoolClient, workspace: Workspace, token: string, loc
     SELECT id,email,visitor_action AS action FROM onboarding_links
     WHERE token_hash=$1 AND kind='visitor' AND workspace_id=$2 AND expires_at>now() AND used_at IS NULL AND revoked_at IS NULL
   ` + (lock ? ' FOR UPDATE' : ''), [digest(token), workspace.id]);
-  if (!link) throw new Problem(410, 'This link has expired or was already used. Go back to the page and try again.');
+  if (!link) throw new Problem(410, token.includes(':') ? 'This code is wrong or has expired. Check the email or ask for a new one.' : 'This link has expired or was already used. Go back to the page and try again.');
   return link;
 }
 
@@ -70,7 +82,7 @@ export async function findVisitor(db: PoolClient, workspace: Workspace, email: s
 }
 
 export async function inspectVisitorLink(slug: string, value: unknown) {
-  const { token } = validate(inspectInput, value);
+  const { token } = await readProof(value);
   return transaction(false, async db => {
     const workspace = await workspaceFor(db, slug);
     const { email, action } = await openLink(db, workspace, token);
@@ -104,7 +116,7 @@ async function finish(ctx: Context, action: VisitorAction): Promise<{ id?: strin
 
 /** Uses the link once, does what the visitor started and remembers them on this browser. */
 export async function confirmVisitor(req: Request, slug: string, value: unknown) {
-  const { token, name } = validate(confirmInput, value);
+  const { token, name } = await readProof(value);
   const email = await budgetTransaction(async db => {
     const link = await openLink(db, await workspaceFor(db, slug), token);
     await reserveAccountAttempt(db, 'visitor-confirm:' + token, 10);
@@ -133,7 +145,7 @@ export async function confirmVisitor(req: Request, slug: string, value: unknown)
     }
     const page = '/w/' + workspace.slug;
     const response = await startSession(db, workspace.id, req, viewer,
-      { kind: link.action.kind, path: saved.id ? page + '/post/' + saved.id : page, problem }, portalCookie, true);
+      { kind: link.action.kind, id: saved.id, path: saved.id ? page + '/post/' + saved.id : page, problem }, portalSurface(req), true);
     return { response, saved };
   });
 }

@@ -1,7 +1,7 @@
 'use client';
-import { useState } from 'react';
-import { ArrowUpRight, Check, Copy, KeyRound, Plus } from 'lucide-react';
-import { signinExample } from '../lib/echo/signin-example';
+import { useState, type FormEvent } from 'react';
+import { ArrowUpRight, Check, Copy, Globe, KeyRound, Plus } from 'lucide-react';
+import { embedExample, signinExample } from '../lib/echo/signin-example';
 import { PageHeading, PanelHeading } from './app-shell';
 import { Closing, day, Loading, Modal, NoticeBox, send, useAction, useData } from './echo-ui';
 import { Button } from './ui/button';
@@ -21,7 +21,7 @@ export function CodeSample({ name, code }: { name: string; code: string }) {
 }
 
 type Key = { id: string; created_at: string; last_used_at: string | null; creator: string | null };
-function CustomerSignin({ base, page, slug, revision }: { base: string; page: string; slug: string; revision: number }) {
+function CustomerSignin({ base, page, embed, slug, revision }: { base: string; page: string; embed: string; slug: string; revision: number }) {
   const [changes, setChanges] = useState(0);
   const { data, error, retry } = useData<{ keys: Key[]; most: number }>(base + '/customer-signin', revision + changes) ?? {};
   const [secret, setSecret] = useState<string>();
@@ -45,7 +45,7 @@ function CustomerSignin({ base, page, slug, revision }: { base: string; page: st
         <Button variant="outline" aria-label={'Revoke the secret created ' + day(key.created_at)} onClick={() => setEnding(key)}>Revoke</Button>
       </article>)}</div>}
     <details className="panel-more"><summary>Example for your developers</summary>
-      <p>Save the secret on your server as <code>FEEDBACK_SECRET</code>. Never put it in a web page or an app. Create the link when the customer clicks, because it works once and ends after 5 minutes. Set <code>email_verified</code> to true only for addresses your product has confirmed.</p>
+      <p>Save the secret on your server as <code>FEEDBACK_SECRET</code>. Never put it in a web page or an app. Create the link when the customer clicks, because it works once and ends after 5 minutes. Set <code>email_verified</code> to true only for addresses your product has confirmed. For the page on your website, use <code>feedbackLink(user, &apos;{embed}&apos;)</code> as the address of the frame.</p>
       <CodeSample name="Node.js 20 or later" code={signinExample(page, slug)} />
     </details>
     <Closing>{secret && <Modal title="Copy your secret" description="It is shown only now. Anyone who has it can take part as any of your customers." close={() => setSecret(undefined)}>
@@ -62,14 +62,39 @@ function CustomerSignin({ base, page, slug, revision }: { base: string; page: st
   </section>;
 }
 
-export function SharePage({ base, href, revision }: { base: string; href: string; revision: number }) {
-  const page = location.origin + href, slug = href.split('/').pop()!;
+function EmbedSites({ base, page, company, revision }: { base: string; page: string; company: string; revision: number }) {
+  const [changes, setChanges] = useState(0);
+  const { data, error, retry } = useData<{ sites: string[] }>(base + '/embed-sites', revision + changes) ?? {};
+  const [site, setSite] = useState('');
+  const action = useAction();
+  const save = async (address: string, allowed: boolean) => {
+    const saved = await action.run(() => send(base + '/embed-sites', { site: address, allowed }));
+    if (saved) setChanges(n => n + 1);
+    return saved;
+  };
+  return <section className="content-panel">
+    <PanelHeading title="Show it on your website" description="Only the websites listed here can show your feedback page inside theirs." />
+    <form className="copy-line" onSubmit={async (event: FormEvent) => { event.preventDefault(); if (await save(site, true)) setSite(''); }}>
+      <Input aria-label="Website address" value={site} onChange={event => setSite(event.target.value)} placeholder="https://www.example.com" autoCapitalize="none" spellCheck={false} maxLength={253} required />
+      <Button disabled={action.pending} aria-busy={action.pending}><Plus size={16} /> Add website</Button></form>
+    <NoticeBox error={error ?? action.error} retry={error ? retry : undefined} />
+    {!data ? !error && <Loading /> : data.sites.length ? <div className="settings-list">{data.sites.map(address => <article className="setting-row" key={address}>
+      <div className="setting-icon"><Globe size={20} /></div><div className="grow"><h3>{address}</h3></div>
+      <Button variant="outline" disabled={action.pending} aria-label={'Remove ' + address} onClick={() => void save(address, false)}>Remove</Button>
+    </article>)}</div> : <p className="panel-note">No websites yet. The code below stays blank until you add the one you put it on.</p>}
+    <div className="panel-more"><CodeSample name="Code for your website" code={embedExample(page, company)} /></div>
+  </section>;
+}
+
+export function SharePage({ base, href, workspace, revision }: { base: string; href: string; workspace: string; revision: number }) {
+  const page = location.origin + href, embed = page.replace('/w/', '/embed/'), slug = href.split('/').pop()!;
   return <><PageHeading title="Share" description="Bring your customers to your feedback page." />
     <div className="feedback-list">
       <section className="content-panel"><PanelHeading title="Public page" description="Link to it from your product, website or emails." />
         <div className="copy-line"><Input aria-label="Public page link" value={page} readOnly onFocus={event => event.target.select()} />
           <CopyButton text={page} label="Copy link" /><Button asChild variant="outline"><a href={href} target="_blank" rel="noreferrer">Open<ArrowUpRight size={16} /><span className="sr-only">(opens in a new tab)</span></a></Button></div>
       </section>
-      <CustomerSignin base={base} page={page} slug={slug} revision={revision} />
+      <EmbedSites base={base} page={embed} company={workspace} revision={revision} />
+      <CustomerSignin base={base} page={page} embed={embed} slug={slug} revision={revision} />
     </div></>;
 }

@@ -50,8 +50,13 @@ export async function deliverLink(to: string, subject: string, introduction: str
   {path = '/join', brand}: {path?:string;brand?:string} = {}) {
   const url = new URL(path, mailConfig().origin);
   url.hash = 'token=' + token;
+  await deliver(to, subject, accountEmail(subject, introduction, {label,url:url.href}, brand));
+}
+export const deliverCode = (to: string, subject: string, introduction: string, code: string, brand?: string) =>
+  deliver(to, subject, accountEmail('Your code', introduction, {code}, brand));
+async function deliver(to: string, subject: string, content: ReturnType<typeof accountEmail>) {
   try {
-    await sendEmail(to, subject, accountEmail(subject, introduction, {label,url:url.href}, brand));
+    await sendEmail(to, subject, content);
   } catch {
     console.error('Echo could not confirm acceptance of an account email.');
     throw new Problem(503, 'The email could not be sent. Try again.');

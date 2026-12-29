@@ -11,6 +11,7 @@ import { firstFeedback, PostList, Roadmap } from './echo-lists';
 import { PostDetail, type Detail } from './echo-post';
 import { PublicReleases } from './echo-releases';
 import { Closing, preload, Empty, Loading, NoticeBox, send, useAction, useData, type Identify, type Saved } from './echo-ui';
+import { startEmbed } from '../lib/echo/request';
 import { avatarInitials, InitialsAvatar } from './initials-avatar';
 import { PageEnter, SlideMark } from './motion';
 import { Button } from './ui/button';
@@ -19,12 +20,14 @@ import { VisitorConfirm } from './visitor-confirm';
 import { VisitorDialog } from './visitor-dialog';
 
 type Bootstrap = { workspace: Company; viewer: Viewer | null; boards: Board[]; email: boolean };
-type Portal = { base: string; href: string; viewer: Viewer | null; boards: Board[]; revision: number; refresh: () => void; identify: Identify; openAccount: () => void; confirmed: (path: string, message: string) => void };
+type Portal = { base: string; href: string; embedded: boolean; viewer: Viewer | null; boards: Board[]; revision: number; refresh: () => void; identify: Identify; openAccount: () => void; confirmed: (path: string, message: string) => void };
 const PortalContext = createContext<Portal | null>(null);
 
 /** The company's public page. It carries their name and nothing of the team app. */
-export function PortalShell({ company, children }: { company: Company; children: ReactNode }) {
-  const base = '/api/portal/' + company.slug, href = '/w/' + company.slug;
+export function PortalShell({ company, embedded = false, children }: { company: Company; embedded?: boolean; children: ReactNode }) {
+  const base = '/api/portal/' + company.slug, href = (embedded ? '/embed/' : '/w/') + company.slug;
+  // Before the first request, which already needs it.
+  useState(() => { if (embedded && typeof window !== 'undefined') startEmbed(company.slug); });
   const path = usePathname(), router = useRouter();
   const [notice, setNotice] = useState<{ path: string; message: string }>();
   const [revision, setRevision] = useState(0);
@@ -33,14 +36,14 @@ export function PortalShell({ company, children }: { company: Company; children:
   const leaving = useAction();
   const state = useData<Bootstrap>(base, revision);
   const refresh = useCallback(() => setRevision(n => n + 1), []);
-  const arrival = useCustomerLink(base, company.name, refresh);
+  const arrival = useCustomerLink(base, company.name, refresh, embedded);
   const viewer = state?.data?.viewer ?? null;
   const portal = useMemo(() => state?.data ? {
-    base, href, viewer, boards: state.data.boards, revision, refresh,
+    base, href, embedded, viewer, boards: state.data.boards, revision, refresh,
     identify: (action: VisitorAction, done: (saved: Saved) => void) => setAsking({ action, done }),
     openAccount: () => setAsking({}),
     confirmed: (to: string, message: string) => { setNotice({ path: to, message }); refresh(); router.replace(to); },
-  } : null, [base, href, viewer, state, revision, refresh, router]);
+  } : null, [base, href, embedded, viewer, state, revision, refresh, router]);
   const finished = useCallback((result: Saved) => { setAsking(undefined); refresh(); asking?.done?.(result); }, [asking, refresh]);
   const tabs = [
     { name: 'Feedback', to: href, active: path === href || path.startsWith(href + '/post/') || path.startsWith(href + '/board/'), icon: MessageCircle, data: firstFeedback(base, false) },
@@ -49,10 +52,10 @@ export function PortalShell({ company, children }: { company: Company; children:
   ];
   return <div className="echo-app">
     <a className="skip-link" href="#main-content">Skip to content</a>
-    <header className="site-header"><div className="header-inner">
-      <Link className="company" href={href} aria-label={company.name + ' feedback'}>
+    <header className={embedded ? 'site-header embed-bar' : 'site-header'}><div className="header-inner">
+      {!embedded && <Link className="company" href={href} aria-label={company.name + ' feedback'}>
         {company.logo ? <img className="company-logo" src={company.logo} alt="" /> : <span className="company-mark" aria-hidden="true">{avatarInitials(company.name)}</span>}<strong>{company.name}</strong>
-      </Link>
+      </Link>}
       <nav className="site-nav" data-slide-track="" aria-label="Main navigation"><SlideMark className="border-b-2 border-primary bg-accent" />{tabs.map(tab => <Link href={tab.to} key={tab.name} aria-current={tab.active ? 'page' : undefined}
         onPointerEnter={() => preload(tab.data)} onFocus={() => preload(tab.data)}><tab.icon size={16} />{tab.name}</Link>)}</nav>
       <div className="account-actions">{viewer && <>
@@ -64,7 +67,7 @@ export function PortalShell({ company, children }: { company: Company; children:
             <DropdownMenuLabel className="max-w-64 break-words">{viewer.name}</DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem disabled={leaving.pending} onSelect={async () => { if (await leaving.run(() => send(base + '/auth/logout'))) refresh(); }}>
-              <LogOut size={16} />Forget me on this browser</DropdownMenuItem>
+              <LogOut size={16} />{embedded ? 'Sign out' : 'Forget me on this browser'}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </>}</div>
@@ -75,7 +78,7 @@ export function PortalShell({ company, children }: { company: Company; children:
         : <PortalContext.Provider value={portal}><PageEnter page={path}>{children}</PageEnter></PortalContext.Provider>}
     </main>
     {arrival.question}
-    <Closing>{asking && state?.data && <VisitorDialog base={base} company={company} email={state.data.email} action={asking.action} close={() => setAsking(undefined)} saved={finished} />}</Closing>
+    <Closing>{asking && state?.data && <VisitorDialog embedded={embedded} leave={() => { setAsking(undefined); refresh(); }} base={base} company={company} email={state.data.email} action={asking.action} close={() => setAsking(undefined)} saved={finished} />}</Closing>
     <Closing>{inbox && viewer && <Inbox base={base} href={href} viewer={viewer} close={() => setInbox(false)} revision={revision} refresh={refresh} />}</Closing>
   </div>;
 }
@@ -101,7 +104,7 @@ export function PortalPage({ view }: { view: string[] }) {
   if (area === 'roadmap' && !id) return <Roadmap {...portal} />;
   if (area === 'changelog') return <PublicReleases key={id ?? 'changelog'} {...portal} id={id} />;
   const back = <Button asChild variant="outline"><Link href={href}>See all feedback</Link></Button>;
-  if (area === 'board' && !portal.viewer) return <Empty title="This board is not public" description="If the team invited you to it, continue with the password you chose."
+  if (area === 'board' && !portal.viewer && !portal.embedded) return <Empty title="This board is not public" description="If the team invited you to it, continue with the password you chose."
     action={<div className="inline justify-center"><Button onClick={portal.openAccount}>Continue with a password</Button>{back}</div>} />;
   return <Empty title="Page unavailable" action={back} />;
 }

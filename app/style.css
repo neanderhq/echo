@@ -296,3 +296,14 @@ dd { font-weight: 500; }
 .code-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--edge); }
 .code-sample pre { max-height: 360px; overflow: auto; padding: 16px; background: var(--muted); color: var(--foreground); font-size: 12.5px; line-height: 1.6; }
 @media (max-width: 767px) { .copy-line, .panel-note, .panel-more { padding-inline: 16px; } }
+
+/* Inside the client's website: their page already carries the name, so only the way around stays. */
+.embed-bar .header-inner, .echo-app:has(.embed-bar) .public-main { max-width: none; }
+.embed-bar .header-inner { min-height: 48px; padding-inline: 16px; }
+.embed-bar .site-nav { margin-left: 0; }
+.echo-app:has(.embed-bar) .public-main { padding: 16px 16px 24px; }
+@media (max-width: 700px) {
+  .site-header.embed-bar { margin-bottom: 0; }
+  .embed-bar .header-inner { flex-wrap: nowrap; padding-inline: 8px; }
+  .embed-bar .site-nav { position: static; flex: 1; width: auto; min-width: 0; box-shadow: none; }
+}

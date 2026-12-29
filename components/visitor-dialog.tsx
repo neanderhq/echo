@@ -12,19 +12,20 @@ import { Label } from './ui/label';
 const reasons = { vote: 'add your vote', follow: 'follow this idea', post: 'share your idea', comment: 'add your comment' };
 
 /** Asks a visitor who they are, at the moment they first take part. Their action follows by itself. */
-export function VisitorDialog({ base, company, email: mail, action: pending, close, saved }: {
-  base: string; company: Company; email: boolean; action?: VisitorAction; close: () => void; saved: (result: Saved) => void;
+export function VisitorDialog({ base, company, email: mail, action: pending, embedded, close, leave, saved }: {
+  base: string; company: Company; email: boolean; action?: VisitorAction; embedded: boolean; close: () => void; leave: () => void; saved: (result: Saved) => void;
 }) {
   // "email" confirms an address, "password" is for existing accounts and "register" is used where email is not set up.
   const first = pending ? mail ? 'email' : 'register' : 'password';
   const [mode, setMode] = useState<'email' | 'password' | 'register'>(first);
   const [sent, setSent] = useState(false);
+  const [request, setRequest] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const action = useAction();
   useEffect(() => {
-    if (!sent) return;
+    if (!sent || embedded) return;
     // The link usually opens in another tab. Notice it when the visitor comes back here.
     const look = async () => {
       if (document.visibilityState !== 'visible') return;
@@ -34,11 +35,12 @@ export function VisitorDialog({ base, company, email: mail, action: pending, clo
     document.addEventListener('visibilitychange', look);
     window.addEventListener('focus', look);
     return () => { document.removeEventListener('visibilitychange', look); window.removeEventListener('focus', look); };
-  }, [sent, base, saved]);
+  }, [sent, embedded, base, saved]);
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (mode === 'email') {
-      if (await action.run(() => send(base + '/auth/identify', { email, action: pending }))) setSent(true);
+      const result = await action.run(() => send<{ request?: string }>(base + '/auth/identify', { email, action: pending }));
+      if (result) { setRequest(result.request ?? ''); setSent(true); }
       return;
     }
     const result = await action.run(async () => {
@@ -47,6 +49,7 @@ export function VisitorDialog({ base, company, email: mail, action: pending, clo
     });
     if (result) saved(result);
   }
+  if (sent && request) return <VisitorCode base={base} email={email} request={request} close={close} leave={leave} saved={saved} again={() => setSent(false)} />;
   if (sent) return <Modal title="Check your inbox" description={`We sent a link to ${email}. Open it to ${pending ? reasons[pending.kind] : 'continue'}.`} close={close}>
     <div className="form-stack">
       <p className="plain-note inline"><MailCheck aria-hidden size={18} />The link works once and for 30 minutes.</p>
@@ -75,10 +78,43 @@ export function VisitorDialog({ base, company, email: mail, action: pending, clo
       {mode === 'password' && mail && <Button type="button" variant="link" className="justify-self-start" disabled={action.pending} onClick={() => void reset()}>Forgot password?</Button>}
       <NoticeBox error={action.error} message={action.message} />
       <div className="form-actions split">
-        {pending ? <Button type="button" variant="link" onClick={() => swap(mode === 'password' ? first : 'password')}>{mode === 'password' ? mail ? 'Use an email link' : 'I’m new here' : 'I have a password'}</Button> : <span />}
+        {pending && !embedded ? <Button type="button" variant="link" onClick={() => swap(mode === 'password' ? first : 'password')}>{mode === 'password' ? mail ? 'Use an email link' : 'I’m new here' : 'I have a password'}</Button> : <span />}
         <div className="inline"><Button type="button" variant="outline" onClick={close}>Cancel</Button>
-          <Button disabled={action.pending} aria-busy={action.pending}>{action.pending ? 'One moment…' : mode === 'email' ? 'Email me a link' : 'Continue'}</Button></div>
+          <Button disabled={action.pending} aria-busy={action.pending}>{action.pending ? 'One moment…' : mode === 'email' ? embedded ? 'Email me a code' : 'Email me a link' : 'Continue'}</Button></div>
       </div>
+    </form>
+  </Modal>;
+}
+
+/** Inside another website a link would open elsewhere, so the visitor types a code and stays where they are. */
+function VisitorCode({ base, email, request, close, leave, saved, again }: {
+  base: string; email: string; request: string; close: () => void; leave: () => void; saved: (result: Saved) => void; again: () => void;
+}) {
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [needsName, setNeedsName] = useState(false);
+  const [problem, setProblem] = useState('');
+  const action = useAction();
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const proof = { request, code: code.replace(/\D/g, '') };
+    const result = await action.run(async () => {
+      if (!needsName && (await send<{ needsName: boolean }>(base + '/auth/inspect', proof)).needsName) { setNeedsName(true); return; }
+      return send<Saved & { problem?: string }>(base + '/auth/confirm', { ...proof, ...(needsName ? { name } : {}) });
+    });
+    if (result?.problem) setProblem(result.problem);
+    else if (result) saved({ id: result.id });
+  }
+  if (problem) return <Modal title="Your email is confirmed" description="This last step did not work. Your text is still on the page." close={leave}>
+    <NoticeBox error={problem} /><div className="form-actions"><Button onClick={leave}>Back to the page</Button></div></Modal>;
+  return <Modal title="Check your inbox" description={`We sent a code to ${email}. It works for 30 minutes.`} close={close}>
+    <form className="form-stack" method="post" onSubmit={submit}>
+      <Label>Code<Input autoFocus inputMode="numeric" autoComplete="one-time-code" value={code} onChange={event => { setCode(event.target.value); setNeedsName(false); }} maxLength={12} required /></Label>
+      {needsName && <Label>Your name<Input autoFocus autoComplete="name" value={name} onChange={event => setName(event.target.value)} maxLength={80} required /></Label>}
+      {needsName && <p className="field-help">Your name appears next to ideas and comments.</p>}
+      <NoticeBox error={action.error} />
+      <div className="form-actions split"><Button type="button" variant="link" onClick={again}>Change email or resend</Button>
+        <Button disabled={action.pending} aria-busy={action.pending}>{action.pending ? 'One moment…' : 'Continue'}</Button></div>
     </form>
   </Modal>;
 }
