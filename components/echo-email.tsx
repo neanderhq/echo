@@ -16,6 +16,26 @@ export function FeedbackEmailPreference({base}:{base:string}) {
   return <PreferenceForm base={base} initial={state.data}/>;
 }
 
+/** Alerts for a team member, saved as soon as the switch moves. */
+export function TeamEmailAlerts({base,manages}:{base:string;manages:boolean}) {
+  const state=useData<Preference>(base+'/email-preference');
+  const [enabled,setEnabled]=useState<boolean>();
+  const action=useAction();
+  const on=enabled??state?.data?.enabled??false;
+  return <section className="content-panel">
+    <div className="setting-row"><div className="grow"><h2 id="email-alerts">Email alerts</h2>
+      <p id="email-alerts-help">{manages?'New posts from customers, and feedback assigned to you.':'Feedback assigned to you.'} The bell always shows them.</p></div>
+      <Switch aria-labelledby="email-alerts" aria-describedby="email-alerts-help" checked={on} disabled={!state?.data||action.pending} onCheckedChange={async next=>{
+        setEnabled(next);
+        if(!await action.run(()=>send(base+'/email-preference',{enabled:next}),next?'Email alerts are on.':'Email alerts are off.'))setEnabled(!next);
+      }}/></div>
+    {(state?.error||action.error||action.message||state?.data&&(!state.data.verified||!state.data.available))&&<div className="panel-note">
+      <NoticeBox error={state?.error||action.error} message={action.message}/>
+      {state?.data&&!state.data.verified&&<p>Your email address is not confirmed yet, so no alerts are sent. Reset your password by email to confirm it.</p>}
+      {state?.data&&!state.data.available&&<p>Email is not set up for this workspace, so no alerts are sent.</p>}</div>}
+  </section>;
+}
+
 function PreferenceForm({base,initial}:{base:string;initial:Preference}) {
   const [saved,setSaved]=useState(initial);
   const [enabled,setEnabled]=useState(initial.enabled);
@@ -99,7 +119,7 @@ export function UnsubscribeFeedback() {
   const title=result?.changed?'You’re unsubscribed':'Unsubscribe from feedback emails';
   const description=result?.changed?'Feedback emails are off. Sign-in emails and in-app notices still work.':
     result?'This link has already been used or your email settings have changed.':
-    'Stop emails about replies and status updates. You can turn them back on in Notifications.';
+    'Stop emails about replies and status updates. You can turn them back on in Notifications, or in Your account if you are on the team.';
   return <AuthFrame title={title} description={description} footer={authTagline}>
     {result?null:ready&&!token?<AuthMessage>Open the unsubscribe link from a feedback email.</AuthMessage>:<>
       {action.error&&<AuthMessage>{action.error}</AuthMessage>}

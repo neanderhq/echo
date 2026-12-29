@@ -65,6 +65,15 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
   const action = useAction();
   const state = useData<Bootstrap>(base, revision);
   const refresh = useCallback(() => setRevision(n => n + 1), []);
+  // The bell keeps up with new posts while the page stays open.
+  const [look, setLook] = useState(0);
+  useEffect(() => {
+    const again = () => { if (document.visibilityState === 'visible') setLook(n => n + 1); };
+    const timer = window.setInterval(again, 60_000);
+    document.addEventListener('visibilitychange', again);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', again); };
+  }, []);
+  const unread = useData<{ unread: number }>(state?.data?.viewer && staff(state.data.viewer.role) ? base + '/notices/unread' : null, revision + look)?.data?.unread ?? 0;
   const nameRecord = useCallback((title: string) => setRecord({ path, title }), [path]);
   const viewer = state?.data?.viewer;
   const team = useMemo(() => state?.data && viewer ? {
@@ -95,7 +104,8 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
         }}
         current={section?.href ?? ''} crumbs={crumbs}
         headerEnd={<div className="team-header-end">
-          <button type="button" data-side-icon="" aria-label="Notifications" onClick={() => setInbox(true)}><Bell aria-hidden="true" /></button>
+          <button type="button" data-side-icon="" className="bell" aria-label="Notifications" aria-describedby="unread-notices" onClick={() => setInbox(true)}><Bell aria-hidden="true" />{unread > 0 && <span aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}</button>
+          <span id="unread-notices" className="sr-only">{unread ? unread + ' unread' : 'No unread notifications'}</span>
           <Button asChild variant="outline" className="public-page-link"><a href={href} target="_blank" rel="noreferrer">
             <span>Public page</span><ArrowUpRight aria-hidden="true" /><span className="sr-only">(opens in a new tab)</span></a></Button>
         </div>}>

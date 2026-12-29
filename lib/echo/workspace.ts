@@ -342,6 +342,20 @@ export async function notices(ctx:Context,id?:string) {
   await ctx.db.query('UPDATE notifications SET read_at=coalesce(read_at,now()) WHERE id=$1 AND account_id=$2',[id,viewer.id]);
   return {id};
 }
+/** What the bell shows. Comments on one post count once, as in the list. */
+export async function unreadNotices(ctx:Context) {
+  requireUser(ctx);
+  return (await one<{unread:number}>(ctx.db,`
+    SELECT count(DISTINCT CASE WHEN n.event='comment' THEN p.id ELSE n.id END)::int AS unread FROM notifications n
+    JOIN posts original ON original.id=n.post_id JOIN posts p ON p.id=coalesce(original.merged_into,original.id)
+    JOIN boards b ON b.id=p.board_id
+    WHERE n.workspace_id=$1 AND n.account_id=$2 AND n.read_at IS NULL AND ${boardAccess} AND NOT p.archived AND NOT b.archived
+  `,visibility(ctx)))!;
+}
+export async function readNotices(ctx:Context) {
+  await ctx.db.query('UPDATE notifications SET read_at=now() WHERE workspace_id=$1 AND account_id=$2 AND read_at IS NULL',[ctx.workspace.id,requireUser(ctx).id]);
+  return {read:true};
+}
 export async function activity(ctx:Context,params:URLSearchParams) {
   insist(manager(requireUser(ctx).role));
   const {page}=validate(z.object({page:z.coerce.number().int().min(1).max(10000).default(1)}),Object.fromEntries(params));

@@ -29,15 +29,18 @@ function deliverAfterwards() {
   });
 }
 
-export function deliverQueued(result: { emailQueued?: unknown }) {
-  if (Number(result.emailQueued) > 0) deliverAfterwards();
+export function deliverQueued(result: { emailQueued?: unknown; alertsQueued?: unknown }) {
+  if (Number(result.emailQueued) > 0 || Number(result.alertsQueued) > 0) deliverAfterwards();
 }
 
 /** Sends a result, and starts delivery when it queued feedback email. */
 export function answer(result: object | undefined) {
   if (result instanceof Response) return result;
-  if (result && 'emailQueued' in result) deliverQueued(result);
-  return Response.json(result, { headers: resultHeaders });
+  if (!result) return Response.json(result, { headers: resultHeaders });
+  // How many of the team are told stays with the team.
+  const { alertsQueued, ...shown } = result as { alertsQueued?: unknown; emailQueued?: unknown };
+  deliverQueued({ alertsQueued, emailQueued: shown.emailQueued });
+  return Response.json(Array.isArray(result) ? result : shown, { headers: resultHeaders });
 }
 
 export function problem(error: unknown) {

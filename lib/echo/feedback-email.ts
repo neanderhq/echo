@@ -6,7 +6,8 @@ import { emailHtml } from './email-content';
 import { manager, statusNames, type Status, type StatusEmailOutcome } from './model';
 import { effectiveVotes } from './feedback-read';
 
-type Event = 'announcement' | 'reply' | 'status';
+type Event = 'announcement' | 'reply' | 'status' | 'post' | 'assignment';
+const forTeam = (event: Event) => event === 'post' || event === 'assignment';
 type Job = {
   id: string; workspace_id: string; recipient_id: string; post_id: string; actor_id: string;
   event: Event; comment_id: string | null; status: Status | null; unsubscribe_key: string;
@@ -31,13 +32,16 @@ function recipientQuery(accountFilter: string) {
     LEFT JOIN comments parent ON parent.id=c.parent_id
     LEFT JOIN posts comment_post ON comment_post.id=c.post_id
     WHERE p.workspace_id=$1 AND p.id=$2 AND NOT p.archived AND NOT b.archived AND p.merged_into IS NULL
-      AND m.account_id<>$4 AND m.active AND actor.active AND m.role='customer'
+      AND m.account_id<>$4 AND m.active AND actor.active
+      AND CASE WHEN $3 IN ('post','assignment') THEN m.role<>'customer' ELSE m.role='customer' END
       AND a.email_verified_at IS NOT NULL AND m.feedback_email_enabled
-      AND (b.audience='public' OR (b.audience='custom' AND EXISTS(
+      AND (b.audience='public' OR m.role<>'customer' OR (b.audience='custom' AND EXISTS(
         SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=m.account_id)))
-      AND ($3='status' OR (NOT c.internal AND c.removed_at IS NULL AND c.author_id=$4 AND NOT comment_post.archived
+      AND ($3 IN ('status','post','assignment') OR (NOT c.internal AND c.removed_at IS NULL AND c.author_id=$4 AND NOT comment_post.archived
         AND (comment_post.id=p.id OR comment_post.merged_into=p.id)))
       AND CASE $3
+        WHEN 'post' THEN actor.role='customer' AND m.role IN ('admin','manager')
+        WHEN 'assignment' THEN actor.role<>'customer' AND p.owner_id=m.account_id
         WHEN 'reply' THEN NOT parent.internal AND parent.author_id=m.account_id
         WHEN 'status' THEN actor.role IN ('admin','manager') AND EXISTS(
           SELECT 1 FROM (${effectiveVotes}) voters WHERE voters.account_id=m.account_id) AND NOT ${quietVote}
@@ -96,13 +100,19 @@ export async function enqueueFeedbackEmail(ctx: Context, post: string, event: Ev
   return {emailQueued,emailOutcome};
 }
 
+/** Emails the team, unless many posts arrived in the last hour. The app still shows each one. */
+export async function alertTeam(ctx: Context, post: string, event: 'post' | 'assignment', key: string) {
+  if (event === 'post' && (await one<{ posts: number }>(ctx.db, `SELECT count(DISTINCT post_id)::int AS posts FROM feedback_emails
+    WHERE workspace_id=$1 AND event='post' AND created_at>statement_timestamp()-interval '1 hour'`, [ctx.workspace.id]))!.posts >= 20) return 0;
+  return (await enqueueFeedbackEmail(ctx, post, event, key, {})).emailQueued;
+}
+
 function available() {
   try { mailConfig(); return true; }
   catch { return false; }
 }
 export async function emailPreference(ctx:Context, value?:unknown) {
   const user = requireUser(ctx);
-  insist(user.role==='customer');
   const enabled = value === undefined ? undefined : validate(z.object({enabled:z.boolean()}).strict(),value).enabled;
   const row = await one<{enabled:boolean;verified:boolean}>(ctx.db, enabled===undefined ? `
     SELECT m.feedback_email_enabled enabled,a.email_verified_at IS NOT NULL verified
@@ -191,11 +201,11 @@ async function deliver(job:Job, origin:string) {
       return;
     }
 
-    const url = new URL('/w/'+workspace.slug+'/post/'+job.post_id,origin);
+    const url = new URL('/w/'+workspace.slug+(forTeam(job.event)?'/staff':'')+'/post/'+job.post_id,origin);
     const unsubscribe = new URL('/email/unsubscribe',origin);
     unsubscribe.hash = 'token='+job.unsubscribe_key;
-    const subject = job.event==='status'?'Feedback status changed':job.event==='reply'?'New reply to your comment':'Your feedback has a new update';
-    const action = person.audience!=='public' ? 'There is an update to a request you can access.' :
+    const subject = job.event==='post'?'New feedback from a customer':job.event==='assignment'?'Feedback was assigned to you':job.event==='status'?'Feedback status changed':job.event==='reply'?'New reply to your comment':'Your feedback has a new update';
+    const action = job.event==='post' ? 'A customer shared a new idea.' : job.event==='assignment' ? 'You are now the owner of this feedback.' : person.audience!=='public' ? 'There is an update to a request you can access.' :
       job.status ? 'The request moved to '+statusNames[job.status]+'.' :
       job.event==='reply' ? 'Someone replied to your comment.' : 'The team posted an update.';
     const title = person.audience==='public' ? person.title : '';

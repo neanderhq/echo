@@ -18,7 +18,7 @@ import { logoAddress, saveLogo } from '../../../../../lib/echo/logo';
 import { cancelInvitation, invite, pendingInvitations } from '../../../../../lib/echo/onboarding';
 import { manager,staff } from '../../../../../lib/echo/model';
 import { customerContent,deletePost,eraseCustomer } from '../../../../../lib/echo/removal';
-import { activity,archiveBoard,boardGrants,changeBoard,changeCategory,orderBoards,editMember,memberOptions,members,notices,publishRelease,releases,saveBoard,saveRelease } from '../../../../../lib/echo/workspace';
+import { activity,archiveBoard,boardGrants,changeBoard,changeCategory,orderBoards,readNotices,unreadNotices,editMember,memberOptions,members,notices,publishRelease,releases,saveBoard,saveRelease } from '../../../../../lib/echo/workspace';
 
 type Params={ params:Promise<{workspace:string;resource?:string[]}> };
 async function read(ctx:Context,parts:string[],query:URLSearchParams) {
@@ -50,6 +50,7 @@ async function read(ctx:Context,parts:string[],query:URLSearchParams) {
   if(resource==='members' && id && action==='content') return customerContent(ctx,id);
   if(resource==='members' && !id) return members(ctx,query);
   if(resource==='files' && id && !action) return file(ctx,id,false);
+  if(resource==='notices' && id==='unread' && !action) return unreadNotices(ctx);
   if(resource==='notices' && !id) return notices(ctx);
   if(resource==='email-preference' && !id) return emailPreference(ctx);
   if(resource==='activity' && !id) return activity(ctx,query);
@@ -107,6 +108,7 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
     if(id && action==='publication') return publishRelease(ctx,id,value);
   }
   if(resource==='invitations' && req.method==='POST' && id && action==='cancel' && !child) return cancelInvitation(ctx,id);
+  if(resource==='notices' && req.method==='POST' && id==='read' && !action) return readNotices(ctx);
   if(resource==='notices' && req.method==='POST' && id && !action) return notices(ctx,id);
   if(resource==='posts' && req.method==='DELETE' && id && !action) return deletePost(ctx,id);
   if(resource==='posts' && req.method==='DELETE' && id && action==='comments' && child) return removeComment(ctx,id,child);
@@ -159,7 +161,7 @@ async function handle(req:Request,params:Params,mutate:boolean) {
     const preferenceChange=resource==='email-preference' && !id;
     const commentRemoval=req.method==='DELETE' && resource==='posts';
     const changesFeedbackEligibility=commentRemoval || (req.method==='POST' && parts.length<=3 && Boolean(boardAccessChange || postEligibilityChange || preferenceChange));
-    const requiredRole=boardAccessChange?'admin':preferenceChange?'customer':undefined;
+    const requiredRole=boardAccessChange?'admin':undefined;
     const result=await transaction(mutate,async db=>{
       const ctx=mutate && !uploadId
         ? await protectedWriteContext(db,workspace,req,{

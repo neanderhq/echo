@@ -105,7 +105,7 @@ async function createVisitor(db: PoolClient, email: string, name: string | undef
     'INSERT INTO accounts(email,name,email_verified_at) VALUES ($1,$2,now()) RETURNING id,name', [email, label]))!;
 }
 
-async function finish(ctx: Context, action: VisitorAction): Promise<{ id?: string; emailQueued?: number }> {
+async function finish(ctx: Context, action: VisitorAction): Promise<{ id?: string; emailQueued?: number; alertsQueued?: number }> {
   const { kind, ...input } = action;
   if (kind === 'post') return createPost(ctx, input);
   const { post, ...details } = input as Exclude<VisitorAction, { kind: 'post' }>;

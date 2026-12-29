@@ -160,7 +160,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     sql("UPDATE accounts SET email_verified_at=NULL WHERE id='"+accountIds.legacy+"'");
     await api(outsider,'/email-preference',{enabled:false},401);
     await api(voter,'/email-delivery',undefined,404);
-    await api(admin,'/email-preference',undefined,403);
+    assert.equal((await api(admin,'/email-preference')).enabled,true);
     assert.equal((await fetch(origin+'/api/email/dispatch',{method:'POST'})).status,404);
     assert.equal((await fetch(origin+'/api/email/dispatch',{method:'POST',headers:{Authorization:'Bearer invalid'}})).status,404);
     for(let i=0;i<20;i++){
@@ -377,7 +377,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     const {viewer: promotedVoter}=await api(voter,'/auth/login',{email:email('voter'),password});
     assert.equal(promotedVoter.id,accountIds.voter);
     assert.equal(promotedVoter.role,'contributor');
-    await api(voter,'/email-preference',undefined,403);
+    assert.equal(typeof (await api(voter,'/email-preference')).enabled,'boolean');
     assert.equal((await foreignApi(voterElsewhere,'/email-preference')).enabled,true);
     check('email-privacy');
     check('feedback email rechecks committed preference and access revocation before sending');

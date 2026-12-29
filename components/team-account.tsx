@@ -1,6 +1,7 @@
 'use client';
 import { useState, type FormEvent } from 'react';
-import type { Viewer } from '../lib/echo/model';
+import { manager, type Viewer } from '../lib/echo/model';
+import { TeamEmailAlerts } from './echo-email';
 import { PageHeading, PanelHeading } from './app-shell';
 import { Closing, Modal, NoticeBox, send, useAction, useOpenForm } from './echo-ui';
 import { SecretInput } from './secret-input';
@@ -46,6 +47,7 @@ export function AccountPage({ base, viewer, refresh }: { base: string; viewer: V
           <div className="form-actions"><Button disabled={action.pending || !name.trim() || name.trim() === viewer.name} aria-busy={action.pending}>Save name</Button></div>
         </form>
       </section>
+      <TeamEmailAlerts base={base} manages={manager(viewer.role)} />
       <section className="content-panel"><PanelHeading title="Password" description="Change it if someone else may know it.">
         <Button variant="outline" onClick={() => { setChanged(false); setChanging(true); }}>Change password</Button></PanelHeading>
         {changed && <div className="panel-note" role="status">Password changed. Your other devices are signed out.</div>}

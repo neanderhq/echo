@@ -340,3 +340,6 @@ dd { font-weight: 500; }
 .category-list li > span { min-width: 0; overflow-wrap: anywhere; }
 .category-list li > form { flex: 1; min-width: 0; }
 .category-list small { color: var(--muted-foreground); white-space: nowrap; }
+
+.bell { position: relative; }
+.bell > span { position: absolute; top: 2px; left: 50%; min-width: 16px; height: 16px; padding-inline: 4px; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; pointer-events: none; }

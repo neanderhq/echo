@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { absent,audit,current,insist,one,Problem,requireUser,uuid,validate,version,word,type Context } from './db';
 import { canonical,getBoard,openBoard,postRecord,type PostRecord } from './feedback-read';
-import { countStatusEmailRecipients,enqueueFeedbackEmail } from './feedback-email';
+import { alertTeam,countStatusEmailRecipients,enqueueFeedbackEmail } from './feedback-email';
 import { priorities,staff,manager,statuses,type VisitorAction } from './model';
 
 async function categoryOn(ctx: Context, board: string, category: string | null) {
@@ -10,7 +10,7 @@ async function categoryOn(ctx: Context, board: string, category: string | null) 
     throw new Problem(400,'Choose a category from this board.');
   }
 }
-type Event = 'status'|'comment'|'assignment';
+type Event = 'status'|'comment'|'assignment'|'post';
 async function notify(ctx: Context, post: string, event: Event, recipient: string | null = null) {
   // Workspace writes serialize this replacement with merges and Mark read.
   // A fresh ID keeps acknowledgments for the superseded notice harmless.
@@ -23,7 +23,7 @@ async function notify(ctx: Context, post: string, event: Event, recipient: strin
       WHERE original.id=$2 AND p.workspace_id=$1 AND m.active AND m.account_id<>$3
         AND (b.audience='public' OR m.role<>'customer' OR
             (b.audience='custom' AND EXISTS(SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=m.account_id)))
-        AND CASE WHEN $4='assignment' THEN m.account_id=$5
+        AND CASE WHEN $4='assignment' THEN m.account_id=$5 WHEN $4='post' THEN m.role<>'customer'
           ELSE EXISTS(SELECT 1 FROM follows f JOIN posts related ON related.id=f.post_id
             WHERE (related.id=p.id OR related.merged_into=p.id) AND f.account_id=m.account_id) END
     )
@@ -80,7 +80,9 @@ export async function createPost(ctx: Context, value: unknown) {
   await ctx.db.query('INSERT INTO follows VALUES($1,$2)',[post.id,user.id]);
   await ctx.db.query('INSERT INTO post_requests VALUES($1,$2,$3,$4,$5)',[ctx.workspace.id,user.id,input.key,fingerprint,post.id]);
   if (staff(user.role)) await audit(ctx,'Created feedback',post.id);
-  return {id:post.id,replayed:false};
+  if (user.role!=='customer') return {id:post.id,replayed:false};
+  await notify(ctx,post.id,'post');
+  return {id:post.id,replayed:false,alertsQueued:await alertTeam(ctx,post.id,'post','new')};
 }
 const desired = z.object({active:z.boolean()}).strict();
 export async function feedbackPreference(ctx: Context,id:string,kind:'vote'|'follow',value:unknown) {
@@ -217,9 +219,13 @@ export async function triage(ctx:Context,id:string,value:unknown) {
   if(statusChanged) await notify(ctx,post.id,'status');
   const email=statusChanged && input.notifyCustomers ?
     await enqueueFeedbackEmail(ctx,post.id,'status',String(post.version+1),{status:input.status}) : {emailQueued:0};
-  if(input.owner && post.owner_id!==input.owner) await notify(ctx,post.id,'assignment',input.owner);
+  let alertsQueued=0;
+  if(input.owner && post.owner_id!==input.owner) {
+    await notify(ctx,post.id,'assignment',input.owner);
+    alertsQueued=await alertTeam(ctx,post.id,'assignment',String(post.version+1));
+  }
   await audit(ctx,'Updated feedback triage',post.id);
-  return {id:post.id,...email};
+  return {id:post.id,...email,alertsQueued};
 }
 
 const mergeInput=z.object({target:uuid,version,targetVersion:version}).strict();
