@@ -232,7 +232,7 @@ function EraseCustomer({m,base,refresh,close}:{m:Member;base:string;refresh:()=>
   const [email,setEmail]=useState('');
   const action=useAction();
   const {data,error,retry}=useData<{posts:number;comments:number;files:number;votes:number}>(base+'/members/'+m.id+'/content')??{};
-  return <Modal drawer title="Delete customer data" description={m.name+' · '+address} close={close}>
+  return <Modal title="Delete customer data" description={m.name+' · '+address} close={close}>
     <form className="form-stack" onSubmit={async (e:FormEvent)=>{e.preventDefault();if(await action.run(()=>send(base+'/members/'+m.id+'/erase',{email,content}))){refresh();close();}}}>
       {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:<>
         <p>{amount(data.posts,'post')}, {amount(data.comments,'comment')}, {amount(data.votes,'vote')} and {amount(data.files,'file')}.</p>
@@ -297,7 +297,7 @@ export function ActivityPage({base,revision}:{base:string;revision:number}){
   return <><PageHeading title="Activity" description="Changes your team made in this workspace."/>
   {error?<NoticeBox error={error} retry={retry}/>:!data?<section className="content-panel"><Loading/></section>:data.activity.length?<><ListTable label="Activity" columns={['Change',{label:'Who',wide:true},{label:'Date',wide:true}]}>{data.activity.map(entry=><Row key={entry.id}>
    <MainCell title={earlierNames[entry.action]??entry.action} note={<span className="phone-only">{entry.actor} · <When at={entry.at}/></span>}/>
-   <Cell wide><span className="person"><InitialsAvatar name={entry.actor} size="tiny"/>{entry.actor}</span></Cell><Cell wide><When at={entry.at}/></Cell></Row>)}</ListTable>
+   <Cell wide><span className="person"><InitialsAvatar id={entry.actor_id} name={entry.actor} size="tiny"/>{entry.actor}</span></Cell><Cell wide><When at={entry.at}/></Cell></Row>)}</ListTable>
    <div className="list-end"><ListCount total={data.total} one="change" many="changes"/><PageNav page={page} size={data.pageSize} total={data.total} change={setPage}/></div></>:<section className="content-panel"><Empty icon={<ActivityIcon size={18}/>} title="No changes yet" description="What your team changes is listed here."/></section>}
   </>;
 }

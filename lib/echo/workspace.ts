@@ -360,7 +360,7 @@ export async function activity(ctx:Context,params:URLSearchParams) {
   insist(manager(requireUser(ctx).role));
   const {page}=validate(z.object({page:z.coerce.number().int().min(1).max(10000).default(1)}),Object.fromEntries(params));
   const rows=(await ctx.db.query<Activity>(`
-    SELECT ledger.id,a.name actor,ledger.action,ledger.at,ledger.subject_id FROM activity ledger JOIN accounts a ON a.id=ledger.actor_id
+    SELECT ledger.id,a.name actor,a.id actor_id,ledger.action,ledger.at,ledger.subject_id FROM activity ledger JOIN accounts a ON a.id=ledger.actor_id
     WHERE ledger.workspace_id=$1 ORDER BY ledger.at DESC,ledger.id LIMIT 30 OFFSET $2
   `,[ctx.workspace.id,(page-1)*30])).rows;
   const total=await one<{total:number}>(ctx.db,'SELECT count(*)::int total FROM activity WHERE workspace_id=$1',[ctx.workspace.id]);

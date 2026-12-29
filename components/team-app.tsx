@@ -59,6 +59,11 @@ function loadAhead(href: string) {
   };
   if (first[page]) preload(first[page]);
 }
+/** On a phone the settings menu scrolls sideways, so the open page is brought into view. */
+function showCurrent(nav: HTMLElement | null) {
+  const link = nav?.querySelector<HTMLElement>('[aria-current]');
+  if (nav && link && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = link.offsetLeft - (nav.clientWidth - link.offsetWidth) / 2;
+}
 function TeamLink(props: ComponentProps<typeof Link>) {
   const ahead = () => loadAhead(String(props.href));
   // Loaded in advance, so a click shows the next page without waiting for the server.
@@ -123,7 +128,7 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
         </div>}>
         <PageEnter page={inSettings ? home + '/settings' : path}><NoticeBox error={action.error} />
           {inSettings ? <div className="settings-layout">
-            <nav aria-label="Settings" data-stick="" className="settings-nav">{pages.settings.map(({ caption, items }) => <div key={caption} role="group" aria-label={caption}><p>{caption}</p>
+            <nav ref={showCurrent} aria-label="Settings" data-stick="" className="settings-nav">{pages.settings.map(({ caption, items }) => <div key={caption} role="group" aria-label={caption}><p>{caption}</p>
               {items.map(({ label, href: to, icon: Glyph }) => <TeamLink key={to} href={to} aria-current={to === path ? 'page' : undefined}><Glyph aria-hidden="true" />{label}</TeamLink>)}</div>)}</nav>
             <div className="settings-page"><PageEnter page={path}>{children}</PageEnter></div>
           </div> : children}</PageEnter>
