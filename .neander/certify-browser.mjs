@@ -8,7 +8,7 @@ export async function candidateReviewJourney(page, check, { workspace, prefix, r
   const root = '/w/' + workspace;
   await page.goto(root + '/staff/prioritization');
   await page.getByLabel('Search ideas').fill(prefix);
-  const candidates = page.getByRole('table', { name: 'Ideas by score' });
+  const candidates = page.getByRole('region', { name: 'Ideas by score' });
   const row = title => candidates.getByRole('row').filter({ has: page.getByRole('link', { name: title, exact: true }) });
   // A phone hides some columns and shows the rank under the title, so a row is read as a whole.
   const ranked = (item, rank) => item.filter({ has: page.locator('td:first-child', { hasText: new RegExp('^' + rank + '$') }) }).waitFor();
@@ -68,7 +68,7 @@ export async function candidateReviewJourney(page, check, { workspace, prefix, r
     await page.getByRole('button', { name: 'Edit details' }).click();
     await form.getByRole('combobox', { name: 'Status' }).click();
     await page.getByRole('option', { name: 'Planned', exact: true }).click();
-    const count = form.getByText('2 eligible voters.', { exact: true });
+    const count = form.getByText('2 people get an email.', { exact: true });
     await count.waitFor();
     ok('merged-status-email-preview-counts-only-eligible-voters', await count.isVisible());
     await form.getByRole('button', { name: 'Cancel' }).click();
