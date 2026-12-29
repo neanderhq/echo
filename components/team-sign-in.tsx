@@ -1,11 +1,12 @@
 'use client';
 import Link from 'next/link';
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { AuthFrame, AuthMessage, PasswordField } from './auth';
 import { authTagline, send, useAction } from './echo-ui';
 
 type Answer = { path?: string; workspaces?: { slug: string; name: string }[] };
 
+const never = () => () => {};
 /** The team's way in: the homepage, and any team address opened while signed out. */
 export function TeamSignIn({ workspace, workspaceName, email: mail, onSignedIn }: {
   workspace?: string; workspaceName?: string; email: boolean; onSignedIn?: () => void;
@@ -14,6 +15,8 @@ export function TeamSignIn({ workspace, workspaceName, email: mail, onSignedIn }
   const [password, setPassword] = useState('');
   const [choices, setChoices] = useState<{ slug: string; name: string }[]>();
   const [notice, setNotice] = useState('');
+  // Until the page can handle the click, the button waits and typed text stays.
+  const ready = useSyncExternalStore(never, () => true, () => false);
   const field = useRef<HTMLInputElement>(null);
   const action = useAction();
   async function signIn(chosen = workspace) {
@@ -68,7 +71,7 @@ export function TeamSignIn({ workspace, workspaceName, email: mail, onSignedIn }
         </PasswordField>
         {action.error && <AuthMessage>{action.error}</AuthMessage>}
         {notice && <AuthMessage kind="notice">{notice}</AuthMessage>}
-        <button type="submit" data-action="primary" disabled={action.pending} aria-busy={action.pending}>{action.pending ? 'Signing in…' : 'Sign in'}</button>
+        <button type="submit" data-action="primary" disabled={action.pending || !ready} aria-busy={action.pending}>{action.pending ? 'Signing in…' : 'Sign in'}</button>
       </form>
     </AuthFrame>
   );

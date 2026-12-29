@@ -53,7 +53,8 @@ function loadAhead(href: string) {
 }
 function TeamLink(props: ComponentProps<typeof Link>) {
   const ahead = () => loadAhead(String(props.href));
-  return <Link {...props} onPointerEnter={ahead} onFocus={ahead} />;
+  // Loaded in advance, so a click shows the next page without waiting for the server.
+  return <Link {...props} prefetch onPointerEnter={ahead} onFocus={ahead} />;
 }
 
 export function TeamApp({ slug, children }: { slug: string; children: ReactNode }) {

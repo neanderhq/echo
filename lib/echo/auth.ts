@@ -151,7 +151,7 @@ export async function authenticate(ctx: Context, req: Request, operation: string
     if (attempt && attempt.attempts > 8) return Response.json({ error: 'Sign-in is temporarily limited. Try again in 15 minutes.' }, { status: 429 });
     const account=await uniquePasswordAccount(db,workspace.id,input.email,input.password,true);
     if (!account) {
-      return Response.json({ error: 'The email or password did not match an active account.' }, { status: 401 });
+      return Response.json({ error: 'The email or password did not match an active account. Check both and try again.' }, { status: 401 });
     }
     if (account.pending_signin) await activateMembership(db, workspace.id, account.id);
     if (account.sharedPasswordBudget) {

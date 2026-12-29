@@ -37,7 +37,7 @@ export async function teamLogin(req: Request, value: unknown) {
     }
     if (!matches.length) {
       if (customer) throw new Problem(403, 'This account is for sharing feedback. Use it on the company’s feedback page.');
-      throw new Problem(401, 'The email or password did not match a team account.');
+      throw new Problem(401, 'The email or password did not match a team account. Check both and try again.');
     }
     if (matches.length > 1) {
       return Response.json({ workspaces: matches.map(({ workspace: { slug, name } }) => ({ slug, name })).sort((a, b) => a.name.localeCompare(b.name)) },
