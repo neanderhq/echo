@@ -62,7 +62,7 @@ export function VisitorDialog({ base, company, email: mail, action: pending, emb
   </Modal>;
   async function reset() {
     if (!email) return action.setError('Enter your email address first.');
-    await action.run(() => send('/api/onboarding/reset', { email, workspace: company.slug }), 'If you have a password here, a link to choose a new one is on its way.');
+    await action.run(() => send('/api/onboarding/reset', { email, workspace: company.slug }), 'If you take part here with this address, a link to choose a password is on its way.');
   }
   const swap = (next: typeof mode) => { action.setError(''); setMode(next); };
   return <Modal title={pending ? 'Before we ' + reasons[pending.kind] : 'Welcome back'}

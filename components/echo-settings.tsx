@@ -107,6 +107,7 @@ function Grants({board,base,revision,refresh,close}:{board:Board;base:string;rev
     {team?.data&&<><Choice label="Customer" value={account} onValueChange={next=>setAccount(next)}><ChoiceItem value="">Select a customer</ChoiceItem>
       {team.data.members.filter(m=>m.active&&!grantList?.data?.some(p=>p.id===m.id)).map(m=><ChoiceItem key={m.id} value={m.id}>{m.name} · {m.email}</ChoiceItem>)}</Choice>
       <PageNav page={page} size={team.data.pageSize} total={team.data.total} change={p=>{setPage(p);setAccount('');}}/></>}
+    <p className="field-help">They open this board with a password. Customers who only confirmed their email can set one with “Forgot password?” on the board’s page.</p>
     <NoticeBox error={action.error||grantList?.error||team?.error} message={action.message}/>
     <div className="form-actions"><Button variant="outline" onClick={close}>Done</Button><Button disabled={!account||action.pending} onClick={()=>change(account,true)}>Grant access</Button></div>
   </div></Modal>;

@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AuthFrame, AuthMessage, PasswordField } from './auth';
-import { authTagline, RequestProblem, send, useAction } from './echo-ui';
+import { authTagline, RequestProblem, send, useAction, useNewLink } from './echo-ui';
 import { Shimmer } from './motion';
 
 type LinkDetails = {
@@ -52,6 +52,7 @@ function words(details:LinkDetails) {
 }
 
 export function CompleteSetup() {
+  useNewLink();
   const token=useRef('');
   const [retry,setRetry]=useState(0);
   const [state,setState]=useState<{details?:LinkDetails;error?:string;canRetry?:boolean}>();

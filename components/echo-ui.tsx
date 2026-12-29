@@ -115,6 +115,14 @@ export function Loading(){
 export function Empty({title,description,action}:{title:string;description?:string;action?:ReactNode}){
   return <div className="empty"><span className="empty-mark" aria-hidden><Inbox size={18}/></span><h2>{title}</h2>{description&&<p>{description}</p>}{action}</div>;
 }
+/** A second email link opened in the same tab changes only the end of the address, so the page starts again with it. */
+export function useNewLink(){
+  useEffect(()=>{
+    const open=()=>{if(new URLSearchParams(location.hash.slice(1)).has('token'))location.reload();};
+    addEventListener('hashchange',open);
+    return ()=>removeEventListener('hashchange',open);
+  },[]);
+}
 export const authTagline='Give customer feedback a home.';
 const ClosingContext=createContext(false);
 /** Holds a dialog in place while it closes, so it leaves with its motion. Put `{open&&<SomeDialog/>}` inside. */

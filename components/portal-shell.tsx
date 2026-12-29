@@ -19,8 +19,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { VisitorConfirm } from './visitor-confirm';
 import { VisitorDialog } from './visitor-dialog';
 
-type Bootstrap = { workspace: Company; viewer: Viewer | null; boards: Board[]; email: boolean };
-type Portal = { base: string; href: string; embedded: boolean; viewer: Viewer | null; boards: Board[]; revision: number; refresh: () => void; identify: Identify; openAccount: () => void; confirmed: (path: string, message: string) => void };
+type Bootstrap = { workspace: Company; viewer: Viewer | null; boards: Board[]; email: boolean; withoutPassword: boolean };
+type Portal = { base: string; href: string; embedded: boolean; /** Here by confirming an email. Invited boards need a password. */ withoutPassword: boolean; viewer: Viewer | null; boards: Board[]; revision: number; refresh: () => void; identify: Identify; openAccount: () => void; confirmed: (path: string, message: string) => void };
 const PortalContext = createContext<Portal | null>(null);
 
 /** The company's public page. It carries their name and nothing of the team app. */
@@ -39,7 +39,7 @@ export function PortalShell({ company, embedded = false, children }: { company: 
   const arrival = useCustomerLink(base, company.name, refresh, embedded);
   const viewer = state?.data?.viewer ?? null;
   const portal = useMemo(() => state?.data ? {
-    base, href, embedded, viewer, boards: state.data.boards, revision, refresh,
+    base, href, embedded, viewer, boards: state.data.boards, withoutPassword: state.data.withoutPassword, revision, refresh,
     identify: (action: VisitorAction, done: (saved: Saved) => void) => setAsking({ action, done }),
     openAccount: () => setAsking({}),
     confirmed: (to: string, message: string) => { setNotice({ path: to, message }); refresh(); router.replace(to); },
@@ -104,7 +104,7 @@ export function PortalPage({ view }: { view: string[] }) {
   if (area === 'roadmap' && !id) return <Roadmap {...portal} />;
   if (area === 'changelog') return <PublicReleases key={id ?? 'changelog'} {...portal} id={id} />;
   const back = <Button asChild variant="outline"><Link href={href}>See all feedback</Link></Button>;
-  if (area === 'board' && !portal.viewer && !portal.embedded) return <Empty title="This board is not public" description="If the team invited you to it, continue with the password you chose."
+  if (area === 'board' && (!portal.viewer || portal.withoutPassword) && !portal.embedded) return <Empty title="This board is not public" description="If the team invited you to it, continue with your password. If you have none yet, choose “Forgot password?” there to set one."
     action={<div className="inline justify-center"><Button onClick={portal.openAccount}>Continue with a password</Button>{back}</div>} />;
   return <Empty title="Page unavailable" action={back} />;
 }

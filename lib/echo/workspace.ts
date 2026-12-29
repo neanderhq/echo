@@ -165,7 +165,7 @@ async function requireAdministratorSignIn(ctx:Context,password?:string,attemptAc
   const admin = requireUser(ctx);
   const credential = await one<{email:string}>(ctx.db,`SELECT a.email FROM accounts a JOIN memberships m ON m.account_id=a.id
     WHERE a.id=$1 AND m.workspace_id=$2 AND m.active AND m.role='admin' AND m.onboarding_replaced_at IS NULL`,[admin.id,workspaceId]);
-  if (!credential) throw new Problem(409,'Ask another administrator to make this change and confirm their sign-in.');
+  if (!credential) throw new Problem(409,'This workspace needs an administrator who can sign in. Make someone else an administrator first.');
   if (!password||attemptAccountId!==admin.id) throw new Problem(428,'Confirm your password to keep an administrator who can sign in.');
   const account = await uniquePasswordAccount(ctx.db,workspaceId,mailboxAddress(workspaceId,credential.email),password);
   if (account?.id!==admin.id) throw new Problem(409,'Neander Customer Feedback could not confirm that you can sign in after this change. Check your password or reset it.');

@@ -18,7 +18,7 @@ export async function readPortal(ctx: Context, parts: string[], query: URLSearch
   const [resource, id, ...rest] = parts;
   if (rest.length) throw absent();
   if (!resource) {
-    return { workspace: { slug: ctx.workspace.slug, name: ctx.workspace.name }, viewer: ctx.viewer, boards: await boards(ctx), email: mailEnabled() };
+    return { workspace: { slug: ctx.workspace.slug, name: ctx.workspace.name }, viewer: ctx.viewer, boards: await boards(ctx), email: mailEnabled(), withoutPassword: Boolean(ctx.viewer && ctx.emailOnly) };
   }
   query.delete('staff');
   if (resource === 'posts') return id ? detail(ctx, id, false, query) : listPosts(ctx, query);

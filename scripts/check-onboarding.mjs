@@ -334,6 +334,14 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     const expired=await mail(expiredEmail,'create a Neander Customer Feedback workspace');
     expireMail();
     await api(guest.ctx,'/api/onboarding/inspect',{token:expired.token},410);
+    // The next link, opened in the same tab, starts the page again.
+    await guest.page.goto(expired.url);
+    await expect(guest.page.getByRole('heading',{name:'This link does not work'})).toBeVisible();
+    await api(guest.ctx,'/api/onboarding/company',{email:expiredEmail},202);
+    const newer=await mail(expiredEmail,'create a Neander Customer Feedback workspace',undefined,expired.id);
+    assert.notEqual(newer.token,expired.token);
+    await guest.page.goto(newer.url);
+    await expect(guest.page.getByRole('heading',{name:'Set up your company'})).toBeVisible();
     check('expired links and board access are enforced at acceptance');
 
     // A confirmed visitor can still choose a password, for example to use a board they were invited to.

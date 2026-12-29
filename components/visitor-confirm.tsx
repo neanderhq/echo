@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { VisitorAction } from '../lib/echo/model';
-import { Empty, Loading, NoticeBox, RequestProblem, send, useAction } from './echo-ui';
+import { Empty, Loading, NoticeBox, RequestProblem, send, useAction, useNewLink } from './echo-ui';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -19,6 +19,7 @@ const words: Record<Kind, { title: string; button: string; done: string }> = {
 
 /** Opened from the email. It shows what will be added, so nobody confirms text they did not write. */
 export function VisitorConfirm({ base, href, confirmed }: { base: string; href: string; confirmed: (path: string, message: string) => void }) {
+  useNewLink();
   const token = useRef('');
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{ details?: Details; error?: string; retry?: boolean }>();
