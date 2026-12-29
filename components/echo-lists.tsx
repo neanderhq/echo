@@ -10,7 +10,8 @@ import { usePathname,useRouter,useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUpRight, Check, ChevronUp, Download, Globe, ListFilter, LockKeyhole, MessageCircle, Plus, ShieldCheck, X } from 'lucide-react';
 import { InitialsAvatar } from './initials-avatar';
-import { ListCount, MultiChoice, SearchBox } from './echo-table';
+import { ListCount, SearchBox } from './echo-table';
+import { MultiSelect } from './multi-select';
 import { feedbackViews,manager,priorities,roadmapStatuses,statuses,statusNames, type Board, type Post, type PostPage, type RoadmapPage, type Viewer } from '../lib/echo/model';
 import { Closing, useLeave, useOpenForm, Empty,Loading,Modal,NoticeBox,PageNav,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
 
@@ -145,7 +146,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
       {selected?.description&&<p className="muted">{selected.description}</p>}
         <form className="filter-bar" aria-label="Feedback filters" onSubmit={apply}>
           <SearchBox label="Search feedback" value={text} onChange={search}/>
-          <MultiChoice label="Status" all="All statuses" many="statuses" options={statuses.map(value=>({value,label:statusNames[value]}))} value={filter.status?filter.status.split(','):[]} onChange={next=>set({status:next.join(',')})}/>
+          <MultiSelect label="Status" all="All statuses" many="statuses" options={statuses.map(value=>({value,label:statusNames[value]}))} value={filter.status?filter.status.split(','):[]} onChange={next=>set({status:next.join(',')})}/>
           {boards.length>1&&<BoardList boards={boards} selected={filter.board} choose={choose}/>}
           <Button variant="outline" type="button" aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}><ListFilter size={16}/> Filters{inUse>0&&<span className="filter-count">{inUse}</span>}</Button>
           {filterOpen&&<div className="filter-extra">

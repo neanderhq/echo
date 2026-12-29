@@ -159,12 +159,6 @@ dd { font-weight: 500; }
 .form-stack { display: grid; gap: 16px; }
 .form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
 .form-actions { display: flex; justify-content: end; align-items: center; gap: 8px; flex-wrap: wrap; }
-/* One value among others, edited in the same place and size. */
-.edit-value-line { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-height: 36px; min-width: 0; }
-.edit-value-text { min-width: 0; overflow-wrap: anywhere; }
-.edit-value-text, .edit-value-line input, .setting-value { font-size: .875rem; line-height: 24px; }
-.edit-value-line input { flex: 0 1 auto; field-sizing: content; min-width: 160px; max-width: 360px; height: 24px; padding: 0; border: 0; border-radius: 0; outline: 0; background: linear-gradient(var(--primary), var(--primary)) bottom / 100% 2px no-repeat; }
-.edit-value-line button { flex: none; }
 .field-help { font-size: .875rem; color: var(--muted-foreground); }
 .check-label { display: flex; align-items: center; gap: 8px; }
 .suggestions { display: grid; gap: 4px; background: var(--secondary); padding: 8px; border-radius: var(--radius); overflow-wrap: anywhere; }
@@ -315,7 +309,7 @@ dd { font-weight: 500; }
 /* A short form inside a panel. */
 .panel-form { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; padding: 16px 24px 20px; }
 .panel-form > :not(label), .panel-form > label:only-of-type { grid-column: 1 / -1; }
-@media (max-width: 767px) { .edit-value-line input { flex: 1; min-width: 0; font-size: 16px; } .panel-form { grid-template-columns: minmax(0, 1fr); padding-inline: 16px; } }
+@media (max-width: 767px) { .panel-form { grid-template-columns: minmax(0, 1fr); padding-inline: 16px; } }
 
 /* Filters in use, under the search box. Each one can be taken off by itself. */
 .filter-chips { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 4px 0 0; list-style: none; }
@@ -352,15 +346,8 @@ dd { font-weight: 500; }
 .settings-nav a[aria-current] { background: var(--nav-active); color: var(--foreground); }
 .settings-nav svg { flex: none; width: 16px; height: 16px; }
 .settings-page { min-width: 0; }
-.setting-line { display: flex; align-items: center; justify-content: space-between; gap: 8px 32px; padding: 16px 24px; }
-.setting-line + .setting-line { border-top: 1px solid var(--edge); }
-.setting-text { flex: 1 1 0; min-width: 0; }
-.setting-label { font-size: .875rem; line-height: 20px; font-weight: 500; }
-.setting-help { max-width: 64ch; color: var(--muted-foreground); font-size: .875rem; line-height: 20px; }
-.setting-help > .notice { margin-top: 8px; }
-.setting-link { color: var(--foreground); overflow-wrap: anywhere; }
-.setting-control { display: flex; flex: 0 1 auto; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 60%; min-height: 36px; }
-.setting-value { overflow-wrap: anywhere; }
+.setting-link { color: var(--foreground); }
+.setting-buttons { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 960px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .settings-nav[data-stick] { position: static; display: flex; gap: 4px; max-height: none; margin: 0; padding: 3px; overflow-x: auto; }
@@ -370,11 +357,7 @@ dd { font-weight: 500; }
 }
 @media (max-width: 767px) {
   .settings-nav a { min-height: 44px; }
-  .setting-line { padding: 16px; }
-  .setting-line:not([data-toggle]) { flex-direction: column; align-items: stretch; }
-  .setting-line:not([data-toggle]) > .setting-text { flex: none; }
-  .setting-line:not([data-toggle]) > .setting-control { justify-content: flex-start; max-width: none; }
-  .setting-control > .edit-value-line { flex: 1; justify-content: flex-start; }
+  .setting-buttons { justify-content: flex-start; }
 }
 
 /* Lists of records. */
@@ -416,13 +399,8 @@ dd { font-weight: 500; }
   .score-units > div + div { border-inline-start: 0; border-top: 1px solid var(--edge); }
 }
 
-/* A filter with several choices looks like the other filters. */
-.multi-choice { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 148px; height: 36px; padding: 0 12px; border: 1px solid var(--input); border-radius: 8px; background: var(--card); color: var(--foreground); font-size: 14px; cursor: pointer; }
-.multi-choice > svg { flex: none; color: var(--muted-foreground); opacity: .7; }
-.multi-item > span:first-child { width: 16px; height: 16px; border: 1px solid var(--input); border-radius: 4px; }
-.multi-item[data-state=checked] > span:first-child { border-color: var(--primary); background: var(--primary); }
-.multi-item[data-state=checked] > span:first-child svg { width: 12px; height: 12px; color: var(--primary-foreground); }
-@media (max-width: 767px) { .multi-choice { flex: 1 1 0; min-width: 0; height: 44px; } }
+[data-multi-select] { min-width: 148px; border-radius: 8px; }
+@media (max-width: 767px) { [data-multi-select] { flex: 1 1 0; min-width: 0; } }
 
 /* The app's own file button. */
 .file-button { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
@@ -430,4 +408,3 @@ dd { font-weight: 500; }
 .file-button label[data-disabled] { opacity: .5; pointer-events: none; }
 .file-button label:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
 .file-name { font-size: 14px; overflow-wrap: anywhere; }
-.setting-control .company-mark { flex: none; }

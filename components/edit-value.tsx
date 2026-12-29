@@ -1,28 +1,20 @@
 'use client';
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Check, Pencil, X } from 'lucide-react';
-import { SettingLine } from './echo-table';
-import { NoticeBox, useAction, useLeave } from './echo-ui';
-import { Button } from './ui/button';
+import { useLeave } from './echo-ui';
+import { InlineText } from './inline-text';
 
-/** One value among others. The pencil makes the same text editable where it stands. */
-export function EditValue({ label, value, minLength = 1, maxLength, autoComplete, help, save }: {
-  label: string; value: string; minLength?: number; maxLength: number; autoComplete?: string; help?: ReactNode; save: (value: string) => Promise<unknown>;
+/** The shared text edited in place, which also asks before another page would lose what was typed. */
+export function EditValue({ label, value, maxLength, autoComplete, help, save }: {
+  label: string; value: string; maxLength: number; autoComplete?: string; help?: string; save: (value: string) => Promise<unknown>;
 }) {
-  const [text, setText] = useState<string>();
   const [saved, setSaved] = useState<{ before: string; now: string }>();
+  const [changed, setChanged] = useState(false);
   const [target, setTarget] = useState('');
-  const pencil = useRef<HTMLButtonElement>(null), back = useRef(false);
-  const router = useRouter(), action = useAction();
-  const shown = saved?.before === value ? saved.now : value;
-  const editing = text !== undefined, changed = editing && text.trim() !== shown;
-  const { leave, question } = useLeave(changed, () => { setText(undefined); if (target) router.push(target); });
+  const router = useRouter();
+  const { leave, question } = useLeave(changed, () => router.push(target));
   const ask = useRef(leave);
   useEffect(() => { ask.current = leave; });
-  function stop() { back.current = true; action.setError(''); setText(undefined); }
-  useEffect(() => { if (!editing && back.current) { back.current = false; pencil.current?.focus(); } }, [editing]);
-  // Going to another page would lose the text, so ask first.
   useEffect(() => {
     if (!changed) return;
     const click = (event: MouseEvent) => {
@@ -35,21 +27,8 @@ export function EditValue({ label, value, minLength = 1, maxLength, autoComplete
     addEventListener('click', click, true); addEventListener('beforeunload', unload);
     return () => { removeEventListener('click', click, true); removeEventListener('beforeunload', unload); };
   }, [changed]);
-  const name = label.toLowerCase();
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    const next = (text ?? '').trim();
-    if (next === shown) return stop();
-    if (await action.run(() => save(next))) { setSaved({ before: value, now: next }); stop(); }
-  }
-  return <SettingLine label={label} help={(help || action.error) && <>{help}<NoticeBox error={action.error} /></>}>
-    {editing ? <form className="edit-value-line" onSubmit={submit}>
-      <input aria-label={label} value={text} onChange={event => setText(event.target.value)} autoFocus autoComplete={autoComplete} minLength={minLength} maxLength={maxLength} required
-        onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); stop(); } }} />
-      <Button size="icon-sm" variant="ghost" aria-label={'Save ' + name} disabled={action.pending || text.trim().length < minLength} aria-busy={action.pending}><Check size={16} /></Button>
-      <Button type="button" size="icon-sm" variant="ghost" aria-label="Cancel" disabled={action.pending} onClick={stop}><X size={16} /></Button>
-    </form> : <div className="edit-value-line"><span className="edit-value-text">{shown}</span>
-      <Button ref={pencil} type="button" size="icon-sm" variant="ghost" aria-label={'Edit ' + name} onClick={() => { setTarget(''); setText(shown); }}><Pencil size={16} /></Button></div>}
-    {question}
-  </SettingLine>;
+  // The new text stands at once, while the page behind it still loads.
+  const shown = saved?.before === value ? saved.now : value;
+  return <><InlineText id={label.toLowerCase().replaceAll(' ', '-')} label={label} help={help} value={shown} maxLength={maxLength} autoComplete={autoComplete} onDirty={setChanged}
+    onSave={async text => { await save(text); setSaved({ before: value, now: text }); }} />{question}</>;
 }

@@ -1,8 +1,8 @@
 'use client';
 import { useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, MoreHorizontal, Search } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, Search } from 'lucide-react';
 import { Button } from './ui/button';
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
@@ -45,28 +45,6 @@ export function ListCount({ total, one, many, q }: { total: number; one: string;
 export function SearchBox({ label, placeholder = label, value, onChange, maxLength = 120 }: { label: string; placeholder?: string; value: string; onChange: (value: string) => void; maxLength?: number }) {
   return <Label className="searchbox"><Search size={16} aria-hidden="true" /><span className="sr-only">{label}</span>
     <Input type="search" value={value} maxLength={maxLength} placeholder={placeholder} onChange={event => onChange(event.target.value)} /></Label>;
-}
-/** A filter that takes several choices and stays open while someone picks them. */
-export function MultiChoice({ label, all, many, options, value, onChange }: {
-  label: string; all: string; many: string; options: { value: string; label: string }[]; value: string[]; onChange: (value: string[]) => void;
-}) {
-  const shown = value.length > 1 ? `${value.length} ${many}` : options.find(option => option.value === value[0])?.label ?? all;
-  return <DropdownMenu><DropdownMenuTrigger asChild>
-    <button type="button" className="multi-choice" aria-label={`${label}: ${shown}`}><span>{shown}</span><ChevronDown size={16} aria-hidden="true" /></button></DropdownMenuTrigger>
-    <DropdownMenuContent align="start" className="min-w-48">
-      {options.map(option => <DropdownMenuCheckboxItem key={option.value} className="multi-item" checked={value.includes(option.value)} onSelect={event => event.preventDefault()}
-        onCheckedChange={on => onChange(options.map(item => item.value).filter(item => item === option.value ? on : value.includes(item)))}>{option.label}</DropdownMenuCheckboxItem>)}
-      <DropdownMenuSeparator /><DropdownMenuItem disabled={!value.length} onSelect={event => { event.preventDefault(); onChange([]); }}>Clear</DropdownMenuItem>
-    </DropdownMenuContent></DropdownMenu>;
-}
-
-/** One setting: its name and help on the left, its control on the right. */
-export function SettingLine({ label, labelId, help, helpId, media, toggle, children }: {
-  label: ReactNode; labelId?: string; help?: ReactNode; helpId?: string; media?: ReactNode; toggle?: boolean; children?: ReactNode;
-}) {
-  return <div className="setting-line" data-toggle={toggle || undefined}>{media}
-    <div className="setting-text"><span id={labelId} className="setting-label">{label}</span>{help && <div id={helpId} className="setting-help">{help}</div>}</div>
-    {children && <div className="setting-control">{children}</div>}</div>;
 }
 /** Something most people skip, opened with one click. */
 export function More({ label, children }: { label: string; children: ReactNode }) {

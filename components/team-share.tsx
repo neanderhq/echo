@@ -3,7 +3,8 @@ import { useState, type FormEvent } from 'react';
 import { ArrowUpRight, Check, Copy, Globe, KeyRound, Plus } from 'lucide-react';
 import { embedExample, signinExample } from '../lib/echo/signin-example';
 import { PageHeading, PanelHeading } from './app-shell';
-import { More, SettingLine } from './echo-table';
+import { More } from './echo-table';
+import { SettingRow, SettingRows } from './setting-row';
 import { Closing, day, Loading, Modal, NoticeBox, send, useAction, useData, When } from './echo-ui';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -91,9 +92,8 @@ export function SharePage({ base, href, workspace, revision }: { base: string; h
   const page = location.origin + href, embed = page.replace('/w/', '/embed/'), slug = href.split('/').pop()!;
   return <><PageHeading title="Share" description="Bring your customers to your feedback page." />
     <div className="feedback-list">
-      <section className="content-panel"><SettingLine label="Public page" help={<>Link to it from your product, website or emails.<br /><span className="setting-link">{page}</span></>}>
-          <CopyButton text={page} label="Copy link" /><Button asChild variant="outline"><a href={href} target="_blank" rel="noreferrer">Open<ArrowUpRight size={16} /><span className="sr-only">(opens in a new tab)</span></a></Button></SettingLine>
-      </section>
+      <SettingRows><SettingRow id="public-page" label="Public page" help={<>Link to it from your product, website or emails.<br /><span className="setting-link">{page}</span></>}><div className="setting-buttons">
+          <CopyButton text={page} label="Copy link" /><Button asChild variant="outline"><a href={href} target="_blank" rel="noreferrer">Open<ArrowUpRight size={16} /><span className="sr-only">(opens in a new tab)</span></a></Button></div></SettingRow></SettingRows>
       <EmbedSites base={base} page={embed} company={workspace} revision={revision} />
       <CustomerSignin base={base} page={page} embed={embed} slug={slug} revision={revision} />
     </div></>;

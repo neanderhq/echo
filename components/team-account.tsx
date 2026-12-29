@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { manager, type Viewer } from '../lib/echo/model';
 import { TeamEmailAlerts } from './echo-email';
 import { PageHeading } from './app-shell';
-import { SettingLine } from './echo-table';
+import { SettingRow, SettingRows } from './setting-row';
 import { EditValue } from './edit-value';
 import { Closing, Modal, NoticeBox, send, useAction, useOpenForm } from './echo-ui';
 import { SecretInput } from './secret-input';
@@ -32,11 +32,11 @@ function ChangePassword({ base, email, close, saved }: { base: string; email: st
 /** Your own settings, for every role. */
 export function ProfilePage({ base, viewer, refresh }: { base: string; viewer: Viewer; refresh: () => void }) {
   return <><PageHeading title="Profile" description="How your team and customers see you." />
-    <section className="content-panel">
+    <SettingRows>
       <EditValue label="Name" help="It appears on your posts, comments and changes." value={viewer.name} maxLength={80} autoComplete="name" save={async name => { await send(base + '/account', { name }); refresh(); return true; }} />
-      <SettingLine label="Email address" help="You sign in with this address. Ask an admin for a new invitation if it changes."><span className="setting-value">{viewer.email}</span></SettingLine>
-      <SettingLine label="Role" help={roleHelp[viewer.role]}><span className="setting-value capitalize">{viewer.role}</span></SettingLine>
-    </section></>;
+      <SettingRow id="email" label="Email address" help="You sign in with this address. Ask an admin for a new invitation if it changes.">{viewer.email}</SettingRow>
+      <SettingRow id="role" label="Role" help={roleHelp[viewer.role]}><span className="capitalize">{viewer.role}</span></SettingRow>
+    </SettingRows></>;
 }
 const roleHelp = {
   admin: 'You manage people, boards, feedback and everything in Settings.', manager: 'You organize feedback and publish releases.',
@@ -46,11 +46,11 @@ export function PasswordPage({ base, viewer }: { base: string; viewer: Viewer })
   const [changing, setChanging] = useOpenForm('change-password');
   const [changed, setChanged] = useState(false);
   return <><PageHeading title="Password" description="What you use to sign in with your email address." />
-    <section className="content-panel">
-      <SettingLine label="Password" help="Change it if someone else may know it. Your other devices are signed out.">
-        <Button variant="outline" onClick={() => { setChanged(false); setChanging(true); }}>Change password</Button></SettingLine>
+    <SettingRows>
+      <SettingRow id="password" label="Password" help="Change it if someone else may know it. Your other devices are signed out.">
+        <Button variant="outline" onClick={() => { setChanged(false); setChanging(true); }}>Change password</Button></SettingRow>
       {changed && <div className="panel-note" role="status">Password changed. Your other devices are signed out.</div>}
-    </section>
+    </SettingRows>
     <Closing>{changing && <ChangePassword base={base} email={viewer.email ?? ''} close={() => setChanging(false)} saved={() => { setChanging(false); setChanged(true); }} />}</Closing></>;
 }
 export function NotificationsPage({ base, viewer }: { base: string; viewer: Viewer }) {

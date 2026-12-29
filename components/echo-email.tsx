@@ -5,7 +5,7 @@ import { Button } from './ui/button';
 import { Label } from './ui/label';
 import { Switch } from './ui/switch';
 import { AuthFrame, AuthMessage } from './auth';
-import { SettingLine } from './echo-table';
+import { SettingRow, SettingRows } from './setting-row';
 import { authTagline, Loading, NoticeBox, send, useAction, useData } from './echo-ui';
 
 type Preference = { enabled:boolean; verified:boolean; available:boolean };
@@ -23,17 +23,17 @@ export function TeamEmailAlerts({base,manages}:{base:string;manages:boolean}) {
   const [enabled,setEnabled]=useState<boolean>();
   const action=useAction();
   const on=enabled??state?.data?.enabled??false;
-  return <section className="content-panel">
-    <SettingLine toggle label="Email alerts" labelId="email-alerts" helpId="email-alerts-help" help={(manages?'New posts from customers, and feedback assigned to you.':'Feedback assigned to you.')+' The bell always shows them.'}>
-      <Switch aria-labelledby="email-alerts" aria-describedby="email-alerts-help" checked={on} disabled={!state?.data||action.pending} onCheckedChange={async next=>{
+  return <SettingRows>
+    <SettingRow id="email-alerts" control="switch" label="Email alerts" error={action.error||undefined} status={action.message} help={(manages?'New posts from customers, and feedback assigned to you.':'Feedback assigned to you.')+' The bell always shows them.'}>
+      <Switch id="email-alerts" aria-describedby="email-alerts-help" checked={on} disabled={!state?.data||action.pending} onCheckedChange={async next=>{
         setEnabled(next);
         if(!await action.run(()=>send(base+'/email-preference',{enabled:next}),next?'Email alerts are on.':'Email alerts are off.'))setEnabled(!next);
-      }}/></SettingLine>
-    {(state?.error||action.error||action.message||state?.data&&(!state.data.verified||!state.data.available))&&<div className="panel-note">
-      <NoticeBox error={state?.error||action.error} message={action.message}/>
+      }}/></SettingRow>
+    {(state?.error||state?.data&&(!state.data.verified||!state.data.available))&&<div className="panel-note">
+      <NoticeBox error={state?.error} retry={state?.retry}/>
       {state?.data&&!state.data.verified&&<p>Your email address is not confirmed yet, so no alerts are sent. Reset your password by email to confirm it.</p>}
       {state?.data&&!state.data.available&&<p>Email is not set up for this workspace, so no alerts are sent.</p>}</div>}
-  </section>;
+  </SettingRows>;
 }
 
 function PreferenceForm({base,initial}:{base:string;initial:Preference}) {
