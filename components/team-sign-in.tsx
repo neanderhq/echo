@@ -1,12 +1,11 @@
 'use client';
 import Link from 'next/link';
-import { useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AuthFrame, AuthMessage, PasswordField } from './auth';
 import { authTagline, send, useAction } from './echo-ui';
 
 type Answer = { path?: string; workspaces?: { slug: string; name: string }[] };
 
-const never = () => () => {};
 /** The team's way in: the homepage, and any team address opened while signed out. */
 export function TeamSignIn({ workspace, workspaceName, email: mail, onSignedIn }: {
   workspace?: string; workspaceName?: string; email: boolean; onSignedIn?: () => void;
@@ -16,7 +15,12 @@ export function TeamSignIn({ workspace, workspaceName, email: mail, onSignedIn }
   const [choices, setChoices] = useState<{ slug: string; name: string }[]>();
   const [notice, setNotice] = useState('');
   // Until the page can handle the click, the button waits and typed text stays.
-  const ready = useSyncExternalStore(never, () => true, () => false);
+  const [ready, setReady] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    const typed = new FormData(form.current ?? undefined);
+    setEmail(String(typed.get('email') ?? '')); setPassword(String(typed.get('password') ?? '')); setReady(true);
+  }, []);
   const field = useRef<HTMLInputElement>(null);
   const action = useAction();
   async function signIn(chosen = workspace) {
@@ -60,7 +64,7 @@ export function TeamSignIn({ workspace, workspaceName, email: mail, onSignedIn }
           onClick={() => void mailLink('sign-in', 'If this address belongs to a team account, a sign-in link is on its way.')}>Email me a sign-in link</button>}
         {!workspace && <Link href="/start" data-action="secondary">Create a company workspace</Link>}
       </>}>
-      <form data-auth-form="" method="post" onSubmit={submit}>
+      <form ref={form} data-auth-form="" method="post" onSubmit={submit}>
         <div data-auth-field="">
           <label htmlFor="email">Email address</label>
           <input ref={field} id="email" name="email" type="email" autoComplete="username" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)} />
