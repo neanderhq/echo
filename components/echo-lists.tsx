@@ -181,14 +181,21 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
 }
 
 export function Roadmap({base,href,boards,viewer,revision,refresh,identify}:{base:string;href:string;boards:Board[];viewer:Viewer|null;revision:number;refresh:()=>void;identify?:Identify}){
-  const [board,setBoard]=useState('');
-  const [page,setPage]=useState(1);
+  // The address keeps the board and page, so reload, Back and a shared link show the same roadmap.
+  const query=useSearchParams(), path=usePathname(), router=useRouter();
+  const wanted=query.get('board'), board=boards.some(b=>b.id===wanted)?wanted!:'', page=Math.max(1,Number.parseInt(query.get('page')??'')||1);
+  const show=(nextBoard:string,nextPage=1)=>{
+    const address=new URLSearchParams();
+    if(nextBoard)address.set('board',nextBoard);
+    if(nextPage>1)address.set('page',String(nextPage));
+    router.push(path+(address.size?'?'+address:''),{scroll:nextPage!==page});
+  };
   const params=new URLSearchParams({page:String(page)});
   if(board)params.set('board',board);
   const {data,error}=useData<RoadmapPage>(base+'/roadmap?'+params,revision)??{};
   const largestColumn=Math.max(...roadmapStatuses.map(status=>data?.statusTotals[status]??0));
   return <><section className="hero"><div className="hero-content"><h1>From idea to shipped.</h1><p>Follow the ideas moving through the product team.</p></div></section>
-  <div className="section-head roadmap-head"><div><h2>What we’re working on</h2><p>Updates appear as each idea moves forward.</p></div><Choice label="Board" value={board} onValueChange={next=>{setBoard(next);setPage(1);}}><ChoiceItem value="">All boards</ChoiceItem>{boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}</ChoiceItem>)}</Choice></div>
+  <div className="section-head roadmap-head"><div><h2>What we’re working on</h2><p>Updates appear as each idea moves forward.</p></div><Choice label="Board" value={board} onValueChange={next=>show(next)}><ChoiceItem value="">All boards</ChoiceItem>{boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}</ChoiceItem>)}</Choice></div>
   <NoticeBox error={error}/>
   {!data&&!error?<Loading/>:<div className="roadmap-grid">{roadmapStatuses.map(s=>{
     const posts=data?.posts.filter(p=>p.status===s)??[];
@@ -198,7 +205,7 @@ export function Roadmap({base,href,boards,viewer,revision,refresh,identify}:{bas
       <div><Link href={href+'/post/'+p.id}>{p.title}</Link><p>{p.board}</p></div></article>):<p className="column-empty">{total?'No feedback on this page.':'No feedback here yet.'}</p>}
     </section>;
   })}</div>}
-  {data&&<PageNav page={page} total={largestColumn} size={data.pageSize} change={setPage}/>}
+  {data&&<PageNav page={page} total={largestColumn} size={data.pageSize} change={next=>show(board,next)}/>}
   </>;
 }
 export function DateText({value}:{value:string}){return <time dateTime={value}>{day(value)}</time>;}

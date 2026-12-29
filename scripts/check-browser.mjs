@@ -106,6 +106,18 @@ export async function checkBrowser(origin) {
     await expect(portal.getByText('What we’re working on')).toBeVisible();
     await expect(portal.getByRole('link',{name:'Printable weekly overview'})).toBeVisible();
     await capture(portal,'roadmap-desktop');
+    const cards=portal.locator('.roadmap-card'), boardFilter=portal.getByRole('combobox',{name:'Board'});
+    await expect(cards.first()).toBeVisible();
+    const everything=await cards.count();
+    await boardFilter.click();
+    await portal.getByRole('option',{name:'Integrations'}).click();
+    await expect.poll(()=>cards.count()).toBeLessThan(everything);
+    const narrowed=await cards.count();
+    await portal.reload();
+    await expect(boardFilter).toHaveText('Integrations');
+    await expect(cards).toHaveCount(narrowed);
+    await portal.goBack();
+    await expect(cards).toHaveCount(everything);
     await portal.getByRole('link',{name:'Changelog',exact:true}).click();
     await expect(portal.getByRole('link',{name:'Deadlines in your local time'})).toBeVisible();
     await capture(portal,'changelog-desktop');
