@@ -240,7 +240,7 @@ export async function checkBrowser(origin) {
     await staff.getByRole('button',{name:'Edit triage'}).click();
     modal=dialog(staff);
     await choose(staff,modal,'Status','Planned');
-    await choose(staff,modal,'Priority','high');
+    await choose(staff,modal,'Priority','High');
     await modal.getByLabel('Internal tags').fill('Phone dashboard');
     // The focused input scrolls into view on mobile. Settle the dialog before capture.
     await modal.getByLabel('Internal tags').evaluate(input =>

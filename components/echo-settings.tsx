@@ -8,12 +8,13 @@ import { Checkbox } from './ui/checkbox';
 import { Choice, ChoiceItem } from './echo-choice';
 import { PageHeading } from './app-shell';
 import Link from 'next/link';
-import { useState, type FormEvent } from 'react';
-import { ImageIcon, Plus, Search, Shield } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ImageIcon, Plus, Search } from 'lucide-react';
+import { boardIcon } from './echo-lists';
 import { audiences, roles, raisesRole, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
 import { InitialsAvatar } from './initials-avatar';
 import { InviteTeammate, PendingInvitations } from './echo-invitations';
-import { Closing, day,Empty,Loading,Modal,NoticeBox,PageNav,RequestProblem,send,useAction,useData } from './echo-ui';
+import { Closing, day,Empty,Loading,Modal,NoticeBox,PageNav,RequestProblem,send,useAction,useData,useOpenForm } from './echo-ui';
 
 type MemberList={members:Member[];total:number;page:number;pageSize:number};
 const audienceNames:Record<Audience,string>={public:'Public',staff:'Staff only',custom:'By invitation'};
@@ -29,7 +30,7 @@ function BoardEditor({board,base,close,refresh}:{board?:Board;base:string;close:
     const result=await action.run(()=>send(base+'/boards'+(board?'/'+board.id:''),board?{...body,version:board.version}:body));
     if(result){refresh();close();}
   }
-  return <Modal title={board?'Edit board':'New board'} description="Choose who can read this board and participate." close={close}>
+  return <Modal drawer title={board?'Edit board':'New board'} description="Choose who can read this board and participate." close={close}>
     <form className="form-stack" onSubmit={save}>
       <Label>Name<Input required maxLength={72} value={name} onChange={e=>{
         setName(e.target.value);if(!board)setSlug(e.target.value.toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,46));
@@ -123,13 +124,14 @@ function CompanyLogo({base,logo:shown,refresh}:{base:string;logo:string|null;ref
   </article></section>;
 }
 export function BoardsSettings({base,href,logo,boards,revision,refresh}:{base:string;href:string;logo:string|null;boards:Board[];revision:number;refresh:()=>void}){
-  const [mode,setMode]=useState<{kind:'new'|'edit'|'categories'|'grants'|'share';id?:string}>();
+  const [mode,setMode]=useState<{kind:'edit'|'categories'|'grants'|'share';id?:string}>();
   const board=boards.find(b=>b.id===mode?.id);
-  const close=()=>setMode(undefined);
-  return <><PageHeading title="Boards" description="Manage where feedback goes and who can see it."><Button onClick={()=>setMode({kind:'new'})}><Plus size={16}/> New board</Button></PageHeading>
+  const [creating,setCreating]=useOpenForm('new-board');
+  const close=()=>{setMode(undefined);if(creating)setCreating(false);};
+  return <><PageHeading title="Boards" description="Manage where feedback goes and who can see it."><Button onClick={()=>setCreating(true)}><Plus size={16}/> New board</Button></PageHeading>
     <section className="content-panel">
     {boards.length?<div className="settings-list">{boards.map(b=><article className="setting-row" key={b.id}>
-      <div className="setting-icon"><Shield size={20}/></div><div className="grow"><h2>{b.name}</h2><p>{b.description||'No description'} · {b.total} {b.total===1?'post':'posts'}</p><Badge variant="secondary">{audienceNames[b.audience]}</Badge></div>
+      <div className="setting-icon">{boardIcon(b,20)}</div><div className="grow"><h2>{b.name}</h2><p>{b.description||'No description'} · {b.total} {b.total===1?'post':'posts'}</p><Badge variant="secondary">{audienceNames[b.audience]}</Badge></div>
       <div className="inline"><Button variant="outline" onClick={()=>setMode({kind:'edit',id:b.id})} aria-label={'Edit '+b.name}>Edit</Button>
        {b.audience==='public'&&<Button variant="outline" aria-label={'Share '+b.name} onClick={()=>setMode({kind:'share',id:b.id})}>Share</Button>}
        <Button variant="outline" onClick={()=>setMode({kind:'categories',id:b.id})} aria-label={'Categories for '+b.name}>Categories</Button>
@@ -137,7 +139,7 @@ export function BoardsSettings({base,href,logo,boards,revision,refresh}:{base:st
     </article>)}</div>:<Empty title="No boards yet" description="Create a board to start receiving feedback."/>}
     </section>
     <CompanyLogo base={base} logo={logo} refresh={refresh}/>
-    <Closing>{(mode?.kind==='new'||mode?.kind==='edit'&&board)&&<BoardEditor board={board} base={base} close={close} refresh={refresh}/>}</Closing>
+    <Closing>{(creating||mode?.kind==='edit'&&board)&&<BoardEditor board={creating?undefined:board} base={base} close={close} refresh={refresh}/>}</Closing>
     <Closing>{mode?.kind==='categories'&&board&&<Categories board={board} base={base} close={close} refresh={refresh}/>}</Closing>
     <Closing>{mode?.kind==='share'&&board&&<ShareBoard href={href+'/board/'+board.slug} close={close}/>}</Closing>
     <Closing>{mode?.kind==='grants'&&board&&<Grants board={board} base={base} revision={revision} close={close} refresh={refresh}/>}</Closing>
@@ -189,6 +191,9 @@ function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>v
 export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:string;revision:number;refresh:()=>void;invitationsEnabled:boolean}){
   const [draft,setDraft]=useState('');
   const [q,setQ]=useState('');
+  const typing=useRef<number>(undefined);
+  useEffect(()=>()=>window.clearTimeout(typing.current),[]);
+  const find=(value:string)=>{window.clearTimeout(typing.current);setQ(value);setPage(1);};
   const [kind,setKind]=useState('staff');
   const [page,setPage]=useState(1);
   const [selected,setSelected]=useState<Member>();
@@ -197,9 +202,9 @@ export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:
   const {data,error,retry}=useData<MemberList>(base+'/members?'+new URLSearchParams({q,page:String(page),kind}),revision)??{};
   return <><PageHeading title="People" description="Review members and manage workspace access.">{invitationsEnabled&&<Button onClick={()=>{setInviteSent(false);setInviting(true);}}><Plus size={16}/> Invite teammate</Button>}</PageHeading>
     <section className="content-panel">
-    <form className="filter-bar" onSubmit={e=>{e.preventDefault();setQ(draft);setPage(1);}}>
-      <Label className="searchbox"><Search size={16}/><span className="sr-only">Search people</span><Input type="search" value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Name or email" maxLength={100}/></Label>
-      <Choice label="Group" value={kind} onValueChange={next=>{setKind(next);setPage(1);}}><ChoiceItem value="staff">Staff</ChoiceItem><ChoiceItem value="customer">Customers</ChoiceItem><ChoiceItem value="all">Everyone</ChoiceItem></Choice><Button variant="outline">Search</Button>
+    <form className="filter-bar" onSubmit={e=>{e.preventDefault();find(draft);}}>
+      <Label className="searchbox"><Search size={16}/><span className="sr-only">Search people</span><Input type="search" value={draft} onChange={e=>{const value=e.target.value;setDraft(value);window.clearTimeout(typing.current);typing.current=window.setTimeout(()=>find(value),250);}} placeholder="Name or email" maxLength={100}/></Label>
+      <Choice label="Group" value={kind} onValueChange={next=>{setKind(next);setPage(1);}}><ChoiceItem value="staff">Staff</ChoiceItem><ChoiceItem value="customer">Customers</ChoiceItem><ChoiceItem value="all">Everyone</ChoiceItem></Choice>
     </form>
     {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:<>
      <p className="result-meta" aria-live="polite">{data.total} {data.total===1?'member':'members'}</p>

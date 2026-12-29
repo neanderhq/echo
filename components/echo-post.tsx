@@ -71,11 +71,11 @@ function Triage({post,boards,base,close,refresh,saved}:{post:Post;boards:Board[]
       refresh();close();
     }
   }
-  return <Modal title="Edit triage" description="Status and category are visible to people who can read this post." close={close}>
+  return <Modal drawer title="Edit triage" description="Status and category are visible to people who can read this post." close={close}>
    <form className="form-stack" onSubmit={save}>
     <div className="form-grid">
      <Choice label="Status" value={status} onValueChange={next=>setStatus(next as Status)}>{statuses.map(s=><ChoiceItem value={s} key={s}>{statusNames[s]}</ChoiceItem>)}</Choice>
-     <Choice label="Priority" value={priority} onValueChange={next=>setPriority(next as Priority)}>{priorities.map(s=><ChoiceItem value={s} key={s}>{s}</ChoiceItem>)}</Choice>
+     <Choice label="Priority" value={priority} onValueChange={next=>setPriority(next as Priority)}>{priorities.map(s=><ChoiceItem value={s} key={s}>{s[0].toUpperCase()+s.slice(1)}</ChoiceItem>)}</Choice>
     </div>
     <Choice label="Owner" value={owner} onValueChange={next=>setOwner(next)}><ChoiceItem value="">Unassigned</ChoiceItem>{owner&&!members?.data?.some(m=>m.id===owner)&&<ChoiceItem value={owner}>{post.owner??'Current owner'}</ChoiceItem>}
      {members?.data?.map(m=><ChoiceItem value={m.id} key={m.id}>{m.name}</ChoiceItem>)}</Choice>
@@ -106,7 +106,7 @@ function MergeDialog({post,base,close,refresh,openTarget}:{post:Post;base:string
     const result=await action.run(()=>send(base+'/posts/'+post.id+'/merge',{version:post.version,target:target.id,targetVersion:target.version}));
     if(result){refresh();close();openTarget(target.id);}
   }
-  return <Modal title="Merge duplicate" description="Choose the post that stays visible. Original contributions can be restored by unmerging." close={close}>
+  return <Modal drawer title="Merge duplicate" description="Choose the post that stays visible. Original contributions can be restored by unmerging." close={close}>
     <div className="form-stack">
       <form className="inline" onSubmit={e=>{e.preventDefault();setQ(draft);setPage(1);setTarget(undefined);}}>
         <Label className="grow">Find a post<Input value={draft} onChange={e=>setDraft(e.target.value)} maxLength={120}/></Label><Button variant="outline">Search</Button>

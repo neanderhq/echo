@@ -4,6 +4,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { PageSkeleton, Shimmer } from './motion';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, Inbox, X } from 'lucide-react';
 import { api, RequestProblem } from '../lib/echo/request';
@@ -129,22 +130,34 @@ export function Closing({children}:{children:ReactNode}){
   },[held]);
   return held.children?<ClosingContext key={held.turn} value={held.closing}>{held.children}</ClosingContext>:null;
 }
-export function Modal({title,description,children,close}:{title:string;description?:string;children:ReactNode;close:()=>void}){
+/** Whether a create form is open, kept in the address so Back, reload and a shared link work. */
+export function useOpenForm(name:string):[boolean,(open:boolean)=>void]{
+  const path=usePathname(), query=useSearchParams(), router=useRouter();
+  return [query.get('open')===name,open=>{
+    const next=new URLSearchParams(query);
+    if(open)next.set('open',name);else next.delete('open');
+    const to=path+(next.size?'?'+next:'');
+    if(open)router.push(to,{scroll:false});else router.replace(to,{scroll:false});
+  }];
+}
+/** A small window for a few fields. Longer forms and lists use `drawer`, which opens at the side over the page. */
+export function Modal({title,description,children,close,drawer=false}:{title:string;description?:string;children:ReactNode;close:()=>void;drawer?:boolean}){
   const origin=useRef<HTMLElement|null>(null);
   const closing=useContext(ClosingContext);
   return <Dialog open={!closing} onOpenChange={open=>{if(!open)close();}}>
-    <DialogContent showCloseButton={false} className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl"
+    <DialogContent showCloseButton={false} data-drawer={drawer?'':undefined}
+      className={drawer?'form-drawer':'max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl'}
       {...(!description?{'aria-describedby':undefined}:{})}
       onOpenAutoFocus={()=>{if(document.activeElement instanceof HTMLElement)origin.current=document.activeElement;}}
       onCloseAutoFocus={e=>{e.preventDefault();if(origin.current?.isConnected)origin.current.focus();}}
-      onPointerDownOutside={e=>e.preventDefault()} data-motion="dialog"
+      onPointerDownOutside={e=>e.preventDefault()} data-motion={drawer?'drawer':'dialog'}
       onClickCapture={e=>{if(closing){e.preventDefault();e.stopPropagation();}}}
       onSubmitCapture={e=>{if(closing){e.preventDefault();e.stopPropagation();}}}>
       <DialogHeader className="dialog-head"><div><DialogTitle>{title}</DialogTitle>
         {description&&<DialogDescription>{description}</DialogDescription>}</div>
         <DialogClose asChild><Button variant="ghost" size="icon" aria-label="Close dialog"><X/></Button></DialogClose>
       </DialogHeader>
-      {children}
+      {drawer?<div className="drawer-body">{children}</div>:children}
     </DialogContent>
   </Dialog>;
 }

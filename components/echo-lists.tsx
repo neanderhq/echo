@@ -11,14 +11,14 @@ import { usePathname,useRouter,useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUpRight, Check, ChevronUp, Download, Globe, ListFilter, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck } from 'lucide-react';
 import { feedbackViews,manager,roadmapStatuses,statuses,statusNames, type Board, type Post, type PostPage, type RoadmapPage, type Viewer } from '../lib/echo/model';
-import { Closing, useLeave, day,Empty,Loading,Modal,NoticeBox,PageNav,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
+import { Closing, useLeave, useOpenForm, day,Empty,Loading,Modal,NoticeBox,PageNav,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
 
 type Filters={q:string;board:string;category:string;status:string;sort:string;archived:string;show:string};
 const defaults:Filters={q:'',board:'',category:'',status:'',sort:'trending',archived:'0',show:''};
 const filterNames=Object.keys(defaults) as (keyof Filters)[];
 const viewNames={new:'New this week',reply:'Needs a reply',active:'Open ideas'};
 
-function boardIcon(board:Board){return board.audience==='public'?<Globe size={15}/>:board.audience==='staff'?<LockKeyhole size={15}/>:<ShieldCheck size={15}/>;}
+export function boardIcon(board:Board,size=15){return board.audience==='public'?<Globe size={size}/>:board.audience==='staff'?<LockKeyhole size={size}/>:<ShieldCheck size={size}/>;}
 /** The first request of the feedback list, so it can be loaded ahead. */
 export const firstFeedback=(base:string,staffView:boolean)=>base+'/posts?sort=trending&archived=0&page=1'+(staffView?'&staff=1':'');
 export function BoardList({boards,selected,choose}:{boards:Board[];selected:string;choose:(id:string)=>void}){
@@ -48,7 +48,7 @@ export function CreatePost({base,href,boards,board,viewer,identify,close,refresh
     event.preventDefault();
     void action.submit({kind:'post',board:selected,title,body,category:category||null,key},saved=>{refresh();close();if(saved.id)onOpen(saved.id);});
   }
-  return <Modal title="Share feedback" description="Tell us what you want to do and what’s getting in the way." close={leave}>{question}
+  return <Modal drawer title="Share feedback" description="Tell us what you want to do and what’s getting in the way." close={leave}>{question}
     <form className="form-stack" onSubmit={submit}>
       <Choice label="Board" required value={selected} onValueChange={next=>{setSelected(next);setCategory('');}}>
         {boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}{b.audience==='public'?'':' · restricted'}</ChoiceItem>)}</Choice>
@@ -105,7 +105,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
     window.clearTimeout(typing.current);
     typing.current=window.setTimeout(()=>show({...filter,q:value},1,true),250);
   }
-  const [creating,setCreating]=useState(false);
+  const [creating,setCreating]=useOpenForm('new-post');
   const [filterOpen,setFilterOpen]=useState(Boolean(filter.show||filter.status||filter.category));
   const [retry,setRetry]=useState(0);
   const params=new URLSearchParams({sort:filter.sort,archived:filter.archived,page:String(page)});
@@ -168,7 +168,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
         {list&&<PageNav page={page} total={list.total} size={list.pageSize} change={next=>show({...filter,q:text},next)}/>}
       </section>
     </div>
-    <Closing>{creating&&<CreatePost viewer={viewer} identify={identify} base={base} href={href} boards={boards} board={filter.board} refresh={refresh} close={()=>setCreating(false)} onOpen={openPost}/>}</Closing>
+    <Closing>{creating&&boards.length>0&&<CreatePost viewer={viewer} identify={identify} base={base} href={href} boards={boards} board={filter.board} refresh={refresh} close={()=>setCreating(false)} onOpen={openPost}/>}</Closing>
   </>;
 }
 

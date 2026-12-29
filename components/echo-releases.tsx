@@ -6,12 +6,13 @@ import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
 import { Choice, ChoiceItem } from './echo-choice';
 import { PageHeading } from './app-shell';
+import { SlideMark } from './motion';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { ArrowLeft, ArrowUpRight, FileText, Pencil, Plus, Rocket } from 'lucide-react';
 import {releaseKinds,type Post,type Release,type ReleaseKind} from '../lib/echo/model';
-import { Closing,useLeave,day,Empty,Loading,Modal,NoticeBox,send,splitWords,useAction,useData} from './echo-ui';
+import { Closing,useLeave,useOpenForm,day,Empty,Loading,Modal,NoticeBox,send,splitWords,useAction,useData} from './echo-ui';
 
 function ReleaseCard({entry,href,detail=false}:{entry:Release;href:string;detail?:boolean}){
   return <article className="release-card content-panel"><header className="inline">
@@ -53,9 +54,9 @@ function ReleaseEditor({entry,base,href,close,refresh}:{entry?:Release;base:stri
     const result=await action.run(()=>send(base+'/releases'+(entry?'/'+entry.id:''),entry?{...value,version:entry.version}:value));
     if(result){refresh();close();}
   }
-  return <Modal title={entry?'Edit release':'New release'} description="Review the entry as customers will see it before publishing." close={leave}>{question}
+  return <Modal drawer title={entry?'Edit release':'New release'} description="Review the entry as customers will see it before publishing." close={leave}>{question}
     <form className="form-stack" onSubmit={save}>
-      <div className="inline"><Button type="button" variant="outline" aria-pressed={!preview} onClick={()=>setPreview(false)}>Edit</Button><Button type="button" variant="outline" aria-pressed={preview} onClick={()=>setPreview(true)}>Preview</Button></div>
+      <div className="board-tabs justify-self-start" role="group" aria-label="View" data-slide-track=""><SlideMark className="rounded-md bg-background shadow-sm"/><Button type="button" variant="ghost" aria-pressed={!preview} onClick={()=>setPreview(false)}>Edit</Button><Button type="button" variant="ghost" aria-pressed={preview} onClick={()=>setPreview(true)}>Preview</Button></div>
       {preview?<ReleaseCard entry={{id:entry?.id??'',title:title||'Untitled release',body,kind,labels:splitWords(labels),published_at:entry?.published_at??null,version:entry?.version??0,links}} href={href} detail/>:<>
         <Label>Release title<Input required minLength={4} maxLength={120} value={title} onChange={e=>setTitle(e.target.value)}/></Label>
         <Label>Release notes<Textarea required minLength={10} maxLength={12000} rows={7} value={body} onChange={e=>setBody(e.target.value)} /></Label>
@@ -79,10 +80,11 @@ function ReleaseEditor({entry,base,href,close,refresh}:{entry?:Release;base:stri
 }
 export function StaffReleases({base,href,revision,refresh}:{base:string;href:string;revision:number;refresh:()=>void}){
   const {data,error,retry}=useData<Release[]>(base+'/releases?staff=1',revision)??{};
-  const [editor,setEditor]=useState<Release|'new'>();
+  const [editor,setEditor]=useState<Release>();
+  const [creating,setCreating]=useOpenForm('new-release');
   const [publication,setPublication]=useState<Release>();
   const action=useAction();
-  return <><PageHeading title="Releases" description="Write and publish updates for your customers."><Button onClick={()=>setEditor('new')}><Plus size={16}/> New release</Button></PageHeading>
+  return <><PageHeading title="Releases" description="Write and publish updates for your customers."><Button onClick={()=>setCreating(true)}><Plus size={16}/> New release</Button></PageHeading>
   <section className="content-panel">
   {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:!data.length?<Empty title="No release notes yet"/>:<div className="settings-list">{data.map(entry=><article key={entry.id} className="setting-row">
     <span className="setting-icon"><FileText size={19}/></span><div className="grow"><h2>{entry.title}</h2><p>{entry.published_at?day(entry.published_at):'Draft'} · <span className="capitalize">{entry.kind}</span></p></div>
@@ -92,7 +94,7 @@ export function StaffReleases({base,href,revision,refresh}:{base:string;href:str
   </article>)}</div>}
   </section>
   {!publication&&<NoticeBox message={action.message}/>}
-  <Closing>{editor&&<ReleaseEditor entry={editor==='new'?undefined:editor} base={base} href={href} close={()=>setEditor(undefined)} refresh={refresh}/>}</Closing>
+  <Closing>{(creating||editor)&&<ReleaseEditor entry={creating?undefined:editor} base={base} href={href} close={()=>{setEditor(undefined);if(creating)setCreating(false);}} refresh={refresh}/>}</Closing>
   <Closing>{publication&&<Modal title={publication.published_at?'Unpublish release':'Publish release'} description={publication.title} close={()=>setPublication(undefined)}><div className="form-stack">
     <p>{publication.published_at?'This entry will disappear from the public changelog. It will still be available as a draft.':'The entry will appear on the public changelog with today’s publication date.'}</p>
     <NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={()=>setPublication(undefined)}>Cancel</Button>

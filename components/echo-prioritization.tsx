@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { Pencil, Settings2 } from 'lucide-react';
+import { Pencil, Search, Settings2 } from 'lucide-react';
+import { PageHeading } from './app-shell';
 import { useState, type FormEvent } from 'react';
 import type { CandidateRanking, CandidateScore, PrioritizationSettings, RankedCandidate } from '../lib/echo/candidate-model';
 import { Closing, Empty, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
@@ -42,7 +43,7 @@ function ScoreEditor({ base, candidate, settings, close, saved }: {
     if (result) saved();
   }
 
-  return <Modal title="Edit RICE score" description={candidate.title} close={close}>
+  return <Modal drawer title="Edit RICE score" description={candidate.title} close={close}>
     <form className="form-stack" onSubmit={save}>
       {previous && !current && <p className="muted">This candidate was scored using earlier settings. Enter the estimates using the current units to rank it again.</p>}
       <Label className="form-stack small wrap-anywhere">Reach ({settings.period})
@@ -65,8 +66,8 @@ function ScoreEditor({ base, candidate, settings, close, saved }: {
       </Label>
       <NoticeBox error={action.error}/>
       <div className="form-actions">
-        <Button disabled={action.pending} aria-busy={action.pending}>Save score</Button>
         <Button type="button" variant="outline" onClick={close}>Cancel</Button>
+        <Button disabled={action.pending} aria-busy={action.pending}>Save score</Button>
       </div>
     </form>
   </Modal>;
@@ -89,7 +90,7 @@ function SettingsEditor({ base, settings, close, saved }: {
     if (result) saved();
   }
 
-  return <Modal title="Scoring settings" description="Scores entered under earlier settings keep their original units and stay out of the current ranking until reviewed." close={close}>
+  return <Modal drawer title="Scoring settings" description="Scores entered under earlier settings keep their original units and stay out of the current ranking until reviewed." close={close}>
     <form className="form-stack" onSubmit={save}>
       <Label className="form-stack small">Reach period<Input required maxLength={60} value={period} onChange={e => setPeriod(e.target.value)}/></Label>
       <Label className="form-stack small">Effort unit<Input required maxLength={60} value={effortUnit} onChange={e => setEffortUnit(e.target.value)}/></Label>
@@ -112,8 +113,8 @@ function SettingsEditor({ base, settings, close, saved }: {
       </fieldset>
       <NoticeBox error={action.error}/>
       <div className="form-actions">
-        <Button disabled={action.pending} aria-busy={action.pending}>Save settings</Button>
         <Button type="button" variant="outline" onClick={close}>Cancel</Button>
+        <Button disabled={action.pending} aria-busy={action.pending}>Save settings</Button>
       </div>
     </form>
   </Modal>;
@@ -137,14 +138,12 @@ export function Prioritization({ base, href, canWrite }: { base: string; href: s
     setMessage(note);
   }
 
-  return <section className="form-stack">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h1 className="text-2xl font-semibold">Prioritization</h1>
-        <p className="text-sm text-muted-foreground">Compare impact and effort, then rank candidates by RICE.</p></div>
+  return <><PageHeading title="Prioritization" description="Compare impact and effort, then rank candidates by RICE.">
       {canWrite && data && <Button variant="outline" onClick={() => setEditingSettings(true)}><Settings2 size={16}/> Scoring settings</Button>}
-    </div>
+    </PageHeading>
+    <div className="feedback-list">
     <NoticeBox error={state?.error} message={message} retry={state?.retry}/>
-    {data && <div className="content-panel px-4 py-3 text-sm">
+    {data && <div className="content-panel px-6 py-4 text-sm">
       <p><strong>RICE</strong> = Reach × Impact × Confidence ÷ Effort</p>
       <dl className="mt-2 grid gap-2 sm:grid-cols-3">
         <div><dt className="text-muted-foreground">Reach period</dt><dd className="wrap-anywhere">{data.settings.period}</dd></div>
@@ -152,14 +151,14 @@ export function Prioritization({ base, href, canWrite }: { base: string; href: s
         <div><dt className="text-muted-foreground">Effort unit</dt><dd className="wrap-anywhere">{data.settings.effortUnit}</dd></div>
       </dl>
     </div>}
-    <Label className="form-stack small max-w-sm">Search candidates
-      <Input type="search" maxLength={120} value={q} onChange={e => { setQuery(e.target.value); setPage(1); }}/>
-    </Label>
+    <section className="content-panel">
+    <div className="filter-bar"><Label className="searchbox"><Search size={16}/><span className="sr-only">Search candidates</span>
+      <Input type="search" maxLength={120} placeholder="Search candidates" value={q} onChange={e => { setQuery(e.target.value); setPage(1); }}/></Label></div>
     {!state ? <Loading/> : data?.candidates.length ? <>
-      <ol aria-label="Feature candidates" className="grid gap-3">
+      <ol aria-label="Feature candidates">
         {data.candidates.map(candidate => {
           const score = candidate.score;
-          return <li key={candidate.id} className="content-panel grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto]">
+          return <li key={candidate.id} className="candidate-row grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
             <div className="min-w-0">
               <div className="flex flex-wrap items-baseline gap-x-3">
                 {candidate.rank !== null && <span className="text-sm font-semibold tabular-nums">Rank {candidate.rank}</span>}
@@ -184,7 +183,9 @@ export function Prioritization({ base, href, canWrite }: { base: string; href: s
       </ol>
       <PageNav page={page} size={data.pageSize} total={data.total} change={setPage}/>
     </> : data && <Empty title={q ? 'No matching candidates' : 'No feature candidates'} description={q ? 'Try a different title.' : 'Ideas from your feedback boards will appear here.'}/>}
+    </section>
+    </div>
     <Closing>{editing && data && <ScoreEditor base={base} candidate={editing} settings={data.settings} close={() => setEditing(undefined)} saved={() => saved('RICE score saved.')}/>}</Closing>
     <Closing>{editingSettings && data && <SettingsEditor base={base} settings={data.settings} close={() => setEditingSettings(false)} saved={() => saved('Scoring settings saved.')}/>}</Closing>
-  </section>;
+  </>;
 }
