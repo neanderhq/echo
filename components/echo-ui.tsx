@@ -5,27 +5,48 @@ import { Button } from './ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { PageSkeleton, Shimmer } from './motion';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, Inbox, X } from 'lucide-react';
 import { api, RequestProblem } from '../lib/echo/request';
 import { statusNames, type Status, type Viewer, type VisitorAction } from '../lib/echo/model';
 
 export { api, RequestProblem };
-export function send<T=unknown>(url:string,data?:unknown,method='POST'){
-  return api<T>(url,{method,headers:{'Content-Type':'application/json'},body:method==='DELETE'?undefined:JSON.stringify(data??{})});
+type Kept={url:string;data?:unknown;error?:string;status?:number;retry?:()=>void};
+// Answers already shown in this tab, so a page visited before opens at once and refreshes behind.
+// The server still checks every request. Anything saved, and every sign-in or sign-out, clears them.
+const kept=new Map<string,Kept>();
+let era=0;
+function forget(){era++;kept.clear();}
+function keep(url:string,data:unknown,since:number){
+  const entry:Kept={url,data};
+  if(since!==era||typeof window==='undefined')return entry;
+  kept.delete(url);kept.set(url,entry);
+  if(kept.size>60)kept.delete(kept.keys().next().value!);
+  return entry;
+}
+/** Loads a page someone is about to open, for example while the pointer is on its link. */
+export function preload(url:string){
+  const since=era;
+  if(!kept.has(url))void api(url).then(data=>keep(url,data,since),()=>{});
+}
+export async function send<T=unknown>(url:string,data?:unknown,method='POST'){
+  try{return await api<T>(url,{method,headers:{'Content-Type':'application/json'},body:method==='DELETE'?undefined:JSON.stringify(data??{})});}
+  finally{forget();}
 }
 export function useData<T>(url:string|null,revision=0){
-  const [state,set]=useState<{url:string;data?:T;error?:string;status?:number;retry?:()=>void}>();
+  const [state,set]=useState<Kept>();
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     if(!url)return;
-    const controller=new AbortController();
+    const controller=new AbortController(), since=era;
     // A newer request replaces this one, so a cancelled answer is never shown.
-    api<T>(url,{signal:controller.signal}).then(data=>{if(!controller.signal.aborted)set({url,data});},error=>{
-      if(!controller.signal.aborted)set({url,error:error.message,status:error.status,retry:()=>setAttempt(n=>n+1)});
+    api<T>(url,{signal:controller.signal}).then(data=>{if(!controller.signal.aborted)set(keep(url,data,since));},error=>{
+      if(controller.signal.aborted)return;
+      kept.delete(url);
+      set({url,error:error.message,status:error.status,retry:()=>setAttempt(n=>n+1)});
     });
     return ()=>controller.abort();
   },[url,revision,attempt]);
-  return state?.url===url?state:undefined;
+  return (state?.url===url?state:url?kept.get(url):undefined) as (Kept&{data?:T})|undefined;
 }
 export function useAction(){
   const [pending,setPending]=useState(false);
@@ -86,12 +107,12 @@ export function NoticeBox({error,message,retry}:{error?:string;message?:string;r
   </Alert>;
 }
 export function Loading(){
-  return <PageSkeleton label="Loading"><div className="loading">
-    <Shimmer className="h-3 w-32 rounded"/><Shimmer className="h-3 w-3/4 rounded"/>
-  </div></PageSkeleton>;
+  return <PageSkeleton label="Loading">{['w-1/3','w-1/2','w-2/5','w-1/4'].map(width=><div className="loading" key={width}>
+    <Shimmer className={'h-3 rounded '+width}/><Shimmer className="h-3 w-3/4 rounded"/>
+  </div>)}</PageSkeleton>;
 }
 export function Empty({title,description,action}:{title:string;description?:string;action?:ReactNode}){
-  return <div className="empty"><span className="empty-mark" aria-hidden>◇</span><h2>{title}</h2>{description&&<p>{description}</p>}{action}</div>;
+  return <div className="empty"><span className="empty-mark" aria-hidden><Inbox size={18}/></span><h2>{title}</h2>{description&&<p>{description}</p>}{action}</div>;
 }
 export const authTagline='Give customer feedback a home.';
 const ClosingContext=createContext(false);

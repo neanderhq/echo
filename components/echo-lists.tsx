@@ -5,10 +5,11 @@ import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
 import { Choice, ChoiceGroup, ChoiceItem } from './echo-choice';
 import { PageHeading } from './app-shell';
+import { SlideMark } from './motion';
 import Link from 'next/link';
 import { usePathname,useRouter,useSearchParams } from 'next/navigation';
-import { useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowUpRight, Check, ChevronUp, Download, Filter, Globe, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { ArrowUpRight, Check, ChevronUp, Download, Globe, ListFilter, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck } from 'lucide-react';
 import { feedbackViews,manager,roadmapStatuses,statuses,statusNames, type Board, type Post, type PostPage, type RoadmapPage, type Viewer } from '../lib/echo/model';
 import { Closing, useLeave, day,Empty,Loading,Modal,NoticeBox,PageNav,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
 
@@ -18,12 +19,19 @@ const filterNames=Object.keys(defaults) as (keyof Filters)[];
 const viewNames={new:'New this week',reply:'Needs a reply',active:'Open ideas'};
 
 function boardIcon(board:Board){return board.audience==='public'?<Globe size={15}/>:board.audience==='staff'?<LockKeyhole size={15}/>:<ShieldCheck size={15}/>;}
+/** The first request of the feedback list, so it can be loaded ahead. */
+export const firstFeedback=(base:string,staffView:boolean)=>base+'/posts?sort=trending&archived=0&page=1'+(staffView?'&staff=1':'');
 export function BoardList({boards,selected,choose}:{boards:Board[];selected:string;choose:(id:string)=>void}){
-  return <nav className="board-nav" aria-label="Feedback boards">
-    <h2>Boards</h2>
-    <Button variant="ghost" className={selected?'':'selected'} onClick={()=>choose('')} aria-pressed={!selected}><MessageCircle size={15}/><span>All feedback</span><small>{boards.reduce((n,b)=>n+b.total,0)}</small></Button>
-    {boards.map(b=><Button variant="ghost" key={b.id} className={selected===b.id?'selected':''} onClick={()=>choose(b.id)} aria-pressed={selected===b.id}>
-      {boardIcon(b)}<span>{b.name}</span><small>{b.total}</small></Button>)}
+  const track=useRef<HTMLElement>(null);
+  // On a phone the tabs scroll sideways, so the chosen one is brought into view.
+  useEffect(()=>{
+    const nav=track.current, on=nav?.querySelector<HTMLElement>('[aria-pressed=true]');
+    if(nav&&on&&nav.scrollWidth>nav.clientWidth)nav.scrollLeft=on.offsetLeft-(nav.clientWidth-on.offsetWidth)/2;
+  },[selected]);
+  return <nav ref={track} className="board-tabs" data-slide-track="" aria-label="Feedback boards"><SlideMark className="rounded-md bg-background shadow-sm"/>
+    <Button variant="ghost" onClick={()=>choose('')} aria-pressed={!selected}><span>All feedback</span><small>{boards.reduce((n,b)=>n+b.total,0)}</small></Button>
+    {boards.map(b=><Button variant="ghost" key={b.id} onClick={()=>choose(b.id)} aria-pressed={selected===b.id}>
+      {b.audience!=='public'&&boardIcon(b)}<span>{b.name}</span><small>{b.total}</small></Button>)}
   </nav>;
 }
 export function CreatePost({base,href,boards,board,viewer,identify,close,refresh,onOpen}:{viewer:Viewer|null;identify?:Identify;base:string;href:string;boards:Board[];board:string;close:()=>void;refresh:()=>void;onOpen:(id:string)=>void}){
@@ -72,14 +80,30 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
   const filter={...initial};
   for(const name of filterNames)filter[name]=saved.get(name)??initial[name];
   const page=Math.max(1,Number.parseInt(saved.get('page')??'')||1);
-  const [draft,setDraft]=useState<Filters>(filter);
-  const [seen,setSeen]=useState(query);
-  if(seen!==query){setSeen(query);setDraft(filter);}
-  function show(next:Filters,nextPage=1){
+  // The box follows the address (Back, a shared link), but not the searches it asked for itself: someone may still be typing.
+  const [text,setText]=useState(filter.q);
+  const [shown,setShown]=useState(filter.q);
+  const [asked,setAsked]=useState<string[]>([]);
+  if(shown!==filter.q){
+    setShown(filter.q);
+    if(asked.includes(filter.q))setAsked(asked.slice(asked.indexOf(filter.q)+1));
+    else{setAsked([]);setText(filter.q);}
+  }
+  const typing=useRef<number>(undefined);
+  useEffect(()=>()=>window.clearTimeout(typing.current),[]);
+  function show(next:Filters,nextPage=1,replace=false){
+    window.clearTimeout(typing.current);
     const address=new URLSearchParams();
     for(const name of filterNames)if(next[name]!==initial[name])address.set(name,next[name]);
     if(nextPage>1)address.set('page',String(nextPage));
-    router.push(path+(address.size?'?'+address:''),{scroll:nextPage!==page});
+    if(next.q!==filter.q)setAsked([...asked,next.q]);
+    const to=path+(address.size?'?'+address:'');
+    if(replace)router.replace(to,{scroll:false});else router.push(to,{scroll:nextPage!==page});
+  }
+  function search(value:string){
+    setText(value);
+    window.clearTimeout(typing.current);
+    typing.current=window.setTimeout(()=>show({...filter,q:value},1,true),250);
   }
   const [creating,setCreating]=useState(false);
   const [filterOpen,setFilterOpen]=useState(Boolean(filter.show||filter.status||filter.category));
@@ -93,10 +117,16 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
   const emptyDescription=staffView
     ? 'Customer requests will appear here as they arrive.'
     : selected ? 'Use New post to share the first request on this board.' : 'Use New post to share the first request.';
-  const board=boards.find(b=>b.id===draft.board);
-  function choose(id:string){if(navigateBoard){navigateBoard(id);return;}const next={...draft,board:id,category:''};show(next);}
-  function apply(event:FormEvent){event.preventDefault();show(draft);}
-  function clear(){setDraft(initial);show(initial);}
+  const set=(change:Partial<Filters>)=>show({...filter,q:text,...change});
+  const inUse=[filter.status,filter.category,filter.show,filter.archived==='1',filter.sort!==defaults.sort].filter(Boolean).length;
+  // While someone searches, the rows of the same view stay until the new ones arrive.
+  const scope=[base,filter.board,filter.category,filter.status,filter.sort,filter.archived,filter.show].join('|');
+  const [last,setLast]=useState<{scope:string;data:PostPage}>();
+  if(data&&last?.data!==data)setLast({scope,data});
+  const list=data??(last?.scope===scope?last.data:undefined);
+  function choose(id:string){window.clearTimeout(typing.current);if(navigateBoard){navigateBoard(id);return;}set({board:id,category:''});}
+  function apply(event:FormEvent){event.preventDefault();show({...filter,q:text},1,true);}
+  function clear(){setText('');show({...initial,board:filter.board});}
   const csv=new URLSearchParams(params);csv.delete('staff');csv.delete('page');
   const create=<Button disabled={!boards.length} onClick={()=>setCreating(true)}><Plus size={16}/> New post</Button>;
   return <>
@@ -105,37 +135,37 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
     </PageHeading>:<section className="hero"><div className="hero-content">
       <h1>Help shape what’s next.</h1><p>Share an idea, vote for what matters, and see what we’re building.</p>
       </div></section>}
-    <div className={staffView?'workspace-list':'board-layout'}>
-      <BoardList boards={boards} selected={filter.board} choose={choose}/>
-      <section className="content-panel">
-        {!staffView&&<header className="section-head"><div><h2>{selected?.name??'All feedback'}</h2><p>{selected?.description??'Explore ideas from the community.'}</p></div>{create}</header>}
+    <div className="feedback-list">
+      <div className="list-tools"><BoardList boards={boards} selected={filter.board} choose={choose}/>{!staffView&&create}</div>
+      {!staffView&&<h2 className="sr-only">{selected?.name??'All feedback'}</h2>}
+      {selected?.description&&<p className="muted">{selected.description}</p>}
+      <section className="content-panel" aria-busy={!data&&!error}>
         <form className="filter-bar" aria-label="Feedback filters" onSubmit={apply}>
-          <Label className="searchbox"><Search size={17}/><span className="sr-only">Search feedback</span><Input type="search" value={draft.q} maxLength={120} placeholder="Search feedback" onChange={e=>setDraft({...draft,q:e.target.value})}/></Label>
-          <Button variant="outline" type="button" aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}><Filter size={16}/> Filters</Button>
-          <Button variant="outline" type="submit">Apply</Button>
+          <Label className="searchbox"><Search size={17}/><span className="sr-only">Search feedback</span><Input type="search" value={text} maxLength={120} placeholder="Search feedback" onChange={e=>search(e.target.value)}/></Label>
+          <Button variant="outline" type="button" aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}><ListFilter size={16}/> Filters{inUse>0&&<span className="filter-count">{inUse}</span>}</Button>
           {filterOpen&&<div className="filter-extra">
-            <Choice label="Sort" value={draft.sort} onValueChange={next=>setDraft({...draft,sort:next})}><ChoiceItem value="trending">Trending</ChoiceItem><ChoiceItem value="top">Top voted</ChoiceItem><ChoiceItem value="newest">Newest</ChoiceItem></Choice>
-            <Choice label="Status" value={draft.status} onValueChange={next=>setDraft({...draft,status:next})}><ChoiceItem value="">All statuses</ChoiceItem>{statuses.map(s=><ChoiceItem key={s} value={s}>{statusNames[s]}</ChoiceItem>)}</Choice>
-            <Choice label="Category" value={draft.category} onValueChange={next=>setDraft({...draft,category:next})}><ChoiceItem value="">All categories</ChoiceItem>{(board?[board]:boards).map(b=><ChoiceGroup key={b.id} label={b.name}>{b.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</ChoiceGroup>)}</Choice>
-            {staffView&&<Choice label="Show" value={draft.show} onValueChange={next=>setDraft({...draft,show:next})}><ChoiceItem value="">All feedback</ChoiceItem>{feedbackViews.map(view=><ChoiceItem key={view} value={view}>{viewNames[view]}</ChoiceItem>)}</Choice>}
-            {staffView&&<Choice label="Visibility" value={draft.archived} onValueChange={next=>setDraft({...draft,archived:next})}><ChoiceItem value="0">Active</ChoiceItem><ChoiceItem value="1">Archived</ChoiceItem></Choice>}
+            <Choice label="Sort" value={filter.sort} onValueChange={next=>set({sort:next})}><ChoiceItem value="trending">Trending</ChoiceItem><ChoiceItem value="top">Top voted</ChoiceItem><ChoiceItem value="newest">Newest</ChoiceItem></Choice>
+            <Choice label="Status" value={filter.status} onValueChange={next=>set({status:next})}><ChoiceItem value="">All statuses</ChoiceItem>{statuses.map(s=><ChoiceItem key={s} value={s}>{statusNames[s]}</ChoiceItem>)}</Choice>
+            <Choice label="Category" value={filter.category} onValueChange={next=>set({category:next})}><ChoiceItem value="">All categories</ChoiceItem>{(selected?[selected]:boards).map(b=><ChoiceGroup key={b.id} label={b.name}>{b.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</ChoiceGroup>)}</Choice>
+            {staffView&&<Choice label="Show" value={filter.show} onValueChange={next=>set({show:next})}><ChoiceItem value="">All feedback</ChoiceItem>{feedbackViews.map(view=><ChoiceItem key={view} value={view}>{viewNames[view]}</ChoiceItem>)}</Choice>}
+            {staffView&&<Choice label="Visibility" value={filter.archived} onValueChange={next=>set({archived:next})}><ChoiceItem value="0">Active</ChoiceItem><ChoiceItem value="1">Archived</ChoiceItem></Choice>}
             <Button type="button" variant="ghost" onClick={clear}>Clear filters</Button>
           </div>}
         </form>
-        {data&&<div className="result-meta" aria-live="polite">{data.total} {data.total===1?'result':'results'}{filter.q&&<> for “{filter.q}”</>}</div>}
-        {error?<div className="panel-padded"><NoticeBox error={error}/><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Try again</Button></div>:!data?<Loading/>:!data.posts.length?(narrowed
+        {list&&<div className="result-meta" aria-live="polite">{list.total} {list.total===1?'result':'results'}{filter.q&&<> for “{filter.q}”</>}</div>}
+        {error?<div className="panel-padded"><NoticeBox error={error}/><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Try again</Button></div>:!list?<Loading/>:!list.posts.length?(narrowed
           ? <Empty title="No matching feedback" description="Try a different search or clear your filters."
               action={<Button variant="outline" onClick={clear}>Clear filters</Button>}/>
           : <Empty title="No feedback yet" description={emptyDescription}/>)
           :<div className="post-list">
-          {data.posts.map(p=><article key={p.id} className="post-row">
+          {list.posts.map(p=><article key={p.id} className="post-row">
             <Vote post={p} base={base} viewer={viewer} identify={identify} refresh={refresh}/>
             <div className="post-summary"><PostHeading staff={staffView}><Link href={href+(staffView?'/staff/post/':'/post/')+p.id}>{p.title}</Link></PostHeading>
               <p>{p.body}</p><div className="post-meta"><span>{p.board}</span>{p.category&&<span>{p.category}</span>}<span><MessageCircle size={13}/> {p.comments}</span>{staffView&&p.owner&&<span>{p.owner}</span>}</div></div>
             <div className="post-status"><StatusPill status={p.status}/>{staffView&&p.archived&&<small>Archived</small>}</div>
           </article>)}
         </div>}
-        {data&&<PageNav page={page} total={data.total} size={data.pageSize} change={next=>show(filter,next)}/>}
+        {list&&<PageNav page={page} total={list.total} size={list.pageSize} change={next=>show({...filter,q:text},next)}/>}
       </section>
     </div>
     <Closing>{creating&&<CreatePost viewer={viewer} identify={identify} base={base} href={href} boards={boards} board={filter.board} refresh={refresh} close={()=>setCreating(false)} onOpen={openPost}/>}</Closing>

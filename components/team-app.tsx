@@ -1,18 +1,18 @@
 'use client';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import { Activity, ArrowDownWideNarrow, ArrowUpRight, Bell, BookOpen, LayoutDashboard, LayoutGrid, MessageCircle, Users } from 'lucide-react';
 import { manager, staff, type Board, type Viewer } from '../lib/echo/model';
 import { AppShell, type Destination } from './app-shell';
 import { Dashboard } from './team-dashboard';
-import { PostList } from './echo-lists';
+import { firstFeedback, PostList } from './echo-lists';
 import { Inbox } from './echo-inbox';
 import { PostDetail, type Detail } from './echo-post';
 import { Prioritization } from './echo-prioritization';
 import { StaffReleases } from './echo-releases';
 import { ActivityPage, BoardsSettings, PeopleSettings } from './echo-settings';
-import { Closing, Empty, NoticeBox, send, useAction, useData } from './echo-ui';
+import { Closing, Empty, NoticeBox, preload, send, useAction, useData } from './echo-ui';
 import { AppLoader, PageEnter } from './motion';
 import { ProductIcon, productName } from './shell';
 import { TeamSignIn } from './team-sign-in';
@@ -37,6 +37,22 @@ function pagesFor(home: string, viewer: Viewer) {
 }
 
 /** Stays mounted across the team's pages, so the sidebar never reloads. */
+// The first request of each team page, loaded while the pointer or keyboard is on its link.
+function loadAhead(href: string) {
+  const [, slug, page = ''] = /^\/w\/([^/]+)\/staff(?:\/([a-z]+))?$/.exec(href) ?? [];
+  if (!slug) return;
+  const base = '/api/echo/' + slug;
+  const first: Record<string, string> = {
+    '': base + '/dashboard', feedback: firstFeedback(base, true), prioritization: base + '/prioritization?q=&page=1',
+    releases: base + '/releases?staff=1', people: base + '/members?q=&page=1&kind=staff', activity: base + '/activity?page=1',
+  };
+  if (first[page]) preload(first[page]);
+}
+function TeamLink(props: ComponentProps<typeof Link>) {
+  const ahead = () => loadAhead(String(props.href));
+  return <Link {...props} onPointerEnter={ahead} onFocus={ahead} />;
+}
+
 export function TeamApp({ slug, children }: { slug: string; children: ReactNode }) {
   const base = '/api/echo/' + slug, href = '/w/' + slug, home = href + '/staff';
   const path = usePathname();
@@ -66,7 +82,7 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
   if (post) crumbs.push({ label: record.path === path ? record.title : 'Post', href: undefined });
   return (
     <TeamContext.Provider value={team}>
-      <AppShell link={Link} brand={{ name: productName, href: home, mark: <ProductIcon aria-hidden="true" /> }}
+      <AppShell link={TeamLink} brand={{ name: productName, href: home, mark: <ProductIcon aria-hidden="true" /> }}
         workspace={{ name: team.workspace, logo: team.logo }}
         groups={[{ caption: 'Workspace', items: pages.workspace }]} manage={pages.manage.length ? pages.manage : undefined}
         account={{

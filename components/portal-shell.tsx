@@ -6,10 +6,10 @@ import { Bell, BookOpen, ChevronDown, Compass, LogOut, MessageCircle } from 'luc
 import type { Company } from '../lib/echo/portal';
 import type { Board, Viewer, VisitorAction } from '../lib/echo/model';
 import { Inbox } from './echo-inbox';
-import { PostList, Roadmap } from './echo-lists';
+import { firstFeedback, PostList, Roadmap } from './echo-lists';
 import { PostDetail, type Detail } from './echo-post';
 import { PublicReleases } from './echo-releases';
-import { Closing, Empty, Loading, NoticeBox, send, useAction, useData, type Identify, type Saved } from './echo-ui';
+import { Closing, preload, Empty, Loading, NoticeBox, send, useAction, useData, type Identify, type Saved } from './echo-ui';
 import { avatarInitials, InitialsAvatar } from './initials-avatar';
 import { PageEnter, SlideMark } from './motion';
 import { Button } from './ui/button';
@@ -41,9 +41,9 @@ export function PortalShell({ company, children }: { company: Company; children:
   } : null, [base, href, viewer, state, revision, refresh, router]);
   const finished = useCallback((result: Saved) => { setAsking(undefined); refresh(); asking?.done?.(result); }, [asking, refresh]);
   const tabs = [
-    { name: 'Feedback', to: href, active: path === href || path.startsWith(href + '/post/') || path.startsWith(href + '/board/'), icon: MessageCircle },
-    { name: 'Roadmap', to: href + '/roadmap', active: path === href + '/roadmap', icon: Compass },
-    { name: 'Changelog', to: href + '/changelog', active: path.startsWith(href + '/changelog'), icon: BookOpen },
+    { name: 'Feedback', to: href, active: path === href || path.startsWith(href + '/post/') || path.startsWith(href + '/board/'), icon: MessageCircle, data: firstFeedback(base, false) },
+    { name: 'Roadmap', to: href + '/roadmap', active: path === href + '/roadmap', icon: Compass, data: base + '/roadmap?page=1' },
+    { name: 'Changelog', to: href + '/changelog', active: path.startsWith(href + '/changelog'), icon: BookOpen, data: base + '/releases' },
   ];
   return <div className="echo-app">
     <a className="skip-link" href="#main-content">Skip to content</a>
@@ -51,7 +51,8 @@ export function PortalShell({ company, children }: { company: Company; children:
       <Link className="company" href={href} aria-label={company.name + ' feedback'}>
         {company.logo ? <img className="company-logo" src={company.logo} alt="" /> : <span className="company-mark" aria-hidden="true">{avatarInitials(company.name)}</span>}<strong>{company.name}</strong>
       </Link>
-      <nav className="site-nav" data-slide-track="" aria-label="Main navigation"><SlideMark className="border-b-2 border-primary bg-accent" />{tabs.map(tab => <Link href={tab.to} key={tab.name} aria-current={tab.active ? 'page' : undefined}><tab.icon size={16} />{tab.name}</Link>)}</nav>
+      <nav className="site-nav" data-slide-track="" aria-label="Main navigation"><SlideMark className="border-b-2 border-primary bg-accent" />{tabs.map(tab => <Link href={tab.to} key={tab.name} aria-current={tab.active ? 'page' : undefined}
+        onPointerEnter={() => preload(tab.data)} onFocus={() => preload(tab.data)}><tab.icon size={16} />{tab.name}</Link>)}</nav>
       <div className="account-actions">{viewer && <>
         <Button variant="ghost" size="icon" type="button" onClick={() => setInbox(true)} aria-label="Notifications"><Bell size={18} /></Button>
         <DropdownMenu modal={false}>
@@ -89,7 +90,7 @@ export function PortalPage({ view }: { view: string[] }) {
   const { href, boards } = portal;
   const [area, id] = view;
   const board = area === 'board' ? boards.find(item => item.slug === id) : undefined;
-  if (!area || board) return <PostList key={board?.id ?? 'all'} {...portal} initialBoard={board?.id} staffView={false}
+  if (!area || board) return <PostList {...portal} initialBoard={board?.id} staffView={false}
     openPost={next => router.push(href + '/post/' + next)}
     navigateBoard={next => { const chosen = boards.find(item => item.id === next); router.push(chosen ? href + '/board/' + chosen.slug : href); }} />;
   if (area === 'post' && id) return <PortalPost key={id} id={id} portal={portal} />;
