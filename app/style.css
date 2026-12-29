@@ -47,7 +47,7 @@ hr { border: 0; border-top: 1px solid var(--border); }
 :root { --segment-active: #ffffff; }
 .dark { --segment-active: #4a4a4a; }
 .board-tabs { position: relative; display: inline-flex; flex-wrap: wrap; align-items: center; max-width: 100%; padding: 2px; border-radius: 8px; background: var(--muted); }
-.board-tabs [data-slot=button] { position: relative; min-width: 0; max-width: 100%; height: auto; min-height: 32px; padding: 4px 10px; gap: 6px; border-radius: 6px; white-space: normal; text-align: start; color: var(--muted-foreground); background: none; }
+.board-tabs [data-slot=button] { position: relative; min-width: 0; max-width: 100%; height: auto; min-height: 32px; padding: 4px 10px; gap: 6px; border-radius: 6px; white-space: normal; text-align: start; color: color-mix(in srgb, var(--muted-foreground) 88%, var(--foreground)); background: none; }
 .board-tabs [data-slot=button]:is(:hover, [aria-pressed=true]) { color: var(--foreground); background: none; }
 /* Until the sliding mark has its place, the choice itself is filled. */
 .board-tabs:not([data-slide-ready]) [aria-pressed=true] { background: var(--segment-active); }
