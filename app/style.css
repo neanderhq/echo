@@ -46,7 +46,7 @@ hr { border: 0; border-top: 1px solid var(--border); }
 /* The selected choice on a grey track stands out in light and dark. */
 :root { --segment-active: #ffffff; }
 .dark { --segment-active: #4a4a4a; }
-.board-tabs { position: relative; display: inline-flex; flex-wrap: wrap; align-items: center; max-width: 100%; padding: 2px; border-radius: 8px; background: var(--muted); }
+.board-tabs { position: relative; display: inline-flex; width: fit-content; flex-wrap: wrap; align-items: center; max-width: 100%; padding: 2px; border-radius: 8px; background: var(--muted); }
 .board-tabs [data-slot=button] { position: relative; min-width: 0; max-width: 100%; height: auto; min-height: 32px; padding: 4px 10px; gap: 6px; border-radius: 6px; white-space: normal; text-align: start; color: color-mix(in srgb, var(--muted-foreground) 88%, var(--foreground)); background: none; }
 .board-tabs [data-slot=button]:is(:hover, [aria-pressed=true]) { color: var(--foreground); background: none; }
 /* Until the sliding mark has its place, the choice itself is filled. */
@@ -368,7 +368,7 @@ dd { font-weight: 500; }
   /* A thumb needs 44 px, also where the button looks smaller. */
   .more-button { min-height: 44px; }
   [data-slot=button][aria-label^="More actions for"] { position: relative; }
-  [data-slot=button][aria-label^="More actions for"]::before { content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+  [data-slot=button][aria-label^="More actions for"]::before { content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2)); }
   [data-slot=select-trigger] { font-size: 16px; }
   .settings-nav a { min-height: 44px; }
   .setting-buttons { justify-content: flex-start; }
