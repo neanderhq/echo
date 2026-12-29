@@ -246,6 +246,8 @@ test('board grant revocation checks administrator access around the delivery and
         if (loseAdminWhileWaiting) role = 'customer';
         return { rows: [{ acquired: !deliveryBusy }] };
       }
+      if (sql.startsWith('SET LOCAL lock_timeout')) return { rows: [] };
+      if (sql.includes('SELECT pg_advisory_xact_lock')) throw Object.assign(new Error('Still held'), { code: '55P03' });
       if (sql.includes('SELECT * FROM boards')) return { rows: [{ id: boardId, version: 1, audience: 'custom' }] };
       if (sql.startsWith('DELETE FROM board_grants')) {
         assert.deepEqual(args, [boardId, account]);

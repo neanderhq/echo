@@ -45,9 +45,17 @@ export async function lockFeedbackDelivery(db: PoolClient, workspaceId: string) 
 }
 export async function requireFeedbackDeliveryLock(db: PoolClient, workspaceId: string) {
   // Eligibility changes take this lock before any workspace write lock.
-  const result = await one<{acquired: boolean}>(db,
+  const free = await one<{acquired: boolean}>(db,
     `SELECT pg_try_advisory_xact_lock(${feedbackDeliveryLockKey}) AS acquired`, [workspaceId]);
-  if (!result?.acquired) throw new Problem(503, 'Feedback email delivery is in progress. Try again shortly.');
+  if (free?.acquired) return;
+  // One email is usually sent within a moment, so wait briefly before giving up.
+  await db.query("SET LOCAL lock_timeout='1s'");
+  try { await lockFeedbackDelivery(db, workspaceId); }
+  catch (error) {
+    if ((error as { code?: string }).code !== '55P03') throw error;
+    throw new Problem(503, 'Feedback email delivery is in progress. Try again shortly.');
+  }
+  await db.query('SET LOCAL lock_timeout TO DEFAULT');
 }
 export const uuid = z.uuid();
 export const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{1,45}$/, 'Use 2–46 lowercase letters, numbers or hyphens.');

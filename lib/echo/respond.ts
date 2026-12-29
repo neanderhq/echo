@@ -1,33 +1,42 @@
 import { after } from 'next/server';
 import { Problem } from './db';
 import { ensureEmailSchedule, publishedEmailRuntime } from './email-schedule';
-import { drainFeedbackEmail } from './feedback-email';
+import { drainFeedbackEmail, feedbackEmailWaiting } from './feedback-email';
 import { mailEnabled } from './mail';
 
 export const resultHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
+
+// Without the published schedule, whatever the sending speed held back goes out a minute later.
+let nextRun: ReturnType<typeof setTimeout> | undefined;
+export async function sendPreviewEmail() {
+  try {
+    await drainFeedbackEmail();
+    if (nextRun || !await feedbackEmailWaiting()) return;
+    nextRun = setTimeout(() => { nextRun = undefined; void sendPreviewEmail(); }, 60_000);
+    nextRun.unref();
+  } catch {
+    console.error('Echo could not drain preview feedback email.');
+  }
+}
 
 function deliverAfterwards() {
   after(async () => {
     if (publishedEmailRuntime()) {
       if (!await ensureEmailSchedule()) console.error('Echo feedback email is queued while scheduling is unavailable.');
     } else if (mailEnabled()) {
-      await drainFeedbackEmail().catch(() => console.error('Echo could not drain preview feedback email.'));
+      await sendPreviewEmail();
     }
   });
 }
 
-export function deliverQueued(result: { emailQueued?: unknown; staffEmailCapped?: unknown }) {
-  if (Number(result.emailQueued) > 0 || result.staffEmailCapped === true) deliverAfterwards();
+export function deliverQueued(result: { emailQueued?: unknown }) {
+  if (Number(result.emailQueued) > 0) deliverAfterwards();
 }
 
 /** Sends a result, and starts delivery when it queued feedback email. */
 export function answer(result: object | undefined) {
   if (result instanceof Response) return result;
-  if (result && 'emailQueued' in result && 'staffEmailCapped' in result) {
-    const response = { ...result, staffEmailCapped: undefined };
-    deliverQueued(result);
-    return Response.json(response, { headers: resultHeaders });
-  }
+  if (result && 'emailQueued' in result) deliverQueued(result);
   return Response.json(result, { headers: resultHeaders });
 }
 

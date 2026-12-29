@@ -33,7 +33,9 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.equal(response.status,200);
     return (await response.json()).heldResponses;
   }
-  async function runSchedule(){
+  // Each run stands for the next minute, unless the sending speed itself is being checked.
+  async function runSchedule(nextMinute=true){
+    if(nextMinute) sql("UPDATE feedback_emails SET claimed_at=now()-interval '1 minute' WHERE state NOT IN ('queued','sending')");
     process.env.ECHO_DISPATCH_URL=origin+'/api/email/dispatch';
     const response=await handler(JSON.parse(schedule.Target.Input));
     assert.deepEqual(response,{status:200});
@@ -512,98 +514,38 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await expect(emailFrame.getByRole('link',{name:'Unsubscribe from feedback emails'})).toBeVisible();
     await desktop.page.screenshot({path:resultDir+'feedback-email-mailbox-phone.png',animations:'disabled'});
 
-    const budgetPost=(await addPost(author,board,'Feedback update budget')).id;
-    const priorAdmissions=Number(sql(`
-      SELECT count(*) FROM feedback_emails e JOIN workspaces w ON w.id=e.workspace_id
-      WHERE w.slug='${workspace}' AND e.created_at>now()-interval '1 hour'
-        AND e.customer_reply=false
-    `));
-    const remaining=30-priorAdmissions;
-    assert.ok(remaining>2);
-    for(let i=1;i<remaining;i++){
-      assert.equal((await status(admin,budgetPost,i%2?'review':'planned')).emailQueued,1);
-    }
-    await interact(follower,budgetPost,'vote');
-    assert.deepEqual(await api(admin,'/posts/'+budgetPost+'/status-email-preview'),{eligibleRecipients:2});
-    assert.deepEqual(await status(admin,budgetPost,remaining%2?'review':'planned'),
-      {id:budgetPost,emailQueued:1,emailOutcome:'partial'});
-    assert.deepEqual(states(budgetPost),{queued:remaining});
+    const busyPost=(await addPost(author,board,'A request many people want')).id;
+    const crowd=Array.from({length:60},()=>randomUUID());
+    sql(`
+      INSERT INTO accounts(id,email,name,email_verified_at) VALUES ${crowd.map(id=>`('${id}','${id}@crowd.example','Fixture voter',now())`).join(',')};
+      INSERT INTO memberships(workspace_id,account_id,role)
+        SELECT w.id,a.id,'customer' FROM workspaces w, accounts a WHERE w.slug='${workspace}' AND a.email LIKE '%@crowd.example';
+      INSERT INTO votes(post_id,account_id) SELECT '${busyPost}',id FROM accounts WHERE email LIKE '%@crowd.example';
+    `);
+    await interact(follower,busyPost,'vote');
+    const everyone=crowd.length+2;
+    assert.deepEqual(await api(admin,'/posts/'+busyPost+'/status-email-preview'),{eligibleRecipients:everyone});
+    assert.deepEqual(await status(admin,busyPost,'planned'),{id:busyPost,emailQueued:everyone,emailOutcome:'queued'});
+    assert.deepEqual(await status(admin,busyPost,'review'),{id:busyPost,emailQueued:everyone,emailOutcome:'queued'});
+    assert.deepEqual(states(busyPost),{queued:everyone,suppressed:everyone});
+    check('a status change queues email for every eligible voter and replaces an older one still waiting');
 
-    const disabledAtCapacity=await mode('disable-schedule');
-    assert.equal(disabledAtCapacity.schedule.State,'DISABLED');
+    const disabled=await mode('disable-schedule');
+    assert.equal(disabled.schedule.State,'DISABLED');
     await mode('schedule-unavailable');
     await restart();
     await mode('normal');
     assert.equal((await api(admin,'/email-delivery')).scheduled,false);
-    const before=new Set((await api(author,'/notices')).map(notice=>notice.id));
-    const body='The team will share the next update here.';
-    const saved=await addComment(admin,budgetPost,body);
-    assert.ok(saved.id);
-    assert.deepEqual(saved,{id:saved.id,emailQueued:0});
-    await expect.poll(async()=>(await api(admin,'/email-delivery')).scheduled).toBe(true);
-    assert.equal((await mode('normal')).scheduleWrites,disabledAtCapacity.scheduleWrites+1);
-    assert.deepEqual(states(budgetPost),{queued:remaining});
-    check('a capped published update restores the schedule without admitting email');
-
-    await admin.page.goto(origin+portal+'/staff/post/'+budgetPost);
+    await admin.page.goto(origin+portal+'/staff/post/'+busyPost);
     await admin.page.getByRole('button',{name:'Edit triage'}).click();
     await triage.getByRole('combobox',{name:'Status'}).click();
     await admin.page.getByRole('option',{name:'Complete',exact:true}).click();
-    await expect(triage.getByText('2 eligible voters.',{exact:true})).toBeVisible();
+    await expect(triage.getByText(everyone+' eligible voters.',{exact:true})).toBeVisible();
     await triage.getByRole('button',{name:'Save triage'}).click();
-    await expect(admin.page.getByText('Status updated. Could not queue feedback emails for eligible voters.')).toBeVisible();
-    const updated=await api(author,'/posts/'+budgetPost);
-    assert.equal(updated.post.status,'complete');
-    assert.equal(updated.discussion.find(row=>row.id===saved.id)?.body,body);
-    const notices=await api(author,'/notices');
-    assert.deepEqual(notices.filter(row=>row.post_id===budgetPost&&!before.has(row.id)).map(row=>row.event).sort(),
-      ['comment','status']);
-    assert.deepEqual(states(budgetPost),{queued:remaining});
-
-    sql(`
-      WITH older_jobs AS (
-        SELECT id,row_number() OVER (ORDER BY id) AS position FROM feedback_emails
-        WHERE post_id='${budgetPost}' ORDER BY id LIMIT 2
-      )
-      UPDATE feedback_emails e SET created_at=now()-interval '2 hours',
-        state=CASE WHEN older_jobs.position=1 THEN 'queued' ELSE 'sending' END,
-        claimed_at=CASE WHEN older_jobs.position=2 THEN now() END
-      FROM older_jobs WHERE e.id=older_jobs.id
-    `);
-    assert.deepEqual(states(budgetPost),{queued:remaining-1,sending:1});
-    assert.equal((await addComment(admin,budgetPost,'The team is still working on this.')).emailQueued,0);
-    assert.deepEqual(states(budgetPost),{queued:remaining-1,sending:1});
-
-    sql(`UPDATE feedback_emails SET state='uncertain' WHERE post_id='${budgetPost}' AND state='sending'`);
-    assert.equal((await addComment(admin,budgetPost,'Here is the latest update from the team.')).emailQueued,1);
-    assert.deepEqual(states(budgetPost),{queued:remaining,uncertain:1});
-    check('older queued and sending staff email count until they reach a terminal state');
-
-    sql(`
-      WITH recent_jobs AS (
-        SELECT id,row_number() OVER (ORDER BY id) AS position FROM feedback_emails
-        WHERE post_id='${budgetPost}' AND state='queued' AND created_at>now()-interval '1 hour'
-        ORDER BY id LIMIT 2
-      )
-      UPDATE feedback_emails e SET state='failed',attempts=5,
-        created_at=CASE WHEN recent_jobs.position=1 THEN now()-interval '2 hours' ELSE e.created_at END
-      FROM recent_jobs WHERE e.id=recent_jobs.id;
-      INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,status,
-        preference_revision,customer_reply,state,attempts,created_at)
-      SELECT workspace_id,recipient_id,post_id,actor_id,event,'older-staff-failure',status,
-        preference_revision,false,'failed',5,now()-interval '3 hours'
-      FROM feedback_emails WHERE post_id='${budgetPost}' AND event='status' LIMIT 1;
-    `);
-    assert.deepEqual(states(budgetPost),{queued:remaining-2,uncertain:1,failed:3});
-    await api(admin,'/email-delivery',{});
-    assert.deepEqual(states(budgetPost),{queued:remaining,uncertain:1,failed:1});
-    assert.equal(sql(`
-      SELECT count(*) FROM feedback_emails
-      WHERE post_id='${budgetPost}' AND state='failed' AND created_at<now()-interval '1 hour'
-    `),'1');
-    await api(admin,'/email-delivery',{});
-    assert.deepEqual(states(budgetPost),{queued:remaining,uncertain:1,failed:1});
-    check('delivery retries use remaining staff capacity and preserve retries already counted');
+    await expect(admin.page.getByText(everyone+' feedback emails queued.')).toBeVisible();
+    await expect.poll(async()=>(await api(admin,'/email-delivery')).scheduled).toBe(true);
+    assert.equal((await mode('normal')).scheduleWrites,disabled.scheduleWrites+1);
+    check('a status change restores the delivery schedule');
 
     const foreignPost=(await foreignApi(voterElsewhere,'/posts',{
       board:foreignBoard,title:'Feedback from another workspace',body:'An update for the other workspace.',category:null,key:randomUUID(),
@@ -612,9 +554,24 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
       body:'The team has an update.',parent:null,internal:false,key:randomUUID(),
     })).emailQueued,1);
     assert.deepEqual(states(foreignPost),{queued:1});
-    for(let i=0;i<4&&states(foreignPost).queued;i++) await runSchedule();
+
+    // Twenty a minute for one workspace, and a small workspace does not wait behind a busy one.
+    await runSchedule();
+    const sent=()=>states(busyPost).accepted??0;
     assert.deepEqual(states(foreignPost),{accepted:1});
-    check('staff feedback email admissions stay bounded per workspace while product updates save');
+    assert.equal(sent(),19);
+    await runSchedule(false);
+    assert.equal(sent(),20);
+    await runSchedule(false);
+    assert.equal(sent(),20);
+    sql(`UPDATE feedback_emails SET state='failed',attempts=5 WHERE id IN (
+      SELECT id FROM feedback_emails WHERE post_id='${busyPost}' AND state='queued' LIMIT 35)`);
+    await api(admin,'/email-delivery',{});
+    assert.equal(states(busyPost).queued,everyone-20);
+    for(let i=0;i<6&&states(busyPost).queued;i++) await runSchedule();
+    assert.deepEqual(states(busyPost),{accepted:everyone,suppressed:everyone*2});
+    assert.equal(sql(`SELECT count(DISTINCT recipient_id) FROM feedback_emails WHERE post_id='${busyPost}' AND state='accepted'`),String(everyone));
+    check('every queued email is sent once, at a limited speed that is shared fairly');
     const reviewWorkspace = 'fictional-reviewer-notifications';
     const productLead = await actor(), firstSubmitter = await actor(), secondSubmitter = await actor(), optedOut = await actor();
     await signup(productLead, 'review-lead', 'company', reviewWorkspace);

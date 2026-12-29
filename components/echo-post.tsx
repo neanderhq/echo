@@ -27,8 +27,6 @@ const queuedMessage=(count:number)=>count===1?'1 feedback email queued.':count+'
 function triageMessage({emailQueued,emailOutcome}:TriageResult) {
   switch (emailOutcome) {
     case 'ineligible': return 'Status updated. No customers were eligible for email.';
-    case 'failed': return 'Status updated. Could not queue feedback emails for eligible voters.';
-    case 'partial': return queuedMessage(emailQueued)+' Could not queue email for every eligible voter.';
     case 'queued': return queuedMessage(emailQueued);
     default: return 'Triage saved.';
   }

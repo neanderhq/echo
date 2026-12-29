@@ -92,6 +92,13 @@
       "when": 1798761600000,
       "tag": "0012_customer_votes",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798848000000,
+      "tag": "0013_email_speed",
+      "breakpoints": true
     }
   ]
 }

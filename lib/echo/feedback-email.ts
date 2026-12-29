@@ -61,17 +61,8 @@ const customerReplyBudget = `
       AND jobs.created_at>statement_timestamp()-interval '1 hour'
   )`;
 
-const staffEmail = "(jobs.event<>'reply' OR jobs.customer_reply IS FALSE)";
-const possibleStaffEmail = "(jobs.event<>'reply' OR jobs.customer_reply IS DISTINCT FROM true)";
-const recentEmail = "jobs.created_at>statement_timestamp()-interval '1 hour'";
-
-// Unclassified replies reserve capacity while pending, regardless of when they were admitted.
-const staffEmailBudget = `
-    SELECT greatest(30-count(*),0) AS remaining
-    FROM feedback_emails jobs
-    WHERE jobs.workspace_id=$1
-      AND ((${staffEmail} AND ${recentEmail})
-        OR (${possibleStaffEmail} AND jobs.state IN ('queued','sending')))`;
+// Everyone eligible is queued. Only the speed is limited, so one busy workspace never holds up another.
+const emailsPerMinute = 20;
 
 export async function countStatusEmailRecipients(ctx: Context, post: string) {
   const actor = requireUser(ctx);
@@ -91,27 +82,18 @@ export async function enqueueFeedbackEmail(ctx: Context, post: string, event: Ev
   const insert = `
     INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,comment_id,status,preference_revision,customer_reply,created_at)
     SELECT $1,account_id,$2,$4,$3,$6,$5,$7,revision,$8::boolean,statement_timestamp()
-    FROM ${customerReply?`(${recipients}) eligible ${customerReplyBudget}`:
-      'eligible ORDER BY account_id LIMIT (SELECT remaining FROM staff_budget)'}
+    FROM (${recipients}) eligible ${customerReply?customerReplyBudget:'WHERE true'}
     ON CONFLICT (post_id,event,event_key,recipient_id) DO NOTHING`;
-  // The write transaction holds the workspace lock across the budget check and insert.
-  if (customerReply) {
-    const result = await ctx.db.query(insert, parameters);
-    return {emailQueued:result.rowCount??0,staffEmailCapped:false};
-  }
-  const result = await one<{emailQueued:number;staffEmailCapped:boolean;emailEligible:number}>(ctx.db, `
-    WITH eligible AS (${recipients}), staff_budget AS (${staffEmailBudget}), admitted AS (${insert} RETURNING 1)
-    SELECT count(*)::int AS "emailQueued",
-      (SELECT count(*)::int FROM eligible) AS "emailEligible",
-      (SELECT remaining=0 FROM staff_budget) AND EXISTS (SELECT 1 FROM eligible) AS "staffEmailCapped"
-    FROM admitted
-  `, parameters);
-  if (!result) throw new Error('Feedback email admission returned no result.');
-  const {emailQueued,staffEmailCapped,emailEligible} = result;
-  if (event !== 'status') return {emailQueued,staffEmailCapped};
-  const emailOutcome: StatusEmailOutcome = emailEligible === 0 ? 'ineligible' :
-    emailQueued === 0 ? 'failed' : emailQueued < emailEligible ? 'partial' : 'queued';
-  return {emailQueued,staffEmailCapped,emailOutcome};
+  // An earlier status still waiting to be sent is out of date once a newer one is queued for the same person.
+  if (event==='status') await ctx.db.query(`
+    UPDATE feedback_emails SET state='suppressed'
+    WHERE workspace_id=$1 AND post_id=$2 AND event='status' AND event_key<>$3 AND state='queued'
+  `, [ctx.workspace.id,post,key]);
+  // The write transaction holds the workspace lock across the customer reply budget check and insert.
+  const emailQueued = (await ctx.db.query(insert, parameters)).rowCount ?? 0;
+  if (event !== 'status') return {emailQueued};
+  const emailOutcome: StatusEmailOutcome = emailQueued ? 'queued' : 'ineligible';
+  return {emailQueued,emailOutcome};
 }
 
 function available() {
@@ -154,19 +136,8 @@ export async function unsubscribeFeedbackEmail(db:PoolClient, value:unknown) {
 
 export async function emailCounts(ctx: Context, retry = false) {
   insist(manager(requireUser(ctx).role));
-  // The retry request holds the workspace lock used for new admissions.
   if (retry) await ctx.db.query(`
-    WITH staff_budget AS (${staffEmailBudget}), failed AS (
-      SELECT jobs.id,jobs.created_at,
-        ${possibleStaffEmail} AND NOT (${staffEmail} AND ${recentEmail}) AS needs_capacity
-      FROM feedback_emails jobs WHERE jobs.workspace_id=$1 AND jobs.state='failed'
-    ), limited_retries AS (
-      SELECT id FROM failed WHERE needs_capacity
-      ORDER BY created_at,id LIMIT (SELECT remaining FROM staff_budget)
-    )
-    UPDATE feedback_emails SET state='queued',attempts=0,due_at=now()
-    WHERE workspace_id=$1 AND state='failed'
-      AND id IN (SELECT id FROM failed WHERE NOT needs_capacity UNION ALL SELECT id FROM limited_retries)
+    UPDATE feedback_emails SET state='queued',attempts=0,due_at=now() WHERE workspace_id=$1 AND state='failed'
   `, [ctx.workspace.id]);
   return (await ctx.db.query<{state:string;count:number}>(`
     SELECT state,count(*)::int FROM feedback_emails WHERE workspace_id=$1 GROUP BY state
@@ -177,12 +148,18 @@ async function claim() {
   return transaction(true, async db => {
     // A process may have stopped after SES accepted it. An expired claim needs review.
     await db.query("UPDATE feedback_emails SET state='uncertain' WHERE state='sending' AND claimed_at<now()-interval '2 minutes'");
+    // The window is shorter than the one-minute schedule, so each run finds the workspace free to send again.
     return one<Job>(db,`
+      WITH recent AS (
+        SELECT workspace_id,count(*) AS sent FROM feedback_emails
+        WHERE claimed_at>now()-interval '45 seconds' GROUP BY workspace_id
+      )
       UPDATE feedback_emails SET state='sending',attempts=attempts+1,claimed_at=now()
-      WHERE id=(SELECT id FROM feedback_emails WHERE state='queued' AND due_at<=now()
-        ORDER BY due_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+      WHERE id=(SELECT jobs.id FROM feedback_emails jobs LEFT JOIN recent USING (workspace_id)
+        WHERE jobs.state='queued' AND jobs.due_at<=now() AND coalesce(recent.sent,0)<$1
+        ORDER BY coalesce(recent.sent,0),jobs.due_at,jobs.id LIMIT 1 FOR UPDATE OF jobs SKIP LOCKED)
       RETURNING *
-    `);
+    `,[emailsPerMinute]);
   });
 }
 
@@ -245,11 +222,18 @@ export async function drainFeedbackEmail() {
   const { origin }=mailConfig();
   const started=Date.now();
   let processed=0;
-  while (processed<20 && Date.now()-started<8000) {
+  while (processed<emailsPerMinute && Date.now()-started<8000) {
     const job=await claim();
     if(!job) break;
     await deliver(job,origin);
     processed++;
   }
   return {processed};
+}
+
+/** Whether feedback email is due now or was held back by the sending speed. */
+export async function feedbackEmailWaiting() {
+  const row=await transaction(false,db=>one<{waiting:boolean}>(db,
+    "SELECT EXISTS(SELECT 1 FROM feedback_emails WHERE state='queued' AND due_at<=now()) AS waiting"));
+  return row?.waiting===true;
 }

@@ -2,9 +2,9 @@ import { embedSites, saveEmbedSite } from '../../../../../lib/echo/embed';
 import { addVoter, removeVoter, voters } from '../../../../../lib/echo/voters';
 import { createCustomerSignin, customerSignin, revokeCustomerSignin } from '../../../../../lib/echo/customer-signin';
 import { after } from 'next/server';
-import { answer,problem,resultHeaders as headers } from '../../../../../lib/echo/respond';
+import { answer,problem,sendPreviewEmail,resultHeaders as headers } from '../../../../../lib/echo/respond';
 import { viewerEmail } from '../../../../../lib/echo/team';
-import { drainFeedbackEmail, emailCounts, emailPreference } from '../../../../../lib/echo/feedback-email';
+import { emailCounts, emailPreference } from '../../../../../lib/echo/feedback-email';
 import { emailScheduleStatus,ensureEmailSchedule,publishedEmailRuntime } from '../../../../../lib/echo/email-schedule';
 import { authenticate,context,protectedWriteContext,sameOrigin } from '../../../../../lib/echo/auth';
 import { absent,insist,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
@@ -134,9 +134,7 @@ async function handle(req:Request,params:Params,mutate:boolean) {
         return emailCounts(ctx,retry);
       });
       const preview=!publishedEmailRuntime();
-      if(preview && retry && mailEnabled()) after(async()=>{
-        await drainFeedbackEmail().catch(()=>console.error('Echo could not drain preview feedback email.'));
-      });
+      if(preview && retry && mailEnabled()) after(sendPreviewEmail);
       const scheduled=retry?await ensureEmailSchedule(true):await emailScheduleStatus();
       return Response.json({counts,scheduled,preview},{headers});
     }
