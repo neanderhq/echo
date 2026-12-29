@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { manager, type Notice, type Viewer } from '../lib/echo/model';
 import { FeedbackEmailDelivery, FeedbackEmailPreference } from './echo-email';
-import { day,When, Empty, Loading, Modal, NoticeBox, RequestProblem, send, useAction, useData } from './echo-ui';
+import { When, Empty, Loading, Modal, NoticeBox, RequestProblem, send, useAction, useData } from './echo-ui';
 import { Button } from './ui/button';
 
 /** `href` is the public page or the team app: each keeps its own post addresses. */
