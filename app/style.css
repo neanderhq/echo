@@ -57,8 +57,8 @@ hr { border: 0; border-top: 1px solid var(--border); }
 .grow { flex: 1; min-width: 0; }
 .content-panel > .filter-bar:first-child { border-top: 0; }
 .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; padding: 16px 24px; border-top: 1px solid var(--edge); border-bottom: 1px solid var(--edge); background: var(--sidebar); }
-.filter-extra { flex-basis: 100%; display: flex; gap: 10px; align-items: end; flex-wrap: wrap; padding-top: 5px; }
-.filter-extra .choice-field { flex: 1 1 120px; width: auto; }
+.filter-extra { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; padding-top: 5px; }
+.filter-extra .choice-field { min-width: 0; }
 .roadmap-head .choice-field, .filter-bar > .choice-field { width: auto; }
 .searchbox { display: flex; align-items: center; padding-left: 12px; gap: 8px; flex: 1; min-height: 36px; border: 1px solid var(--input); border-radius: 8px; background: var(--card); }
 .searchbox [data-slot=input] { height: 34px; }
@@ -190,7 +190,7 @@ dd { font-weight: 500; }
   .list-tools > [data-slot=button] { align-self: start; }
   .board-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .board-tabs [data-slot=button] { flex: none; max-width: 80vw; }
-  .filter-extra > .choice-field { flex: 1 0 44%; }
+  .filter-extra { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .result-meta { padding: 8px 16px; }
   .post-row { grid-template-columns: 44px minmax(0,1fr); gap: 4px 12px; padding: 12px 16px; }
   .post-status { grid-column: 2; }
@@ -334,3 +334,9 @@ dd { font-weight: 500; }
 .filter-chips li > button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filter-chips svg { flex: none; color: var(--muted-foreground); }
 @media (pointer: coarse) { .filter-chips li > button:not([data-slot]) { min-height: 40px; } }
+
+.category-list { margin: 0; padding: 0; list-style: none; }
+.category-list li { display: flex; align-items: center; gap: 12px; min-height: 44px; padding-block: 4px; border-bottom: 1px solid var(--edge); }
+.category-list li > span { min-width: 0; overflow-wrap: anywhere; }
+.category-list li > form { flex: 1; min-width: 0; }
+.category-list small { color: var(--muted-foreground); white-space: nowrap; }

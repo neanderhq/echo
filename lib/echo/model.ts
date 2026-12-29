@@ -25,16 +25,16 @@ export type VisitorAction =
   | { kind: 'vote' | 'follow'; post: string }
   | { kind: 'post'; board: string; title: string; body: string; category: string | null; key: string }
   | { kind: 'comment'; post: string; body: string; parent: string | null; key: string };
-export type Category = { id: string; name: string };
+export type Category = { id: string; name: string; posts?: number };
 export type Board = {
   id: string; slug: string; name: string; description: string; audience: Audience;
-  version: number; categories: Category[]; total: number;
+  version: number; categories: Category[]; total: number; archived: boolean;
 };
 export type Post = {
   id: string; board_id: string; board: string; board_slug: string; title: string; body: string;
   category_id: string | null; category: string | null; status: Status; created_at: string; status_at: string;
   author: string; author_id: string; votes: number; comments: number; voted: boolean; following: boolean;
-  version: number; archived?: boolean; owner_id?: string | null; owner?: string | null;
+  version: number; archived?: boolean; board_archived?: boolean; owner_id?: string | null; owner?: string | null;
   priority?: Priority; tags?: string[];
 };
 export type PostPage = { posts: Post[]; total: number; page: number; pageSize: number };

@@ -4,12 +4,13 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { Checkbox } from './ui/checkbox';
 import { Choice, ChoiceItem } from './echo-choice';
 import { PageHeading } from './app-shell';
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ImageIcon, Plus, Search } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, ImageIcon, MoreHorizontal, Plus, Search, Tags } from 'lucide-react';
 import { boardIcon } from './echo-lists';
 import { audiences, roles, raisesRole, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
 import { InitialsAvatar } from './initials-avatar';
@@ -46,18 +47,44 @@ function BoardEditor({board,base,close,refresh}:{board?:Board;base:string;close:
 }
 function Categories({board,base,refresh,close}:{board:Board;base:string;refresh:()=>void;close:()=>void}){
   const [name,setName]=useState('');
+  const [renaming,setRenaming]=useState<{id:string;name:string}>();
+  const [removing,setRemoving]=useState<string>();
+  const [moveTo,setMoveTo]=useState('');
   const action=useAction();
+  const url=base+'/boards/'+board.id+'/categories', gone=board.categories.find(c=>c.id===removing), count=gone?.posts??0;
   return <Modal title="Board categories" description={board.name} close={close}>
-    <form className="form-stack" onSubmit={async e=>{
-      e.preventDefault();
-      const result=await action.run(()=>send(base+'/boards/'+board.id+'/categories',{name,version:board.version}),'Category added.');
-      if(result){setName('');refresh();}
-    }}>
-      {board.categories.length>0&&<div className="inline">{board.categories.map(c=><Badge key={c.id} variant="secondary">{c.name}</Badge>)}</div>}
-      <Label>Category name<Input required maxLength={50} value={name} onChange={e=>setName(e.target.value)}/></Label>
-      <NoticeBox error={action.error} message={action.message}/>
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Done</Button><Button disabled={action.pending}>Add category</Button></div>
-    </form>
+    <div className="form-stack">
+      {board.categories.length>0?<ul className="category-list">{board.categories.map(c=><li key={c.id}>{renaming?.id===c.id?
+        <form className="inline" onSubmit={async (event:FormEvent)=>{
+          event.preventDefault();
+          if(renaming.name.trim()===c.name){setRenaming(undefined);return;}
+          if(await action.run(()=>send(url+'/'+c.id,{name:renaming.name,version:board.version}),'Category renamed.')){setRenaming(undefined);refresh();}
+        }}><Input className="grow" aria-label={'New name for '+c.name} value={renaming.name} onChange={e=>setRenaming({id:c.id,name:e.target.value})} required maxLength={50} autoFocus/>
+          <Button type="button" variant="outline" onClick={()=>setRenaming(undefined)}>Cancel</Button><Button disabled={action.pending}>Save</Button></form>:
+        <><span className="grow">{c.name}</span><small>{c.posts??0} {c.posts===1?'post':'posts'}</small>
+          <Button type="button" variant="link" className="inline-action" aria-label={'Rename '+c.name} onClick={()=>setRenaming({id:c.id,name:c.name})}>Rename</Button>
+          <Button type="button" variant="link" className="inline-action text-destructive" aria-label={'Remove '+c.name} onClick={()=>{setMoveTo('');setRemoving(c.id);}}>Remove</Button></>}</li>)}</ul>
+        :<p className="muted">No categories yet.</p>}
+      <form className="inline" onSubmit={async (e:FormEvent)=>{
+        e.preventDefault();
+        const result=await action.run(()=>send(url,{name,version:board.version}),'Category added.');
+        if(result){setName('');refresh();}
+      }}>
+        <Label className="grow">New category<Input required maxLength={50} value={name} onChange={e=>setName(e.target.value)}/></Label><Button variant="outline" disabled={action.pending}>Add</Button>
+      </form>
+      {!gone&&<NoticeBox error={action.error} message={action.message}/>}
+      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Done</Button></div>
+    </div>
+    <Closing>{gone&&<Modal title={'Remove '+gone.name+'?'} description={count?`${count} ${count===1?'post uses':'posts use'} this category. No post is deleted.`:'No posts use this category.'} close={()=>setRemoving(undefined)}>
+      <div className="form-stack">
+        {count>0&&<Choice label="Move these posts to" value={moveTo} onValueChange={setMoveTo}><ChoiceItem value="">Uncategorized</ChoiceItem>{board.categories.filter(c=>c.id!==gone.id).map(c=><ChoiceItem key={c.id} value={c.id}>{c.name}</ChoiceItem>)}</Choice>}
+        <NoticeBox error={action.error}/>
+        <div className="form-actions"><Button variant="outline" onClick={()=>setRemoving(undefined)}>Cancel</Button>
+          <Button variant="destructive" disabled={action.pending} onClick={async()=>{
+            if(await action.run(()=>send(url+'/'+gone.id,{remove:true,moveTo:moveTo||null,version:board.version}),'Category removed.')){setRemoving(undefined);refresh();}
+          }}>Remove category</Button></div>
+      </div>
+    </Modal>}</Closing>
   </Modal>;
 }
 function Grants({board,base,revision,refresh,close}:{board:Board;base:string;revision:number;refresh:()=>void;close:()=>void}){
@@ -124,23 +151,46 @@ function CompanyLogo({base,logo:shown,refresh}:{base:string;logo:string|null;ref
   </article></section>;
 }
 export function BoardsSettings({base,href,logo,boards,revision,refresh}:{base:string;href:string;logo:string|null;boards:Board[];revision:number;refresh:()=>void}){
-  const [mode,setMode]=useState<{kind:'edit'|'categories'|'grants'|'share';id?:string}>();
+  const [mode,setMode]=useState<{kind:'edit'|'categories'|'grants'|'share'|'archive';id?:string}>();
   const board=boards.find(b=>b.id===mode?.id);
   const [creating,setCreating]=useOpenForm('new-board');
   const close=()=>{setMode(undefined);if(creating)setCreating(false);};
+  const active=boards.filter(b=>!b.archived), archived=boards.filter(b=>b.archived);
+  const action=useAction();
+  async function move(b:Board,by:-1|1){
+    const order=active.map(item=>item.id), from=order.indexOf(b.id);
+    order.splice(from,1);order.splice(from+by,0,b.id);
+    if(await action.run(()=>send(base+'/boards/order',{boards:order})))refresh();
+  }
+  async function putAway(b:Board,away:boolean){
+    if(await action.run(()=>send(base+'/boards/'+b.id+'/archive',{archived:away,version:b.version}),away?`${b.name} is archived.`:`${b.name} is back, with its posts.`)){setMode(undefined);refresh();}
+  }
   return <><PageHeading title="Boards" description="Manage where feedback goes and who can see it."><Button onClick={()=>setCreating(true)}><Plus size={16}/> New board</Button></PageHeading>
     <section className="content-panel">
-    {boards.length?<div className="settings-list">{boards.map(b=><article className="setting-row" key={b.id}>
+    {active.length?<div className="settings-list">{active.map((b,index)=><article className="setting-row" key={b.id}>
       <div className="setting-icon">{boardIcon(b,20)}</div><div className="grow"><h2>{b.name}</h2><p>{b.description||'No description'} · {b.total} {b.total===1?'post':'posts'}</p><Badge variant="secondary">{audienceNames[b.audience]}</Badge></div>
       <div className="inline"><Button variant="outline" onClick={()=>setMode({kind:'edit',id:b.id})} aria-label={'Edit '+b.name}>Edit</Button>
        {b.audience==='public'&&<Button variant="outline" aria-label={'Share '+b.name} onClick={()=>setMode({kind:'share',id:b.id})}>Share</Button>}
-       <Button variant="outline" onClick={()=>setMode({kind:'categories',id:b.id})} aria-label={'Categories for '+b.name}>Categories</Button>
-       {b.audience==='custom'&&<Button variant="outline" onClick={()=>setMode({kind:'grants',id:b.id})} aria-label={'Access for '+b.name}>Access</Button>}</div>
+       {b.audience==='custom'&&<Button variant="outline" onClick={()=>setMode({kind:'grants',id:b.id})} aria-label={'Access for '+b.name}>Access</Button>}
+       <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={'More actions for '+b.name}><MoreHorizontal size={16}/></Button></DropdownMenuTrigger>
+         <DropdownMenuContent align="end"><DropdownMenuItem onSelect={()=>setMode({kind:'categories',id:b.id})}><Tags/> Categories</DropdownMenuItem>
+           <DropdownMenuItem disabled={!index||action.pending} onSelect={()=>void move(b,-1)}><ArrowUp/> Move up</DropdownMenuItem>
+           <DropdownMenuItem disabled={index===active.length-1||action.pending} onSelect={()=>void move(b,1)}><ArrowDown/> Move down</DropdownMenuItem>
+           <DropdownMenuItem onSelect={()=>setMode({kind:'archive',id:b.id})}><Archive/> Archive</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div>
     </article>)}</div>:<Empty title="No boards yet" description="Create a board to start receiving feedback."/>}
     </section>
+    {mode?.kind!=='archive'&&(action.error||action.message)&&<NoticeBox error={action.error} message={action.message}/>}
+    {archived.length>0&&<section className="content-panel" aria-label="Archived boards"><div className="settings-list">{archived.map(b=><article className="setting-row" key={b.id}>
+      <div className="setting-icon"><Archive size={20}/></div><div className="grow"><h2>{b.name}</h2><p>Archived · {b.total} {b.total===1?'post':'posts'}, hidden from customers</p></div>
+      <Button variant="outline" aria-label={'Restore '+b.name} disabled={action.pending} onClick={()=>void putAway(b,false)}>Restore</Button>
+    </article>)}</div></section>}
     <CompanyLogo base={base} logo={logo} refresh={refresh}/>
     <Closing>{(creating||mode?.kind==='edit'&&board)&&<BoardEditor board={creating?undefined:board} base={base} close={close} refresh={refresh}/>}</Closing>
     <Closing>{mode?.kind==='categories'&&board&&<Categories board={board} base={base} close={close} refresh={refresh}/>}</Closing>
+    <Closing>{mode?.kind==='archive'&&board&&!board.archived&&<Modal title={'Archive '+board.name+'?'} description={`Customers can no longer open this board${board.total?` or its ${board.total} ${board.total===1?'post':'posts'}`:''}, and links to them stop working.`} close={close}>
+      <div className="form-stack"><p className="field-help">Nothing is deleted and nobody is told. The team still finds the posts under Filters, Visibility, Archived. Restoring the board brings them back with their votes and comments.</p>
+        <NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending} onClick={()=>void putAway(board,true)}>Archive board</Button></div></div>
+    </Modal>}</Closing>
     <Closing>{mode?.kind==='share'&&board&&<ShareBoard href={href+'/board/'+board.slug} close={close}/>}</Closing>
     <Closing>{mode?.kind==='grants'&&board&&<Grants board={board} base={base} revision={revision} close={close} refresh={refresh}/>}</Closing>
   </>;

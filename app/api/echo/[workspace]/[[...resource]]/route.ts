@@ -17,7 +17,7 @@ import { mailEnabled } from '../../../../../lib/echo/mail';
 import { logoAddress, saveLogo } from '../../../../../lib/echo/logo';
 import { cancelInvitation, invite, pendingInvitations } from '../../../../../lib/echo/onboarding';
 import { manager,staff } from '../../../../../lib/echo/model';
-import { activity,boardGrants,changeBoard,editMember,memberOptions,members,notices,publishRelease,releases,saveBoard,saveRelease } from '../../../../../lib/echo/workspace';
+import { activity,archiveBoard,boardGrants,changeBoard,changeCategory,orderBoards,editMember,memberOptions,members,notices,publishRelease,releases,saveBoard,saveRelease } from '../../../../../lib/echo/workspace';
 
 type Params={ params:Promise<{workspace:string;resource?:string[]}> };
 async function read(ctx:Context,parts:string[],query:URLSearchParams) {
@@ -93,7 +93,10 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
     if(!id) return createCustomerSignin(ctx);
     if(action==='revoke') return revokeCustomerSignin(ctx,id);
   }
+  if(resource==='boards' && req.method==='POST' && id && action==='categories' && child) return changeCategory(ctx,id,child,value);
   if(resource==='boards' && req.method==='POST' && !child) {
+    if(id==='order' && !action) return orderBoards(ctx,value);
+    if(id && action==='archive') return archiveBoard(ctx,id,value);
     if(!action) return saveBoard(ctx,id,value);
     if(id && (action==='categories'||action==='grants')) return changeBoard(ctx,id,action,value);
   }
@@ -145,7 +148,7 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       return Response.json({counts,scheduled,preview},{headers});
     }
     // These mutations can invalidate a queued recipient while dispatch is using it.
-    const boardAccessChange=resource==='boards' && id && (!action || action==='grants');
+    const boardAccessChange=resource==='boards' && id && id!=='order' && (!action || action==='grants' || action==='archive');
     const voteRemoval=action==='vote' && typeof body==='object' && body!==null && 'active' in body && body.active===false;
     const postEligibilityChange=resource==='posts' && id && (voteRemoval || action==='merge' || action==='unmerge' || action==='archive' || action==='edit');
     const preferenceChange=resource==='email-preference' && !id;

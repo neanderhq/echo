@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { absent,audit,current,insist,one,Problem,requireUser,uuid,validate,version,word,type Context } from './db';
-import { canonical,getBoard,postRecord,type PostRecord } from './feedback-read';
+import { canonical,getBoard,openBoard,postRecord,type PostRecord } from './feedback-read';
 import { countStatusEmailRecipients,enqueueFeedbackEmail } from './feedback-email';
 import { priorities,staff,manager,statuses,type VisitorAction } from './model';
 
@@ -62,7 +62,7 @@ const createPostInput = z.object({
 }).strict();
 export async function createPost(ctx: Context, value: unknown) {
   const user=requireUser(ctx), input=validate(createPostInput,value);
-  await getBoard(ctx,input.board);
+  await openBoard(ctx,input.board);
   const fingerprint=createHash('sha256').update(JSON.stringify([input.board,input.title,input.body,input.category])).digest('hex');
   const prior=await one<{post_id:string;fingerprint:string}>(ctx.db,
     'SELECT post_id,fingerprint FROM post_requests WHERE workspace_id=$1 AND account_id=$2 AND request_key=$3',[ctx.workspace.id,user.id,input.key]);
@@ -174,7 +174,7 @@ export async function editPost(ctx:Context,id:string,value:unknown) {
   insist(manager(requireUser(ctx).role));
   const post=await activeCanonical(ctx,id), input=validate(editInput,value);
   current(post.version,input.version);
-  const board=await getBoard(ctx,input.board), moved=board.id!==post.board_id;
+  const board=await openBoard(ctx,input.board), moved=board.id!==post.board_id;
   await categoryOn(ctx,board.id,input.category);
   // Duplicates merged into the post stay on the same board as it. A category belongs to one board.
   await ctx.db.query(`
@@ -266,6 +266,7 @@ export async function archive(ctx:Context,id:string,value:unknown) {
   const post=await postRecord(ctx,id,manager(user.role));
   if(post.merged_into) throw new Problem(409,'Unmerge this duplicate before archiving it.');
   current(post.version,input.version);
+  if(post.archived && (await getBoard(ctx,post.board_id)).archived) throw new Problem(409,'Restore the board first. Its posts come back with it.');
   if(!manager(user.role)) {
     insist(user.id===post.author_id && input.archived && !post.archived);
     if(await hasEngagement(ctx,post)) throw new Problem(409,'This post has other participation. Ask a workspace manager to archive it.');

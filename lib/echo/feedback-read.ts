@@ -3,8 +3,9 @@ import { absent, one, Problem, validate, uuid, type Context } from './db';
 import { feedbackViews, manager, pageSize, priorities, roadmapStatuses, staff, statuses, type Board, type Post, type Comment, type Attachment, type FeedbackView, type RoadmapCard, type RoadmapPage, type Status } from './model';
 
 // $3 is what this request may read: every board, public boards plus individual grants, or public boards only.
-export const boardAccess = `(b.audience='public' OR $3='staff' OR
-  ($3='granted' AND b.audience='custom' AND EXISTS(SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=$2)))`;
+// An archived board is closed to customers, with everything on it.
+export const boardAccess = `($3='staff' OR (NOT b.archived AND (b.audience='public' OR
+  ($3='granted' AND b.audience='custom' AND EXISTS(SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=$2)))))`;
 export const visibility = (ctx: Context) => [ctx.workspace.id,ctx.viewer?.id ?? null,ctx.access ?? (staff(ctx.viewer?.role)?'staff':'granted')];
 
 export async function getBoard(ctx: Context, id: string) {
@@ -14,12 +15,18 @@ export async function getBoard(ctx: Context, id: string) {
   if (!b) throw absent();
   return b;
 }
+/** A board that still takes posts. */
+export async function openBoard(ctx: Context, id: string) {
+  const board = await getBoard(ctx,id);
+  if (board.archived) throw new Problem(409,'This board is archived. Choose another one.');
+  return board;
+}
 export async function boards(ctx: Context) {
   return (await ctx.db.query<Board>(`
     SELECT b.*,
     (SELECT count(*)::int FROM posts p WHERE p.board_id=b.id AND NOT p.archived AND p.merged_into IS NULL) AS total,
-    COALESCE((SELECT jsonb_agg(jsonb_build_object('id',c.id,'name',c.name) ORDER BY c.name) FROM categories c WHERE c.board_id=b.id),'[]') AS categories
-    FROM boards b WHERE b.workspace_id=$1 AND ${boardAccess} ORDER BY b.name
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('id',c.id,'name',c.name)||CASE WHEN $3='staff' THEN jsonb_build_object('posts',(SELECT count(*) FROM posts p WHERE p.category_id=c.id)) ELSE '{}' END ORDER BY c.name) FROM categories c WHERE c.board_id=b.id),'[]') AS categories
+    FROM boards b WHERE b.workspace_id=$1 AND ${boardAccess} ORDER BY b.archived,b.position,b.name
   `, visibility(ctx))).rows;
 }
 const orderBy = {
@@ -88,7 +95,7 @@ const joins = `
     SELECT count(*)::int comments FROM comments co JOIN posts related ON co.post_id=related.id
     WHERE (related.id=p.id OR related.merged_into=p.id) AND NOT co.internal AND co.removed_at IS NULL
   ) discussion`;
-const privateFields = ', p.archived,p.owner_id,owner.name AS owner,p.priority,p.tags';
+const privateFields = ', (p.archived OR b.archived) AS archived,b.archived AS board_archived,p.owner_id,owner.name AS owner,p.priority,p.tags';
 
 type PostListMode = 'portal' | 'staff' | 'export' | 'release-options';
 export function listPosts(ctx: Context, params: URLSearchParams, mode: 'roadmap'): Promise<RoadmapPage>;
@@ -108,12 +115,12 @@ export async function listPosts(ctx: Context, params: URLSearchParams, mode: Pos
     if (!category || input.board && input.board !== category.board_id) throw new Problem(400,'Select a category on an accessible board.');
   }
   const similar = input.similar && topicWords(input.q).join(' ');
-  const where = ` WHERE b.workspace_id=$1 AND ${boardAccess} AND p.archived=$4 AND p.merged_into IS NULL
+  const where = ` WHERE b.workspace_id=$1 AND ${boardAccess} AND (p.archived OR b.archived)=$4 AND p.merged_into IS NULL
     AND ($5::uuid IS NULL OR p.board_id=$5) AND ($6::uuid IS NULL OR p.category_id=$6)
     AND ($7::text IS NULL OR p.status=$7)
     AND ($9::text IS NULL OR coalesce(p.owner_id::text,'none')=$9) AND ($10::text IS NULL OR $10=ANY(p.tags)) AND ($11::text IS NULL OR p.priority=$11)
     AND ` + (similar ? sharedWords+'>0' : "($8='' OR strpos(lower(p.title),lower($8))>0 OR strpos(lower(p.body),lower($8))>0)") +
-    (mode === 'release-options' ? " AND b.audience='public'" : '') + (input.show ? showing[input.show] : '');
+    (mode === 'release-options' ? " AND b.audience='public' AND NOT b.archived" : '') + (input.show ? showing[input.show] : '');
   const args = [...visibility(ctx),input.archived==='1',input.board??null,input.category??null,input.status??null,similar||input.q,input.owner??null,input.tag??null,input.priority??null];
   if (mode === 'roadmap') {
     const roadmapArgs = [...args,roadmapStatuses];
@@ -168,9 +175,9 @@ export type PostRecord = {
 };
 export async function postRecord(ctx: Context, id: string, includeArchived = false) {
   const row = await one<PostRecord>(ctx.db, `
-    SELECT p.id,p.board_id,p.author_id,p.category_id,p.archived,p.merged_into,p.version,p.status,p.owner_id
+    SELECT p.id,p.board_id,p.author_id,p.category_id,(p.archived OR b.archived) AS archived,p.merged_into,p.version,p.status,p.owner_id
     FROM posts p JOIN boards b ON b.id=p.board_id
-    WHERE b.workspace_id=$1 AND ${boardAccess} AND p.id=$4 AND ($5::boolean OR NOT p.archived)
+    WHERE b.workspace_id=$1 AND ${boardAccess} AND p.id=$4 AND ($5::boolean OR NOT (p.archived OR b.archived))
   `, [...visibility(ctx),validate(uuid,id),includeArchived]);
   if (!row) throw absent();
   return row;

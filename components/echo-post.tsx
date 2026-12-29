@@ -108,7 +108,7 @@ function EditPost({post,boards,base,close,refresh}:{post:Post;boards:Board[];bas
       if(await action.run(()=>send(base+'/posts/'+post.id+'/edit',{version,title,body,board,category:category||null}))){refresh();close();}
     }}>
       <Label>Title<Input value={title} onChange={e=>setTitle(e.target.value)} minLength={4} maxLength={120} required/></Label>
-      <Label>Details<Textarea rows={8} value={body} onChange={e=>setBody(e.target.value)} minLength={10} maxLength={6000} required/></Label>
+      <Label>Details<Textarea className="min-h-40" rows={8} value={body} onChange={e=>setBody(e.target.value)} minLength={10} maxLength={6000} required/></Label>
       <Choice label="Board" value={board} onValueChange={next=>{setBoard(next);setCategory(next===post.board_id?post.category_id??'':'');}}>{boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}</ChoiceItem>)}</Choice>
       {moved&&chosen&&<p className="field-help">{chosen.audience==='public'?'Anyone can read this board, so the post, its public comments and its files become public.':
         `Only ${chosen.audience==='staff'?'the team':'the team and invited customers'} can open this board. Everyone else loses sight of the post, including people who voted, and gets no more updates about it.`}</p>}
@@ -304,11 +304,11 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
           <div className="post-title"><h1>{p.title}</h1><StatusPill status={p.status}/></div>
           <div className="author-line"><InitialsAvatar id={p.author_id} name={p.author} size="small"/><span><strong>{p.author}</strong> <time dateTime={p.created_at}>{day(p.created_at)}</time></span></div>
           <p className="pre-wrap post-body">{p.body}</p>
-          <div className="post-actions">{p.archived?<Badge variant="secondary">Archived</Badge>:<>
+          <div className="post-actions">{p.archived?<><Badge variant="secondary">Archived</Badge>{p.board_archived&&<span className="muted">The board {p.board} is archived. Restoring it brings this post back.</span>}</>:<>
             <Vote post={p} base={base} viewer={viewer} identify={identify} refresh={refresh}/>
             <Button variant="outline" aria-pressed={p.following} onClick={()=>void following.submit({kind:'follow',post:p.id},refresh,!p.following)}>{p.following?<BellOff size={17}/>:<Bell size={17}/>} {p.following?'Following':'Follow updates'}</Button></>}
             {staffView&&data.canManage&&!p.archived&&<Button variant="ghost" onClick={()=>setEditing(true)}><Pencil size={16}/> Edit post</Button>}
-            {(data.canArchive||staffView&&data.canManage)&&<Button variant="ghost" onClick={()=>setDialog('archive')}><Archive size={16}/> {p.archived?'Restore post':'Archive post'}</Button>}
+            {!p.board_archived&&(data.canArchive||staffView&&data.canManage)&&<Button variant="ghost" onClick={()=>setDialog('archive')}><Archive size={16}/> {p.archived?'Restore post':'Archive post'}</Button>}
           </div>
           {!dialog&&!undo&&<NoticeBox error={action.error||following.error} message={action.message||triageMessage}/>}
         </section>

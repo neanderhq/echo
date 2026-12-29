@@ -64,7 +64,7 @@ export async function addVoter(workspace: string, req: Request, id: string, valu
       throw new Problem(409, person.name + ' already voted for this post.');
     }
     if (input.notify) {
-      const readable = await one(db, `SELECT 1 FROM boards b WHERE b.id=$1 AND (b.audience='public' OR (b.audience='custom' AND EXISTS(
+      const readable = await one(db, `SELECT 1 FROM boards b WHERE b.id=$1 AND NOT b.archived AND (b.audience='public' OR (b.audience='custom' AND EXISTS(
         SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=$2)))`, [post.board_id, person.id]);
       if (!readable) throw new Problem(409, 'This customer cannot open the board, so an email would lead nowhere. Add the vote without one.');
       await limitCustomerMail(db, ctx.workspace.id);

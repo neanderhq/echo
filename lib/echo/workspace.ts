@@ -20,7 +20,8 @@ export async function saveBoard(ctx:Context,id:string|undefined,value:unknown) {
     return {id:board.id};
   }
   const input=validate(boardInput,value);
-  const result=await one<{id:string}>(ctx.db,'INSERT INTO boards(workspace_id,name,description,audience,slug) VALUES($1,$2,$3,$4,$5) RETURNING id',
+  const result=await one<{id:string}>(ctx.db,`INSERT INTO boards(workspace_id,name,description,audience,slug,position)
+    VALUES($1,$2,$3,$4,$5,(SELECT coalesce(max(position),0)+1 FROM boards WHERE workspace_id=$1)) RETURNING id`,
     [ctx.workspace.id,input.name,input.description,input.audience,input.slug]);
   if(!result) throw new Error('Board insert returned no record.');
   await audit(ctx,'Created board',result.id);
@@ -64,6 +65,53 @@ export async function changeBoard(ctx:Context,id:string,operation:'grants'|'cate
   }
   await ctx.db.query('UPDATE boards SET version=version+1 WHERE id=$1',[id]);
   return {id};
+}
+const archiveBoardInput=z.object({archived:z.boolean(),version}).strict();
+/** Its posts, votes and comments stay as they are and come back when it is restored. */
+export async function archiveBoard(ctx:Context,id:string,value:unknown) {
+  insist(requireUser(ctx).role==='admin');
+  const board=await adminBoard(ctx,id), input=validate(archiveBoardInput,value);
+  current(board.version,input.version);
+  if(board.archived===input.archived) return {id:board.id};
+  await ctx.db.query('UPDATE boards SET archived=$2,version=version+1 WHERE id=$1',[board.id,input.archived]);
+  await audit(ctx,(input.archived?'Archived the board ':'Restored the board ')+board.name,board.id);
+  return {id:board.id};
+}
+const orderInput=z.object({boards:z.array(uuid).min(1).max(500)}).strict();
+export async function orderBoards(ctx:Context,value:unknown) {
+  insist(requireUser(ctx).role==='admin');
+  const wanted=validate(orderInput,value).boards;
+  const {rows}=await ctx.db.query<{id:string}>('SELECT id FROM boards WHERE workspace_id=$1 AND NOT archived',[ctx.workspace.id]);
+  if(new Set(wanted).size!==wanted.length || rows.length!==wanted.length || rows.some(row=>!wanted.includes(row.id))) {
+    throw new Problem(409,'The boards changed while you were ordering them. Try again.');
+  }
+  await ctx.db.query('UPDATE boards b SET position=wanted.place FROM unnest($2::uuid[]) WITH ORDINALITY AS wanted(id,place) WHERE b.workspace_id=$1 AND b.id=wanted.id',[ctx.workspace.id,wanted]);
+  await audit(ctx,'Changed the order of the boards',ctx.workspace.id);
+  return {saved:true};
+}
+const changeCategoryInput=z.union([
+  z.object({name:word('Category name',50),version}).strict(),
+  z.object({remove:z.literal(true),moveTo:uuid.nullable(),version}).strict(),
+]);
+/** Removing a category never removes a post: each goes to the category chosen, or to none. */
+export async function changeCategory(ctx:Context,id:string,categoryId:string,value:unknown) {
+  insist(requireUser(ctx).role==='admin');
+  const board=await adminBoard(ctx,id), input=validate(changeCategoryInput,value);
+  current(board.version,input.version);
+  const find=(category:string)=>one<{id:string;name:string}>(ctx.db,'SELECT id,name FROM categories WHERE board_id=$1 AND id=$2',[board.id,category]);
+  const category=await find(validate(uuid,categoryId));
+  if(!category) throw absent();
+  if('name' in input) {
+    await ctx.db.query('UPDATE categories SET name=$2 WHERE id=$1',[category.id,input.name]);
+    await audit(ctx,`Renamed the category ${category.name} to ${input.name}`,board.id);
+  } else {
+    if(input.moveTo && (input.moveTo===category.id || !await find(input.moveTo))) throw new Problem(400,'Choose another category on this board.');
+    await ctx.db.query('UPDATE posts SET category_id=$2,version=version+1 WHERE category_id=$1',[category.id,input.moveTo]);
+    await ctx.db.query('DELETE FROM categories WHERE id=$1',[category.id]);
+    await audit(ctx,'Removed the category '+category.name,board.id);
+  }
+  await ctx.db.query('UPDATE boards SET version=version+1 WHERE id=$1',[board.id]);
+  return {id:board.id};
 }
 export async function memberOptions(ctx:Context) {
   insist(staff(requireUser(ctx).role));
@@ -217,7 +265,7 @@ export async function releases(ctx:Context,id:string|undefined,staffView:boolean
     COALESCE((SELECT jsonb_agg(jsonb_build_object('id',p.id,'title',p.title) ORDER BY p.title)
       FROM posts p JOIN boards b ON b.id=p.board_id
       WHERE p.workspace_id=r.workspace_id AND p.id=ANY(r.post_ids) AND b.audience='public'
-      AND NOT p.archived AND p.merged_into IS NULL),'[]') links
+      AND NOT b.archived AND NOT p.archived AND p.merged_into IS NULL),'[]') links
     FROM releases r WHERE r.workspace_id=$1 AND ($2::uuid IS NULL OR r.id=$2)
       AND ($3::boolean OR r.published_at IS NOT NULL)
     ORDER BY r.published_at DESC NULLS FIRST,r.updated_at DESC,r.id
@@ -233,7 +281,7 @@ export async function saveRelease(ctx:Context,id:string|undefined,value:unknown)
   if(links.length) {
     const selected=await one<{total:number}>(ctx.db,`
       SELECT count(*)::int total FROM posts p JOIN boards b ON b.id=p.board_id
-      WHERE p.workspace_id=$1 AND p.id=ANY($2::uuid[]) AND b.audience='public' AND NOT p.archived AND p.merged_into IS NULL
+      WHERE p.workspace_id=$1 AND p.id=ANY($2::uuid[]) AND b.audience='public' AND NOT b.archived AND NOT p.archived AND p.merged_into IS NULL
     `,[ctx.workspace.id,links]);
     if(selected?.total!==links.length) throw new Problem(400,'Link only active public feedback from this workspace.');
   }
@@ -268,7 +316,7 @@ export async function notices(ctx:Context,id?:string) {
     SELECT n.id,p.id post_id,p.title,n.event,n.created_at,n.read_at FROM notifications n
     JOIN posts original ON original.id=n.post_id JOIN posts p ON p.id=coalesce(original.merged_into,original.id)
     JOIN boards b ON b.id=p.board_id
-    WHERE n.workspace_id=$1 AND n.account_id=$2 AND ${boardAccess} AND NOT p.archived
+    WHERE n.workspace_id=$1 AND n.account_id=$2 AND ${boardAccess} AND NOT p.archived AND NOT b.archived
       AND ($4::uuid IS NULL OR n.id=$4)
       AND (n.event<>'comment' OR n.read_at IS NOT NULL OR NOT EXISTS (
         SELECT 1 FROM notifications newer JOIN posts related ON related.id=newer.post_id

@@ -84,7 +84,7 @@ export async function candidateRanking(ctx: Context, params: URLSearchParams) {
   const { q, page } = validate(inputs, Object.fromEntries(params));
   const settings = await activeSettings(ctx);
   const args = [...visibility(ctx), q];
-  const where = `b.workspace_id=$1 AND ${boardAccess} AND NOT p.archived AND p.merged_into IS NULL`;
+  const where = `b.workspace_id=$1 AND ${boardAccess} AND NOT p.archived AND NOT b.archived AND p.merged_into IS NULL`;
   const total = await one<{ total: number }>(ctx.db, `
     SELECT count(*)::int AS total FROM posts p JOIN boards b ON b.id=p.board_id
     WHERE ${where} AND strpos(lower(p.title),lower($4))>0

@@ -25,7 +25,7 @@ test('anonymous merged feedback is paged in thread order with current board acce
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   db.exec(`
-    CREATE TABLE boards(id, workspace_id, audience);
+    CREATE TABLE boards(id, workspace_id, audience, archived DEFAULT 0);
     CREATE TABLE board_grants(board_id, account_id);
     CREATE TABLE posts(id, board_id, author_id, category_id, archived, merged_into, version, status, owner_id);
     CREATE TABLE accounts(id, name);
@@ -35,7 +35,7 @@ test('anonymous merged feedback is paged in thread order with current board acce
   const workspace=randomUUID(), board=randomUUID(), author=randomUUID();
   const [canonical,...duplicates]=Array.from({length:3},()=>randomUUID());
   const posts=[canonical,...duplicates];
-  db.prepare("INSERT INTO boards VALUES (?,?,'public')").run(board,workspace);
+  db.prepare("INSERT INTO boards(id,workspace_id,audience) VALUES (?,?,'public')").run(board,workspace);
   db.prepare("INSERT INTO accounts VALUES (?,'Casey')").run(author);
   for(const id of posts) db.prepare("INSERT INTO posts VALUES (?,?,?,NULL,0,?,1,'open',NULL)")
     .run(id,board,author,id===canonical?null:canonical);

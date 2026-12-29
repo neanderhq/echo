@@ -116,7 +116,7 @@ export async function send(link: Awaited<ReturnType<typeof issue>>, introduction
   }
 }
 async function eligibleBoard(db: PoolClient, workspaceId: string, board?: string|null) {
-  const found = await one(db, "SELECT 1 FROM boards WHERE workspace_id=$1 AND audience='public' AND ($2::text IS NULL OR slug=$2)", [workspaceId,board??null]);
+  const found = await one(db, "SELECT 1 FROM boards WHERE workspace_id=$1 AND audience='public' AND NOT archived AND ($2::text IS NULL OR slug=$2)", [workspaceId,board??null]);
   if (!found) throw new Problem(403, 'This board is not accepting public registrations. Ask the workspace team for access.');
 }
 

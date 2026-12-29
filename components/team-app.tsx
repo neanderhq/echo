@@ -21,7 +21,7 @@ import { TeamSignIn } from './team-sign-in';
 import { Button } from './ui/button';
 
 type Bootstrap = { workspace: { slug: string; name: string }; viewer: Viewer | null; boards: Board[]; verifiedSignup: boolean; logo: string | null };
-type Team = { base: string; href: string; workspace: string; logo: string | null; viewer: Viewer; boards: Board[]; email: boolean; revision: number; refresh: () => void; nameRecord: (title: string) => void };
+type Team = { base: string; href: string; workspace: string; logo: string | null; viewer: Viewer; boards: Board[]; allBoards: Board[]; email: boolean; revision: number; refresh: () => void; nameRecord: (title: string) => void };
 const TeamContext = createContext<Team | null>(null);
 const roleNames = { admin: 'Admin', manager: 'Manager', contributor: 'Contributor', customer: 'Customer' };
 
@@ -68,7 +68,7 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
   const nameRecord = useCallback((title: string) => setRecord({ path, title }), [path]);
   const viewer = state?.data?.viewer;
   const team = useMemo(() => state?.data && viewer ? {
-    base, href, workspace: state.data.workspace.name, logo: state.data.logo, viewer, boards: state.data.boards, email: state.data.verifiedSignup, revision, refresh, nameRecord,
+    base, href, workspace: state.data.workspace.name, logo: state.data.logo, viewer, boards: state.data.boards.filter(board => !board.archived), allBoards: state.data.boards, email: state.data.verifiedSignup, revision, refresh, nameRecord,
   } : null, [base, href, state, viewer, revision, refresh, nameRecord]);
 
   if (!state) return <AppLoader mark={<ProductIcon className="size-5 text-[var(--product-mark)]" />} label="Loading workspace" />;
@@ -128,7 +128,7 @@ export function TeamPage({ view }: { view: string[] }) {
     if (area === 'feedback') return <PostList {...team} staffView openPost={next => router.push(href + '/staff/post/' + next)} />;
     if (area === 'prioritization') return <Prioritization base={base} href={href} canWrite={manager(viewer.role)} />;
     if (area === 'releases' && manager(viewer.role)) return <StaffReleases {...team} />;
-    if (area === 'boards' && viewer.role === 'admin') return <BoardsSettings {...team} />;
+    if (area === 'boards' && viewer.role === 'admin') return <BoardsSettings {...team} boards={team.allBoards} />;
     if (area === 'people' && viewer.role === 'admin') return <PeopleSettings {...team} invitationsEnabled={team.email} />;
     if (area === 'share' && viewer.role === 'admin') return <SharePage {...team} />;
     if (area === 'activity' && manager(viewer.role)) return <ActivityPage {...team} />;

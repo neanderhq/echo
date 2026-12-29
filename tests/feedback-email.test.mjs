@@ -21,7 +21,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
   database.function('statement_timestamp', () => 7200);
   database.function('now', () => 7200);
   database.exec(`
-    CREATE TABLE boards (id, workspace_id, audience);
+    CREATE TABLE boards (id, workspace_id, audience, archived DEFAULT 0);
     CREATE TABLE board_grants (board_id, account_id);
     CREATE TABLE posts (id, workspace_id, board_id, author_id, category_id, archived DEFAULT 0,
       merged_into, version, status, owner_id, title);
@@ -63,7 +63,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
   addAccount.run(recipient, 'blair@example.test');
   const addWorkspace = () => {
     const id = randomUUID(), board = randomUUID();
-    database.prepare("INSERT INTO boards VALUES (?, ?, 'public')").run(board, id);
+    database.prepare("INSERT INTO boards(id,workspace_id,audience) VALUES (?, ?, 'public')").run(board, id);
     const addMember = database.prepare("INSERT INTO memberships VALUES (?, ?, 'customer', 1, 1, 1)");
     addMember.run(id, viewer.id);
     addMember.run(id, recipient);

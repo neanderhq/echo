@@ -30,7 +30,7 @@ function recipientQuery(accountFilter: string) {
     LEFT JOIN comments c ON c.id=$5
     LEFT JOIN comments parent ON parent.id=c.parent_id
     LEFT JOIN posts comment_post ON comment_post.id=c.post_id
-    WHERE p.workspace_id=$1 AND p.id=$2 AND NOT p.archived AND p.merged_into IS NULL
+    WHERE p.workspace_id=$1 AND p.id=$2 AND NOT p.archived AND NOT b.archived AND p.merged_into IS NULL
       AND m.account_id<>$4 AND m.active AND actor.active AND m.role='customer'
       AND a.email_verified_at IS NOT NULL AND m.feedback_email_enabled
       AND (b.audience='public' OR (b.audience='custom' AND EXISTS(

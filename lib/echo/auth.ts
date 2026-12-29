@@ -164,7 +164,7 @@ export async function authenticate(ctx: Context, req: Request, operation: string
   } else if (operation === 'signup') {
     if (mailEnabled()) throw new Problem(403, 'Verify your email to create a Neander Customer Feedback account.');
     const input = validate(signup, data);
-    const eligible = await one(db, "SELECT 1 FROM boards WHERE workspace_id=$1 AND audience='public'", [workspace.id]);
+    const eligible = await one(db, "SELECT 1 FROM boards WHERE workspace_id=$1 AND audience='public' AND NOT archived", [workspace.id]);
     if (!eligible) throw new Problem(403, 'This workspace is not accepting public registrations.');
     const existing = await one(db, `
       SELECT 1 FROM accounts a JOIN memberships m ON m.account_id=a.id
