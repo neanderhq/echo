@@ -1,8 +1,9 @@
 'use client';
 import { useState, type FormEvent } from 'react';
-import { Download, Plus, ThumbsUp } from 'lucide-react';
+import { Download, Plus, Users } from 'lucide-react';
 import { manager, type Post, type Viewer } from '../lib/echo/model';
 import { Closing, When, Empty, Loading, Modal, NoticeBox, PageNav, RequestProblem, send, useAction, useData, useLeave, useOpenForm } from './echo-ui';
+import { ButtonGroup, IconButton, PanelTop } from './button-group';
 import { InitialsAvatar } from './initials-avatar';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
@@ -56,13 +57,10 @@ export function PostVoters({ post, base, viewer, refresh, revision }: { post: Po
   const [message, setMessage] = useState('');
   const { data, error, retry } = useData<Voters>(open ? url + '?page=' + page : null, revision) ?? {};
   const removal = useAction();
-  return <section className="content-panel detail-side"><h2><ThumbsUp size={17} /> Voters</h2>
-    <p>{post.votes} {post.votes === 1 ? 'person' : 'people'} voted.</p>
-    <div className="form-stack small">
-      <Button variant="outline" onClick={() => setOpen(true)}>See who voted</Button>
-      {!post.archived && <Button variant="outline" onClick={() => { setMessage(''); setAdding(true); }}><Plus size={16} /> Add a vote for a customer</Button>}
-      {!open && <NoticeBox message={message} />}
-    </div>
+  return <section className="content-panel detail-side"><PanelTop title="Voters" note={<>{post.votes} {post.votes === 1 ? 'person' : 'people'} voted.</>}>
+      <ButtonGroup label="Voters"><IconButton label="See who voted" onClick={() => setOpen(true)}><Users /></IconButton>
+        {!post.archived && <IconButton label="Add a vote for a customer" onClick={() => { setMessage(''); setAdding(true); }}><Plus /></IconButton>}</ButtonGroup></PanelTop>
+    {!open && <NoticeBox message={message} />}
     <Closing>{open && <Modal drawer title="Who voted" description={post.title} close={() => setOpen(false)}>
       <div className="form-stack">
         {manager(viewer.role) && <Button asChild variant="outline" className="justify-self-start"><a href={url + '?format=csv'} download><Download size={16} /> Export CSV</a></Button>}

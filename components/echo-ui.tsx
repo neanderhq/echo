@@ -5,7 +5,7 @@ import { Button } from './ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { PageSkeleton, Shimmer } from './motion';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, Inbox, X } from 'lucide-react';
 import { api, RequestProblem } from '../lib/echo/request';
 import { statusNames, type Status, type Viewer, type VisitorAction } from '../lib/echo/model';
@@ -148,24 +148,30 @@ export function useOpenForm(name:string):[boolean,(open:boolean)=>void]{
     if(open)router.push(to,{scroll:false});else router.replace(to,{scroll:false});
   }];
 }
-/** A small window for a few fields. Longer forms and lists use `drawer`, which opens at the side over the page. */
-export function Modal({title,description,children,close,drawer=false}:{title:string;description?:string;children:ReactNode;close:()=>void;drawer?:boolean}){
+const InDrawer=createContext(false);
+/**
+ * A small window for a few fields. Longer forms and lists use `drawer`, which opens at the side over the page.
+ * Inside an open drawer everything is a window, so one drawer never covers another.
+ * `wide` is for a record. `status` and `actions` stand in its head.
+ */
+export function Modal({title,description,children,close,drawer:side=false,wide=false,status,actions,returnTo}:{title:string;description?:string;children:ReactNode;close:()=>void;drawer?:boolean;wide?:boolean;status?:ReactNode;actions?:ReactNode;returnTo?:()=>HTMLElement|null}){
+  const inside=useContext(InDrawer), drawer=side&&!inside;
   const origin=useRef<HTMLElement|null>(null);
   const closing=useContext(ClosingContext);
   return <Dialog open={!closing} onOpenChange={open=>{if(!open)close();}}>
     <DialogContent showCloseButton={false} data-drawer={drawer?'':undefined}
-      className={drawer?'form-drawer':'max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl'}
+      className={drawer?wide?'form-drawer record-drawer':'form-drawer':'max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl'}
       {...(!description?{'aria-describedby':undefined}:{})}
       onOpenAutoFocus={()=>{if(document.activeElement instanceof HTMLElement)origin.current=document.activeElement;}}
-      onCloseAutoFocus={e=>{e.preventDefault();if(origin.current?.isConnected)origin.current.focus();}}
+      onCloseAutoFocus={e=>{e.preventDefault();const opener=origin.current;(opener?.isConnected&&opener!==document.body?opener:returnTo?.())?.focus();}}
       onPointerDownOutside={e=>e.preventDefault()} data-motion={drawer?'drawer':'dialog'}
       onClickCapture={e=>{if(closing){e.preventDefault();e.stopPropagation();}}}
       onSubmitCapture={e=>{if(closing){e.preventDefault();e.stopPropagation();}}}>
       <DialogHeader className="dialog-head"><div><DialogTitle>{title}</DialogTitle>
         {description&&<DialogDescription>{description}</DialogDescription>}</div>
-        <DialogClose asChild><Button variant="ghost" size="icon" aria-label="Close dialog"><X/></Button></DialogClose>
+        {status}<div className="dialog-tools">{actions}<DialogClose asChild><Button variant="ghost" size="icon" aria-label="Close dialog"><X/></Button></DialogClose></div>
       </DialogHeader>
-      {drawer?<div className="drawer-body">{children}</div>:children}
+      {drawer?<InDrawer value={true}><div className="drawer-body">{children}</div></InDrawer>:children}
     </DialogContent>
   </Dialog>;
 }
@@ -194,12 +200,42 @@ export function When({at}:{at:string}){
 }
 export function splitWords(text:string){return text.split(',').map(x=>x.trim()).filter(Boolean);}
 
-/** Asks before a form with typed text is closed. Use `leave` wherever the form can be closed. */
-export function useLeave(changed:boolean,close:()=>void){
-  const [asking,setAsking]=useState(false);
-  const leave=()=>{if(changed)setAsking(true);else close();};
-  const question=<Closing>{asking&&<Modal title="Discard what you typed?" description="Your text is not saved yet." close={()=>setAsking(false)}>
-    <div className="form-actions"><Button type="button" variant="outline" onClick={()=>setAsking(false)}>Keep editing</Button>
-      <Button type="button" variant="destructive" onClick={close}>Discard</Button></div></Modal>}</Closing>;
-  return {leave,question};
+/**
+ * Asks before a form with typed text is closed. Use `leave` wherever the form can be closed, and `leaveTo` for links out of it.
+ * With `stays`, the browser's Back button and a reload ask too. It says whether the text is still on screen at the new address.
+ */
+export function useLeave(changed:boolean,close:()=>void,stays?:()=>boolean){
+  const [asking,setAsking]=useState<{go:()=>void}>();
+  const still=useRef(stays), guarded=Boolean(stays), allowed=useRef(false);
+  const address=useSearchParams().toString();
+  useEffect(()=>{still.current=stays;});
+  useEffect(()=>{
+    if(!changed||!guarded)return;
+    type Entries={currentEntry?:{index:number}|null};
+    const place=()=>(window as {navigation?:Entries}).navigation?.currentEntry?.index;
+    const from=place();
+    let returning=false;
+    const moved=(event:PopStateEvent)=>{
+      if(returning){returning=false;event.stopImmediatePropagation();return;}
+      if(allowed.current||still.current?.())return;
+      // The page keeps its address until the person has decided.
+      event.stopImmediatePropagation();
+      const to=place(), back=from===undefined||to===undefined?1:from-to;
+      returning=true;
+      history.go(back);
+      setAsking({go:()=>{allowed.current=true;history.go(-back);}});
+    };
+    const unload=(event:BeforeUnloadEvent)=>event.preventDefault();
+    window.addEventListener('popstate',moved,true);
+    window.addEventListener('beforeunload',unload);
+    return ()=>{window.removeEventListener('popstate',moved,true);window.removeEventListener('beforeunload',unload);};
+  },[changed,guarded,address]);
+  useEffect(()=>{if(!changed)allowed.current=false;},[changed]);
+  const leaveTo=(go:()=>void)=>{if(changed)setAsking({go});else go();};
+  const question=<Closing>{asking&&<Modal title="Discard what you typed?" description="Your text is not saved yet." close={()=>setAsking(undefined)}>
+    <div className="form-actions"><Button type="button" variant="outline" onClick={()=>setAsking(undefined)}>Keep editing</Button>
+      <Button type="button" variant="destructive" onClick={()=>{setAsking(undefined);asking.go();}}>Discard</Button></div></Modal>}</Closing>;
+  return {leave:()=>leaveTo(close),leaveTo,question};
 }
+/** A click that should act in place. A new tab or window still gets the link itself. */
+export const plainClick=(event:MouseEvent)=>!event.defaultPrevented&&event.button===0&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey;

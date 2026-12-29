@@ -11,11 +11,12 @@ import { FileButton, RowMenu } from './echo-table';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useRef, useState, type FormEvent } from 'react';
-import { Archive, ArrowLeft, Bell, BellOff, FileText, GitMerge, MessageCircle, Paperclip, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Archive, ArrowLeft, Bell, BellOff, Eye, FileText, GitMerge, LockKeyhole, Maximize2, MessageCircle, Paperclip, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
 import { manager, priorities,statuses,statusNames, type Attachment, type Board, type Comment, type Post, type Priority, type Status, type StatusEmailOutcome, type Viewer } from '../lib/echo/model';
+import { Hint, IconButton, PanelTop } from './button-group';
 import { InitialsAvatar } from './initials-avatar';
-import { Closing, api,When,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,type Saved,StatusBadge,StatusPill,useAction,useData,useLeave,useOpenForm,useParticipation,type Identify } from './echo-ui';
+import { Closing, api,When,Loading,Modal,NoticeBox,plainClick,RequestProblem,send,splitWords,type Saved,StatusBadge,StatusPill,useAction,useData,useLeave,useOpenForm,useParticipation,type Identify } from './echo-ui';
 import { Vote } from './echo-lists';
 import { PostVoters } from './echo-voters';
 
@@ -149,9 +150,14 @@ function MergeDialog({post,base,close,refresh,openTarget}:{post:Post;base:string
   </Modal>;
 }
 
-function CommentForm({base,post,viewer,identify,refresh,comment,parent,internal=false,done}:{viewer:Viewer|null;identify?:Identify;base:string;post:Post;refresh:()=>void;comment?:Comment;parent?:string;internal?:boolean;done?:()=>void}){
+/** Tells the open post that a comment, reply or edit holds text that is not saved. */
+const Typed=createContext<(form:string,typed:boolean)=>void>(()=>{});
+
+function CommentForm({base,post,viewer,identify,refresh,comment,parent,internal=false,done,readers,toggle}:{/** Who will read it, said to the team. */readers?:string;toggle?:ReactNode;viewer:Viewer|null;identify?:Identify;base:string;post:Post;refresh:()=>void;comment?:Comment;parent?:string;internal?:boolean;done?:()=>void}){
   const [body,setBody]=useState(comment?.body??'');
-  const request=useRef<{body:string;key:string}>(null);
+  const request=useRef<{body:string;internal:boolean;key:string}>(null);
+  const id=useId(), typed=useContext(Typed), changed=body.trim()!==(comment?.body??'').trim();
+  useEffect(()=>{typed(id,changed);return ()=>typed(id,false);},[typed,id,changed]);
   const action=useParticipation(base,viewer,identify);
   const [message,setMessage]=useState('');
   const label=comment?'Edit comment':parent?'Reply':internal?'Internal note':'Your comment';
@@ -162,17 +168,18 @@ function CommentForm({base,post,viewer,identify,refresh,comment,parent,internal=
       request.current=null;
       setBody('');refresh();done?.();
     };
-    if(request.current?.body!==body) request.current={body,key:crypto.randomUUID()};
+    if(request.current?.body!==body||request.current.internal!==internal) request.current={body,internal,key:crypto.randomUUID()};
     const {key}=request.current;
     if(!comment&&!internal) return action.submit({kind:'comment',post:post.id,body,parent:parent??null,key},saved);
     const result=await action.run(()=>send<Saved>(base+'/posts/'+post.id+'/comments'+(comment?'/'+comment.id:''),
       comment?{body,version:comment.version}:{body,parent:parent??null,internal,key}));
     if(result)saved(result);
   }}>
-    <Label>{label}<Textarea value={body} onChange={e=>setBody(e.target.value)} rows={parent||comment?2:3} required maxLength={3000} placeholder={internal?'Visible to workspace staff only':'Add to the discussion'}/></Label>
+    <div className="comment-field"><div><Label htmlFor={id}>{label}</Label>{readers&&<small id={id+'-readers'} aria-live="polite">{internal?<LockKeyhole size={13} aria-hidden/>:<Eye size={13} aria-hidden/>}{readers}</small>}</div>
+      <Textarea id={id} aria-describedby={readers?id+'-readers':undefined} value={body} onChange={e=>setBody(e.target.value)} rows={parent||comment?2:3} required maxLength={3000} placeholder={internal?'Visible to workspace staff only':'Add to the discussion'}/></div>
     <NoticeBox error={action.error} message={message}/>
-    <div className="form-actions">{done&&<Button type="button" variant="outline" onClick={done}>Cancel</Button>}
-      <Button disabled={action.pending}>{comment?'Save comment':parent?'Post reply':internal?'Add internal note':'Post comment'}</Button></div>
+    <div className="form-actions">{toggle}{done&&<Button type="button" variant="outline" onClick={done}>Cancel</Button>}
+      <Button disabled={action.pending}>{internal&&!parent&&<LockKeyhole size={16}/>}{comment?'Save comment':parent?'Post reply':internal?'Add internal note':'Post comment'}</Button></div>
   </form>;
 }
 function useDetailPage<K extends 'discussion'|'attachments'>(data:Detail, url:string, staffView:boolean, key:K, refresh:()=>void){
@@ -206,14 +213,16 @@ function RemoveComment({comment,base,post,refresh,close}:{comment:Comment;base:s
         }}>{action.pending?'Removing…':'Remove comment'}</Button></div></div>
   </Modal>;
 }
-function Discussion({data,base,url,refresh,viewer,staffView,identify}:{
- data:Detail;base:string;url:string;refresh:()=>void;viewer:Viewer|null;staffView:boolean;identify?:Identify;
+function Discussion({data,boards,base,url,refresh,viewer,staffView,identify}:{
+ data:Detail;boards:Board[];base:string;url:string;refresh:()=>void;viewer:Viewer|null;staffView:boolean;identify?:Identify;
 }){
   const [editing,setEditing]=useState('');
   const [reply,setReply]=useState('');
   const [internal,setInternal]=useState(false);
   const [removing,setRemoving]=useState<Comment>();
   const page=useDetailPage(data,url,staffView,'discussion',refresh);
+  const audience=boards.find(b=>b.id===data.post.board_id)?.audience;
+  const readers=!staffView?undefined:internal||audience==='staff'?'Only your team can read this':audience==='custom'?'Invited customers can read this':'Customers can read this';
   const rows=page.rows;
   const replies=new Map<string,Comment[]>();
   for(const c of rows) {
@@ -239,9 +248,9 @@ function Discussion({data,base,url,refresh,viewer,staffView,identify}:{
     {page.after&&<Button variant="outline" disabled={page.pending} onClick={page.more}>Load more comments</Button>}
     <NoticeBox error={page.error}/>
     <Closing>{removing&&<RemoveComment comment={removing} base={base} post={data.post} refresh={refresh} close={()=>setRemoving(undefined)}/>}</Closing>
-    {!data.post.archived&&<div className="comment-compose">
-      {staffView&&<Label className="check-label"><Checkbox checked={internal} onCheckedChange={checked=>setInternal(checked===true)}/> Staff-only note</Label>}
-      <CommentForm key={String(internal)} viewer={viewer} identify={identify} base={base} post={data.post} refresh={refresh} internal={internal}/>
+    {!data.post.archived&&<div className={internal?'comment-compose internal':'comment-compose'}>
+      <CommentForm viewer={viewer} identify={identify} base={base} post={data.post} refresh={refresh} internal={internal} readers={readers}
+        toggle={staffView&&<Label className="check-label"><Checkbox checked={internal} onCheckedChange={checked=>setInternal(checked===true)}/> Staff-only note</Label>}/>
     </div>}
   </section>;
 }
@@ -264,16 +273,17 @@ function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:
     },'Attachment saved.');
     if(result){setFile(undefined);refresh();}
   }
-  return <section className="content-panel detail-side"><h2>Attachments</h2>
+  const canAdd=viewer&&!data.post.archived&&(viewer.id===data.post.author_id||staffView);
+  return <section className="content-panel detail-side"><PanelTop title="Attachments">
+      {canAdd&&<FileButton icon label="Choose attachment" accept={fileTypes} choose={chosen=>{action.setError('');setFile(chosen);}}><Paperclip size={16}/></FileButton>}</PanelTop>
     {page.rows.length?<ul className="file-list">{page.rows.map(a=><li key={a.id}><a href={base+'/files/'+a.id}><FileText size={16}/><span>{a.name}</span></a><span>{Math.ceil(a.size/1024)} KB</span>
       {!data.post.archived&&viewer&&(viewer.id===a.author_id||manager(viewer.role))&&<Button variant="link" className="inline-action" aria-label={'Remove '+a.name} onClick={()=>setRemoving(a)}>Remove</Button>}</li>)}</ul>:<p className="muted">No attachments yet.</p>}
     {page.after&&<Button variant="outline" disabled={page.pending} onClick={page.more}>Load more attachments</Button>}
     <NoticeBox error={page.error}/>
-    {viewer&&!data.post.archived&&(viewer.id===data.post.author_id||staffView)&&<form className="form-stack small" onSubmit={uploadFile}>
-      <FileButton label="Choose attachment" name={file?.name} accept={fileTypes} choose={setFile}><Paperclip size={16}/> {file?'Choose another file':'Choose file'}</FileButton>
-      <small>PNG, JPEG, PDF or text · up to 2 MiB</small>
-      {file&&<Button disabled={action.pending} aria-busy={action.pending}><Plus size={16}/> Add attachment</Button>}
-    </form>}
+    {canAdd&&file&&<form className="chosen-file" onSubmit={uploadFile}><p><FileText size={16} aria-hidden/><span>{file.name}</span></p>
+      <div className="inline"><Button disabled={action.pending} aria-busy={action.pending}><Plus size={16}/> Add attachment</Button>
+        <Button type="button" variant="outline" disabled={action.pending} onClick={()=>{setFile(undefined);action.setError('');}}>Cancel</Button></div></form>}
+    {canAdd&&<small>PNG, JPEG, PDF or text · up to 2 MiB</small>}
     {!removing&&<NoticeBox error={action.error} message={action.message}/>}
     <Closing>{removing&&<Modal title="Remove this attachment?" description={removing.name+' is deleted and cannot be restored.'} close={()=>setRemoving(undefined)}>
       <div className="form-stack"><NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={()=>setRemoving(undefined)}>Cancel</Button>
@@ -281,7 +291,8 @@ function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:
     </Modal>}</Closing>
   </section>;
 }
-export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision,refresh,identify,openPost}:Shared&{detail?:{data?:Detail;error?:string;retry?:()=>void};id:string;staffView:boolean;openPost:(id:string)=>void}){
+/** One post: a page of its own, or with `drawer` the same content at the side over the list it was opened from. */
+export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision,refresh,identify,openPost,drawer}:Shared&{detail?:{data?:Detail;error?:string;retry?:()=>void};id:string;staffView:boolean;openPost:(id:string)=>void;drawer?:{close:()=>void}}){
   const url=base+'/posts/'+id;
   const {data,error,retry}=detail??{};
   const router=useRouter();
@@ -291,42 +302,51 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
   const [triageMessage,setTriageMessage]=useState('');
   const action=useAction();
   const following=useParticipation(base,viewer,identify);
-  if(error)return <><Link className="back-link" href={href+(staffView?'/staff/feedback':'')}><ArrowLeft size={17}/> Back to feedback</Link><NoticeBox error={error} retry={retry}/></>;
-  if(!data)return <Loading/>;
-  const p=data.post;
+  const [typed,setTyped]=useState<string[]>([]);
+  const report=useCallback((form:string,on:boolean)=>setTyped(now=>now.includes(form)===on?now:on?[...now,form]:now.filter(item=>item!==form)),[]);
+  const {leave,leaveTo,question}=useLeave(Boolean(drawer)&&typed.length>0,()=>drawer?.close(),drawer?()=>new URLSearchParams(location.search).get('post')===id:undefined);
+  const p=data?.post;
+  const frame=(body:ReactNode,head?:{status:ReactNode;menu:ReactNode})=>drawer?<Modal drawer wide title={p?.title??(error?'Post unavailable':'Loading…')} description={p&&[p.board,p.category].filter(Boolean).join(' · ')} close={leave}
+    status={head?.status} returnTo={()=>document.querySelector<HTMLElement>(`main a[href$="/post/${id}"]`)}
+    actions={p&&<>{head?.menu}<Hint label="Open the full page"><Button asChild variant="ghost" size="icon"><Link href={href+'/staff/post/'+p.id} aria-label="Open the full page"
+      onClick={event=>{if(plainClick(event)){event.preventDefault();leaveTo(()=>router.push(href+'/staff/post/'+p.id));}}}><Maximize2/></Link></Button></Hint></>}>{question}<div className="post-record">{body}</div></Modal>
+    :<><Link className="back-link" href={href+(staffView?'/staff/feedback':'')}><ArrowLeft size={17}/> Back to feedback</Link>{body}</>;
+  if(error)return frame(<NoticeBox error={error} retry={retry}/>);
+  if(!data||!p)return drawer?frame(<Loading/>):<Loading/>;
   const close=()=>{setDialog(null);setUndo(undefined);};
-  return <>
-    <Link className="back-link" href={href+(staffView?'/staff/feedback':'')}><ArrowLeft size={17}/> Back to feedback</Link>
-    {id!==p.id&&<p className="plain-note" role="status">This duplicate now points to the original post. <Link href={href+(staffView?'/staff/post/':'/post/')+p.id}>Open the original link</Link></p>}
+  // Another post opens in the same drawer.
+  const link=(to:string,name:string)=><Link href={href+(staffView?'/staff/post/':'/post/')+to} onClick={event=>{if(drawer&&plainClick(event)){event.preventDefault();leaveTo(()=>openPost(to));}}}>{name}</Link>;
+  const status=<StatusPill status={p.status}/>;
+  const menu=staffView&&data.canManage&&<RowMenu name={p.title}>
+    {!p.archived&&<><DropdownMenuItem onSelect={()=>setEditing(true)}><Pencil/> Edit post</DropdownMenuItem><DropdownMenuItem onSelect={()=>setDialog('merge')}><GitMerge/> Merge duplicate</DropdownMenuItem>
+      {!p.board_archived&&<DropdownMenuItem onSelect={()=>setDialog('archive')}><Archive/> Archive post</DropdownMenuItem>}<DropdownMenuSeparator/></>}
+    <DropdownMenuItem variant="destructive" onSelect={()=>setDialog('delete')}><Trash2/> Delete post</DropdownMenuItem></RowMenu>;
+  return frame(<Typed value={report}>
+    {id!==p.id&&<p className="plain-note" role="status">This duplicate now points to the original post. {link(p.id,'Open the original link')}</p>}
     <div className="detail-grid">
       <div className="detail-main">
         <section className="content-panel post-cover">
-          <div className="post-kicker"><span>{p.board}</span>{p.category&&<span>{p.category}</span>}</div>
-          <div className="post-title"><h1>{p.title}</h1><StatusPill status={p.status}/>
-            {staffView&&data.canManage&&<RowMenu name={p.title}>
-              {!p.archived&&<><DropdownMenuItem onSelect={()=>setEditing(true)}><Pencil/> Edit post</DropdownMenuItem><DropdownMenuItem onSelect={()=>setDialog('merge')}><GitMerge/> Merge duplicate</DropdownMenuItem>
-                {!p.board_archived&&<DropdownMenuItem onSelect={()=>setDialog('archive')}><Archive/> Archive post</DropdownMenuItem>}<DropdownMenuSeparator/></>}
-              <DropdownMenuItem variant="destructive" onSelect={()=>setDialog('delete')}><Trash2/> Delete post</DropdownMenuItem></RowMenu>}</div>
+          {!drawer&&<><div className="post-kicker"><span>{p.board}</span>{p.category&&<span>{p.category}</span>}</div>
+          <div className="post-title"><h1>{p.title}</h1><div className="post-title-end">{status}{menu}</div></div></>}
           <div className="author-line"><InitialsAvatar id={p.author_id} name={p.author} size="small"/><span><strong>{p.author}</strong> <When at={p.created_at}/></span></div>
           <p className="pre-wrap post-body">{p.body}</p>
           <div className="post-actions">{p.archived?<><StatusBadge>Archived</StatusBadge>{p.board_archived&&<span className="muted">The board {p.board} is archived. Restoring it brings this post back.</span>}</>:<>
-            <Vote post={p} base={base} viewer={viewer} identify={identify} refresh={refresh}/>
+            <Vote inline post={p} base={base} viewer={viewer} identify={identify} refresh={refresh}/>
             <Button variant="outline" aria-pressed={p.following} onClick={()=>void following.submit({kind:'follow',post:p.id},refresh,!p.following)}>{p.following?<BellOff size={17}/>:<Bell size={17}/>} {p.following?'Following':'Follow updates'}</Button></>}
             {!p.board_archived&&(p.archived?data.canArchive||staffView&&data.canManage:data.canArchive&&!(staffView&&data.canManage))&&<Button variant="outline" onClick={()=>setDialog('archive')}><Archive size={16}/> {p.archived?'Restore post':'Archive post'}</Button>}
           </div>
           {!dialog&&!undo&&<NoticeBox error={action.error||following.error} message={action.message||triageMessage}/>}
         </section>
-        {staffView&&<CandidateEvidence key={p.id} post={p} base={base} href={href} canWrite={data.canManage&&!p.archived}/>}
-        <Discussion data={data} base={base} url={url} refresh={refresh} viewer={viewer} staffView={staffView} identify={identify}/>
+        {staffView&&<CandidateEvidence key={p.id} post={p} base={base} canWrite={data.canManage&&!p.archived} link={link}/>}
+        <Discussion key={'discussion'+id} data={data} boards={boards} base={base} url={url} refresh={refresh} viewer={viewer} staffView={staffView} identify={identify}/>
       </div>
       <aside className="detail-aside">
-      {staffView&&<section className="content-panel detail-side"><h2>Details</h2>
+      {staffView&&<section className="content-panel detail-side"><PanelTop title="Details">{!p.archived&&data.canManage&&<IconButton label="Edit details" onClick={()=>setDialog('triage')}><Pencil/></IconButton>}</PanelTop>
         <dl><div><dt>Owner</dt><dd>{p.owner?<span className="person"><InitialsAvatar id={p.owner_id} name={p.owner} size="tiny"/>{p.owner}</span>:'Unassigned'}</dd></div><div><dt>Priority</dt><dd className="capitalize">{p.priority}</dd></div><div><dt>Tags</dt><dd>{p.tags?.join(', ')||'None'}</dd></div></dl>
-        {!p.archived&&data.canManage&&<div className="form-stack small"><Button variant="outline" onClick={()=>setDialog('triage')}><Pencil size={16}/> Edit details</Button></div>}
-        {data.merged.length>0&&<div className="merged-list"><h3>Merged feedback</h3>{data.merged.map(m=><div className="split" key={m.id}><Link href={href+'/staff/post/'+m.id}>{m.title}</Link>{data.canManage&&!p.archived&&<Button variant="link" className="inline-action" onClick={()=>setUndo(m)} aria-label={'Unmerge '+m.title}><Undo2 size={15}/> Unmerge</Button>}</div>)}</div>}
+        {data.merged.length>0&&<div className="merged-list"><h3>Merged feedback</h3>{data.merged.map(m=><div className="split" key={m.id}>{link(m.id,m.title)}{data.canManage&&!p.archived&&<Button variant="link" className="inline-action" onClick={()=>setUndo(m)} aria-label={'Unmerge '+m.title}><Undo2 size={15}/> Unmerge</Button>}</div>)}</div>}
       </section>}
-      {staffView&&viewer&&<PostVoters post={p} base={base} viewer={viewer} refresh={refresh} revision={revision}/>}
-      <Attachments data={data} base={base} url={url} refresh={refresh} viewer={viewer} staffView={staffView}/>
+      {staffView&&viewer&&<PostVoters key={'voters'+id} post={p} base={base} viewer={viewer} refresh={refresh} revision={revision}/>}
+      <Attachments key={'files'+id} data={data} base={base} url={url} refresh={refresh} viewer={viewer} staffView={staffView}/>
       {!staffView&&<section className="content-panel detail-side"><h2><MessageCircle size={17}/> Feedback board</h2><p>{p.board}</p><Button asChild variant="outline"><Link href={href}>Browse feedback</Link></Button></section>}
       </aside>
     </div>
@@ -336,7 +356,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
         <p className="field-help">Everything on the post is deleted: votes, comments, staff notes, files, the priority score and emails that still wait. Releases lose their link to it. Nobody is told. The activity log keeps the title.</p>
         <NoticeBox error={action.error}/>
         <div className="form-actions"><Button variant="outline" onClick={close}>Cancel</Button><Button variant="destructive" disabled={action.pending} onClick={async()=>{
-          if(await action.run(()=>send(base+'/posts/'+p.id,undefined,'DELETE')))router.push(href+'/staff/feedback');
+          if(await action.run(()=>send(base+'/posts/'+p.id,undefined,'DELETE'))){if(!drawer)return router.push(href+'/staff/feedback');refresh();drawer.close();}
         }}>{action.pending?'Deleting…':'Delete post'}</Button></div></div>
     </Modal>}</Closing>
     <Closing>{dialog==='triage'&&<Triage post={p} boards={boards} base={base} close={close} refresh={refresh} saved={setTriageMessage}/>}</Closing>
@@ -352,5 +372,5 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
         }}>{undo?'Confirm unmerge':p.archived?'Restore feedback':'Archive feedback'}</Button></div>
       </div>
     </Modal>}</Closing>
-  </>;
+  </Typed>,{status,menu});
 }

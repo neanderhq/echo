@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import { Activity, ArrowDownWideNarrow, ArrowUpRight, Bell, BookOpen, Building2, CircleUserRound, KeyRound, LayoutDashboard, LayoutGrid, MessageCircle, Settings, Share2, Users } from 'lucide-react';
 import { manager, staff, type Board, type Viewer } from '../lib/echo/model';
@@ -137,18 +137,32 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
   );
 }
 
-function TeamPost({ id, team }: { id: string; team: Team }) {
+function TeamPost({ id, team, openPost, close }: { id: string; team: Team; openPost?: (id: string) => void; close?: () => void }) {
   const router = useRouter();
   const { nameRecord } = team;
   const detail = useData<Detail>(team.base + '/posts/' + id + '?staff=1', team.revision);
   const title = detail?.data?.post.title;
   useEffect(() => { if (title) nameRecord(title); }, [title, nameRecord]);
-  return <PostDetail {...team} detail={detail} id={id} staffView openPost={next => router.push(team.href + '/staff/post/' + next)} />;
+  return <PostDetail {...team} detail={detail} id={id} staffView drawer={close && { close }} openPost={openPost ?? (next => router.push(team.href + '/staff/post/' + next))} />;
+}
+
+/** The feedback list. A post opens over it, and the address keeps both: the filters and the open post. */
+function FeedbackPage({ team }: { team: Team }) {
+  const wanted = useSearchParams().get('post') ?? '', open = /^[0-9a-f-]{36}$/i.test(wanted) ? wanted : '';
+  function go(id: string) {
+    const next = new URLSearchParams(location.search), wrote = next.get('open') === 'new-post';
+    next.delete('open');
+    if (id) next.set('post', id); else next.delete('post');
+    const to = location.pathname + (next.size ? '?' + next : '');
+    // Only the address changes, so the drawer opens at once. A finished form leaves the history.
+    if (id && !wrote) window.history.pushState(null, '', to); else window.history.replaceState(null, '', to);
+  }
+  return <><PostList {...team} staffView openPost={go} />
+    <Closing>{open && <TeamPost id={open} team={team} openPost={go} close={() => go('')} />}</Closing></>;
 }
 
 export function TeamPage({ view }: { view: string[] }) {
   const team = useContext(TeamContext);
-  const router = useRouter();
   if (!team) return null;
   const { base, href, viewer } = team;
   const [area, id, extra] = view[0] === 'settings' ? [view.slice(0, 2).join('/'), view[2], view[3]] : view;
@@ -158,7 +172,7 @@ export function TeamPage({ view }: { view: string[] }) {
     if (area === 'settings/profile') return <ProfilePage base={base} viewer={viewer} refresh={team.refresh} />;
     if (area === 'settings/password') return <PasswordPage base={base} viewer={viewer} />;
     if (area === 'settings/notifications') return <NotificationsPage base={base} viewer={viewer} />;
-    if (area === 'feedback') return <PostList {...team} staffView openPost={next => router.push(href + '/staff/post/' + next)} />;
+    if (area === 'feedback') return <FeedbackPage team={team} />;
     if (area === 'prioritization') return <Prioritization base={base} href={href} canWrite={manager(viewer.role)} />;
     if (area === 'releases' && manager(viewer.role)) return <StaffReleases {...team} />;
     if (area === 'settings/boards' && viewer.role === 'admin') return <BoardsSettings {...team} boards={team.allBoards} />;

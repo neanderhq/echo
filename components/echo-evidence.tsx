@@ -1,11 +1,11 @@
 'use client';
 
-import Link from 'next/link';
-import { Link2, Plus, Unlink } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { Headset, Link2, Plus, Unlink } from 'lucide-react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import type { EvidenceKind, EvidenceSource } from '../lib/echo/candidate-model';
 import type { Post } from '../lib/echo/model';
 import { Closing, When, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
+import { ButtonGroup, Hint, PanelTop } from './button-group';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -83,7 +83,13 @@ function SupportForm({ base, id, close, saved }: { base: string; id: string; clo
   </Modal>;
 }
 
-export function CandidateEvidence({ base, href, post, canWrite }: { base: string; href: string; post: Post; canWrite: boolean }) {
+const additions = [
+  { kind: 'submission', name: 'Link submission', short: 'Submission', icon: Link2 },
+  { kind: 'support', name: 'Link support observation', short: 'Observation', icon: Headset },
+  { kind: 'capture', name: 'Record support observation', short: 'Record', icon: Plus },
+] as const;
+
+export function CandidateEvidence({ base, post, canWrite, link }: { base: string; post: Post; canWrite: boolean; link: (id: string, title: string) => ReactNode }) {
   const [revision, setRevision] = useState(0);
   const [picker, setPicker] = useState<EvidenceKind | 'capture'>();
   const [message, setMessage] = useState('');
@@ -94,16 +100,18 @@ export function CandidateEvidence({ base, href, post, canWrite }: { base: string
   const close = () => setPicker(undefined);
   const changed = () => setRevision(value => value + 1);
 
-  return <section className="content-panel p-4 min-[701px]:p-6">
-    <h2 className="font-semibold">Linked evidence</h2>
-    {state?.data && <p className="mt-1 text-sm text-muted-foreground">{sources.length} distinct {sources.length === 1 ? 'source' : 'sources'} · Staff only</p>}
+  return <section className="content-panel evidence">
+    <PanelTop title="Linked evidence" note={state?.data && <>{sources.length} distinct {sources.length === 1 ? 'source' : 'sources'} · Staff only</>}>
+      {canWrite && state?.data && <ButtonGroup label="Add evidence">{additions.map(({ kind, name, short, icon: Glyph }) =>
+        <Hint key={kind} label={name}><Button type="button" variant="outline" aria-label={name} onClick={() => setPicker(kind)}><Glyph /><span className="group-word">{short}</span></Button></Hint>)}</ButtonGroup>}
+    </PanelTop>
     <div className="mt-3 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       <NoticeBox error={state?.error || action.error} retry={state?.retry} message={message || action.message}/>
       {!state ? <Loading/> : sources.length > 0 ? <ul className="divide-y">
         {sources.map(source => <li key={source.kind + source.id} className="flex items-start justify-between gap-3 py-3">
           <div className="min-w-0 break-words">
             <p className="text-sm font-medium">{source.kind === 'submission' ?
-              <Link className="underline underline-offset-4" href={href + '/staff/post/' + source.id}>{source.title}</Link> : source.title}</p>
+              link(source.id, source.title) : source.title}</p>
             <p className="text-sm text-muted-foreground">{source.channel} · {source.author} · <When at={source.createdAt}/></p>
             {source.sourceReference && <p className="text-sm text-muted-foreground">{source.sourceReference}</p>}
           </div>
@@ -115,11 +123,6 @@ export function CandidateEvidence({ base, href, post, canWrite }: { base: string
             }}><Unlink size={16}/></Button>}
         </li>)}
       </ul> : !state.error && <p className="muted">Nothing linked yet. Link what customers told you elsewhere.</p>}
-      {canWrite && state?.data && <div className="flex min-w-0 flex-wrap gap-2 [&_button]:h-auto [&_button]:min-h-9 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:wrap-anywhere">
-        <Button variant="outline" onClick={() => setPicker('submission')}><Link2 size={16}/> Link submission</Button>
-        <Button variant="outline" onClick={() => setPicker('support')}>Link support observation</Button>
-        <Button variant="outline" onClick={() => setPicker('capture')}><Plus size={16}/> Record support observation</Button>
-      </div>}
     </div>
     <Closing>{(picker === 'submission' || picker === 'support') &&
       <EvidencePicker base={base} post={post} kind={picker} linked={sources} close={close} changed={changed}/>}</Closing>

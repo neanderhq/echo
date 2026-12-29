@@ -56,7 +56,7 @@ export function PortalShell({ company, embedded = false, children }: { company: 
       {!embedded && <Link className="company" href={href} aria-label={company.name + ' feedback'}>
         {company.logo ? <img className="company-logo" src={company.logo} alt="" /> : <span className="company-mark" aria-hidden="true">{avatarInitials(company.name)}</span>}<strong>{company.name}</strong>
       </Link>}
-      <nav className="site-nav" data-slide-track="" aria-label="Main navigation"><SlideMark className="border-b-2 border-primary bg-accent" />{tabs.map(tab => <Link prefetch href={tab.to} key={tab.name} aria-current={tab.active ? 'page' : undefined}
+      <nav className="site-nav" data-slide-track="" aria-label="Main navigation"><SlideMark className="rounded-lg bg-accent" />{tabs.map(tab => <Link prefetch href={tab.to} key={tab.name} aria-current={tab.active ? 'page' : undefined}
         onPointerEnter={() => preload(tab.data)} onFocus={() => preload(tab.data)}><tab.icon size={16} />{tab.name}</Link>)}</nav>
       <div className="account-actions">{viewer && <>
         <Button variant="ghost" size="icon" type="button" onClick={() => setInbox(true)} aria-label="Notifications"><Bell size={18} /></Button>

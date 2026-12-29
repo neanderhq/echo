@@ -7,13 +7,13 @@ import { Choice, ChoiceGroup, ChoiceItem } from './echo-choice';
 import { PageHeading } from './app-shell';
 import Link from 'next/link';
 import { usePathname,useRouter,useSearchParams } from 'next/navigation';
-import { startTransition, useOptimistic, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { startTransition, useOptimistic, useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { ArrowUpRight, Check, ChevronUp, Download, Globe, ListFilter, LockKeyhole, MessageCircle, Plus, ShieldCheck, X } from 'lucide-react';
 import { InitialsAvatar } from './initials-avatar';
 import { ListCount, SearchBox } from './echo-table';
 import { MultiSelect } from './multi-select';
 import { feedbackViews,manager,priorities,roadmapStatuses,statuses,statusNames, type Board, type Post, type PostPage, type RoadmapPage, type Viewer } from '../lib/echo/model';
-import { Closing, useLeave, useOpenForm, Empty,Loading,Modal,NoticeBox,PageNav,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
+import { Closing, useLeave, useOpenForm, Empty,Loading,Modal,NoticeBox,PageNav,plainClick,preload,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
 
 type Filters={q:string;board:string;category:string;status:string;sort:string;archived:string;show:string;owner:string;tag:string;priority:string};
 const defaults:Filters={q:'',board:'',category:'',status:'',sort:'trending',archived:'0',show:'',owner:'',tag:'',priority:''};
@@ -29,7 +29,7 @@ export function BoardList({boards,selected,choose}:{boards:Board[];selected:stri
     {boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.audience!=='public'&&boardIcon(b)}{b.name}</ChoiceItem>)}
   </Choice>;
 }
-export function CreatePost({base,href,boards,board,viewer,identify,close,refresh,onOpen}:{viewer:Viewer|null;identify?:Identify;base:string;href:string;boards:Board[];board:string;close:()=>void;refresh:()=>void;onOpen:(id:string)=>void}){
+export function CreatePost({base,href,boards,board,viewer,identify,close,refresh,onOpen,inPlace}:{inPlace?:boolean;viewer:Viewer|null;identify?:Identify;base:string;href:string;boards:Board[];board:string;close:()=>void;refresh:()=>void;onOpen:(id:string)=>void}){
   const [selected,setSelected]=useState(board||boards.find(b=>b.audience==='public')?.id||boards[0]?.id||'');
   const [title,setTitle]=useState('');
   const [body,setBody]=useState('');
@@ -41,7 +41,7 @@ export function CreatePost({base,href,boards,board,viewer,identify,close,refresh
   const {leave,question}=useLeave(Boolean(title.trim()||body.trim()),close);
   function submit(event:FormEvent){
     event.preventDefault();
-    void action.submit({kind:'post',board:selected,title,body,category:category||null,key},saved=>{refresh();close();if(saved.id)onOpen(saved.id);});
+    void action.submit({kind:'post',board:selected,title,body,category:category||null,key},saved=>{refresh();if(!inPlace||!saved.id)close();if(saved.id)onOpen(saved.id);});
   }
   return <Modal drawer title="Share feedback" description="Tell us what you want to do and what’s getting in the way." close={leave}>{question}
     <form className="form-stack" onSubmit={submit}>
@@ -57,9 +57,10 @@ export function CreatePost({base,href,boards,board,viewer,identify,close,refresh
     </form>
   </Modal>;
 }
-export function Vote({post,base,viewer,identify,refresh}:{post:Pick<Post,'id'|'title'|'votes'|'voted'>;base:string;viewer:Viewer|null;identify?:Identify;refresh:()=>void}){
+/** A square with the arrow over the number. `inline` puts them side by side, as high as the buttons next to it. */
+export function Vote({post,base,viewer,identify,refresh,inline=false}:{inline?:boolean;post:Pick<Post,'id'|'title'|'votes'|'voted'>;base:string;viewer:Viewer|null;identify?:Identify;refresh:()=>void}){
   const action=useParticipation(base,viewer,identify);
-  return <div className="vote-wrap"><Button variant="outline" className={`vote ${post.voted?'voted':''}`} type="button" disabled={action.pending}
+  return <div className="vote-wrap"><Button variant="outline" className={`vote ${inline?'vote-inline':'vote-square'} ${post.voted?'voted':''}`} type="button" disabled={action.pending}
     aria-pressed={post.voted} aria-label={`${post.voted?'Remove vote':'Vote'} for ${post.title}, ${post.votes} votes`}
     onClick={()=>void action.submit({kind:'vote',post:post.id},refresh,!post.voted)}>
     {post.voted?<Check aria-hidden size={17}/>:<ChevronUp aria-hidden size={17}/>}<span>{post.votes}</span></Button>
@@ -94,6 +95,9 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
     for(const name of filterNames)if(next[name]!==initial[name])address.set(name,next[name]);
     if(nextPage>1)address.set('page',String(nextPage));
     if(next.q!==filter.q)setAsked([...asked,next.q]);
+    // A search still on its way does not close a post that was opened meanwhile.
+    const open=staffView&&new URLSearchParams(location.search).get('post');
+    if(open)address.set('post',open);
     const to=path+(address.size?'?'+address:'');
     startTransition(()=>{setCurrent(address.toString());if(replace)router.replace(to,{scroll:false});else router.push(to,{scroll:nextPage!==page});});
   }
@@ -171,7 +175,9 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
           :<div className="post-list">
           {list.posts.map(p=><article key={p.id} className="post-row">
             <Vote post={p} base={base} viewer={viewer} identify={identify} refresh={refresh}/>
-            <div className="post-summary"><PostHeading staff={staffView}><Link href={href+(staffView?'/staff/post/':'/post/')+p.id}>{p.title}</Link></PostHeading>
+            <div className="post-summary"><PostHeading staff={staffView}><Link href={href+(staffView?'/staff/post/':'/post/')+p.id} {...(staffView?{
+                onPointerEnter:()=>preload(base+'/posts/'+p.id+'?staff=1'),
+                onClick:(event:MouseEvent)=>{if(plainClick(event)){event.preventDefault();openPost(p.id);}}}:{})}>{p.title}</Link></PostHeading>
               <p>{p.body}</p><div className="post-meta"><span>{p.board}</span>{p.category&&<span>{p.category}</span>}<span><MessageCircle size={13}/> {p.comments}</span>{staffView&&p.owner&&<span className="person"><InitialsAvatar id={p.owner_id} name={p.owner} size="tiny"/>{p.owner}</span>}</div></div>
             <div className="post-status"><StatusPill status={p.status}/>{staffView&&p.archived&&<small>Archived</small>}</div>
           </article>)}
@@ -180,7 +186,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
       </section>
       {list&&list.posts.length>0&&<ListCount total={list.total} one="result" many="results" q={filter.q}/>}
     </div>
-    <Closing>{creating&&boards.length>0&&<CreatePost viewer={viewer} identify={identify} base={base} href={href} boards={boards} board={filter.board} refresh={refresh} close={()=>setCreating(false)} onOpen={openPost}/>}</Closing>
+    <Closing>{creating&&boards.length>0&&<CreatePost viewer={viewer} identify={identify} base={base} href={href} boards={boards} board={filter.board} refresh={refresh} close={()=>setCreating(false)} onOpen={openPost} inPlace={staffView}/>}</Closing>
   </>;
 }
 
