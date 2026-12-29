@@ -296,6 +296,14 @@ export async function checkBrowser(origin) {
     await modal.getByLabel('Release title').fill(releaseTitle);
     await modal.getByLabel('Release notes').fill('This is a **verified** product update with a preview.');
     await modal.getByRole('button',{name:'Preview',exact:true}).click();
+    // The selected choice stands out from its track in light and dark.
+    const track=modal.getByRole('group',{name:'View'}), mark=track.locator('[data-slide-mark]');
+    for(const [dark,surface,base] of [[false,'rgb(255, 255, 255)','rgb(245, 245, 245)'],[true,'rgb(74, 74, 74)','rgb(38, 38, 38)']]){
+      const before=await track.evaluate((element,on)=>{const root=document.documentElement.classList,was=root.contains('dark');root.toggle('dark',on);return was;},dark);
+      await expect(mark).toHaveCSS('background-color',surface);
+      await expect(track).toHaveCSS('background-color',base);
+      await track.evaluate((element,on)=>document.documentElement.classList.toggle('dark',on),before);
+    }
     await expect(modal.getByRole('heading',{name:releaseTitle})).toBeVisible();
     await modal.getByRole('button',{name:'Edit',exact:true}).click();
     await modal.getByRole('button',{name:'Save draft'}).click();

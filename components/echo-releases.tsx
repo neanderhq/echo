@@ -58,7 +58,7 @@ function ReleaseEditor({entry,base,href,close,refresh}:{entry?:Release;base:stri
   }
   return <Modal drawer title={entry?'Edit release':'New release'} description="Review the entry as customers will see it before publishing." close={leave}>{question}
     <form className="form-stack" onSubmit={save}>
-      <div className="board-tabs justify-self-start" role="group" aria-label="View" data-slide-track=""><SlideMark className="rounded-md bg-background shadow-sm"/><Button type="button" variant="ghost" aria-pressed={!preview} onClick={()=>setPreview(false)}>Edit</Button><Button type="button" variant="ghost" aria-pressed={preview} onClick={()=>setPreview(true)}>Preview</Button></div>
+      <div className="board-tabs justify-self-start" role="group" aria-label="View" data-slide-track=""><SlideMark className="rounded-md bg-[var(--segment-active)] shadow-sm"/><Button type="button" variant="ghost" aria-pressed={!preview} onClick={()=>setPreview(false)}>Edit</Button><Button type="button" variant="ghost" aria-pressed={preview} onClick={()=>setPreview(true)}>Preview</Button></div>
       {preview?<ReleaseCard entry={{id:entry?.id??'',title:title||'Untitled release',body,kind,labels:splitWords(labels),published_at:entry?.published_at??null,version:entry?.version??0,links}} href={href} detail/>:<>
         <Label>Release title<Input required minLength={4} maxLength={120} value={title} onChange={e=>setTitle(e.target.value)}/></Label>
         <Label>Release notes<Textarea required minLength={10} maxLength={12000} rows={7} value={body} onChange={e=>setBody(e.target.value)} /></Label>

@@ -42,9 +42,14 @@ hr { border: 0; border-top: 1px solid var(--border); }
 .hero p:not(.eyebrow) { color: var(--muted-foreground); font-size: .875rem; }
 .eyebrow { color: var(--muted-foreground); font-size: .875rem; font-weight: 500; }
 .feedback-list { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; }
+/* The selected choice on a grey track stands out in light and dark. */
+:root { --segment-active: #ffffff; }
+.dark { --segment-active: #4a4a4a; }
 .board-tabs { position: relative; display: inline-flex; flex-wrap: wrap; align-items: center; max-width: 100%; padding: 2px; border-radius: 8px; background: var(--muted); }
 .board-tabs [data-slot=button] { position: relative; min-width: 0; max-width: 100%; height: auto; min-height: 32px; padding: 4px 10px; gap: 6px; border-radius: 6px; white-space: normal; text-align: start; color: var(--muted-foreground); background: none; }
 .board-tabs [data-slot=button]:is(:hover, [aria-pressed=true]) { color: var(--foreground); background: none; }
+/* Until the sliding mark has its place, the choice itself is filled. */
+.board-tabs:not([data-slide-ready]) [aria-pressed=true] { background: var(--segment-active); }
 .board-tabs span { min-width: 0; overflow-wrap: anywhere; }
 .board-tabs small { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .filter-count { display: grid; place-items: center; min-width: 20px; height: 20px; padding-inline: 6px; border-radius: 10px; background: var(--secondary); font-size: 12px; line-height: 16px; }

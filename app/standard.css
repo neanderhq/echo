@@ -412,6 +412,21 @@ body [data-inline-field] > textarea, body [data-inline-field] > textarea:focus {
   [data-setting-foot] > button { flex: 1; }
 }
 
+/* A form with its preview: [data-with-preview] > form + [data-preview]. The tint separates the two, so no line. Give the pair the height
+   between header and footer, in a flex column with flex: 1. Each side scrolls on its own. A [data-hint] stands in the middle while it is empty. */
+[data-with-preview] { display: grid; flex: 1; grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); gap: 24px; min-height: 0; }
+[data-with-preview] > * { min-width: 0; min-height: 0; overflow: auto; }
+/* Room for the focus ring of a field, which scrolling would cut off. */
+[data-with-preview] > :first-child { margin: -4px; padding: 4px; }
+[data-preview] { padding: 24px; border-radius: 12px; background: var(--muted); overflow-wrap: anywhere; }
+[data-preview]:has(> [data-hint]) { display: grid; place-items: center; }
+[data-preview] > [data-hint] { max-width: 40ch; margin: 0; color: var(--muted-foreground); font-size: 14px; line-height: 20px; text-align: center; text-wrap: balance; }
+@media (max-width: 767px) {
+  [data-with-preview] { flex: none; grid-template: auto / minmax(0, 1fr); gap: 16px; }
+  [data-with-preview] > * { overflow: visible; }
+  [data-preview] { padding: 16px; }
+}
+
 /* Numbers in equal columns. Each cell draws its upper and left line, and the outer ones fall outside the panel. summary-numbers.tsx */
 [data-summary] { container-type: inline-size; overflow: clip; }
 [data-summary]:not([data-panel]) { border-top: 1px solid var(--edge); }
