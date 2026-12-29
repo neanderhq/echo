@@ -311,7 +311,8 @@ export async function checkFeedback(origin, onCase, sql) {
   assert.equal(follower.filter(n=>n.post_id===id&&n.event==='comment').length,1);
   assert.equal(follower.filter(n=>n.post_id===id&&n.event==='status').length,5);
   assert.equal((await m.get('notices')).filter(n=>n.post_id===id&&n.event==='assignment').length,1);
-  assert(!(await a.get('notices')).some(n=>n.post_id===id));
+  // Someone who takes no part hears only that the post arrived.
+  assert.deepEqual((await a.get('notices')).filter(n=>n.post_id===id).map(n=>n.event),['post']);
   const notice=follower.find(n=>n.post_id===id);
   await c.post('notices/'+notice.id,{});
   assert((await c.get('notices')).find(n=>n.id===notice.id).read_at);

@@ -95,7 +95,7 @@ function setup(t) {
               captureRolloverCommit = undefined;
             }
           } else if (statement.startsWith('SELECT name,')) {
-            return { rows: [{ name: parameters[0], logo: null }] };
+            return { rows: [{ name: 'Fixture workspace', logo: null }] };
           } else if (statement.startsWith('SELECT id,slug,name FROM workspaces')) {
             return { rows: [{ id: args[0], slug: args[0], name: 'Fixture workspace' }] };
           } else if (/^SELECT id,name(,slug)? FROM workspaces/.test(statement)) {
@@ -150,7 +150,7 @@ function setup(t) {
             links.push(args[2]);
             return { rows: [{ id: 'fixture-link' }] };
           } else {
-            assert.match(statement, /^(?:BEGIN$|ROLLBACK$|DELETE FROM onboarding_links |SELECT 1 FROM memberships m JOIN accounts |SELECT 1 FROM onboarding_links |INSERT INTO activity\()/);
+            assert.match(statement, /^(?:BEGIN(?: ISOLATION LEVEL REPEATABLE READ READ ONLY)?$|ROLLBACK$|DELETE FROM onboarding_links |SELECT 1 FROM memberships m JOIN accounts |SELECT 1 FROM onboarding_links |INSERT INTO activity\()/);
           }
           return { rows: [] };
         },
