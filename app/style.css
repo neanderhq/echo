@@ -321,3 +321,7 @@ dd { font-weight: 500; }
 .voter-list h3 { font-size: .875rem; font-weight: 500; overflow-wrap: anywhere; }
 .voter-list p, .voter-list time { color: var(--muted-foreground); font-size: .8125rem; overflow-wrap: anywhere; }
 .voter-end { display: grid; justify-items: end; gap: 4px; flex: none; }
+
+/* A short form inside a panel. */
+.panel-form { max-width: 560px; padding: 16px 24px 20px; }
+@media (max-width: 767px) { .panel-form { max-width: none; padding-inline: 16px; } }

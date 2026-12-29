@@ -1,3 +1,4 @@
+import { changePassword, saveName } from '../../../../../lib/echo/account';
 import { embedSites, saveEmbedSite } from '../../../../../lib/echo/embed';
 import { addVoter, removeVoter, voters } from '../../../../../lib/echo/voters';
 import { createCustomerSignin, customerSignin, revokeCustomerSignin } from '../../../../../lib/echo/customer-signin';
@@ -83,6 +84,7 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
       }
     }
   }
+  if(resource==='account' && !id && req.method==='POST') return saveName(ctx,value);
   if(resource==='logo' && !id && req.method==='POST') return saveLogo(ctx,value);
   if(resource==='embed-sites' && !id && req.method==='POST') return saveEmbedSite(ctx,value);
   if(resource==='customer-signin' && req.method==='POST' && !child) {
@@ -122,6 +124,8 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       return Response.json(await invite(workspace,req,body),{headers,status:202});
     if(mutate&&req.method==='POST'&&resource==='posts'&&id&&action==='voters'&&parts.length===3)
       return Response.json(await addVoter(workspace,req,id,body),{headers});
+    if(mutate&&req.method==='POST'&&resource==='account'&&id==='password'&&parts.length===2)
+      return Response.json(await changePassword(workspace,req,body),{headers});
     if(mutate&&req.method==='POST'&&resource==='members'&&id&&parts.length===2)
       return Response.json(await editMember(workspace,req,id,body),{headers});
     if(parts.length===1 && parts[0]==='email-delivery') {

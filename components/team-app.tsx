@@ -15,6 +15,7 @@ import { ActivityPage, BoardsSettings, PeopleSettings } from './echo-settings';
 import { Closing, Empty, NoticeBox, preload, send, useAction, useData } from './echo-ui';
 import { AppLoader, PageEnter } from './motion';
 import { ProductIcon, productName } from './shell';
+import { AccountPage } from './team-account';
 import { SharePage } from './team-share';
 import { TeamSignIn } from './team-sign-in';
 import { Button } from './ui/button';
@@ -79,7 +80,8 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
   const pages = pagesFor(home, team.viewer);
   const post = path.startsWith(home + '/post/');
   const section = post ? pages.workspace[1] : [...pages.workspace, ...pages.manage].find(page => page.href === path);
-  const crumbs = [{ label: section?.label ?? 'Page unavailable', href: section?.href }];
+  const own = path === home + '/account';
+  const crumbs = [{ label: section?.label ?? (own ? 'Your account' : 'Page unavailable'), href: section?.href }];
   if (post) crumbs.push({ label: record.path === path ? record.title : 'Post', href: undefined });
   return (
     <TeamContext.Provider value={team}>
@@ -87,6 +89,7 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
         workspace={{ name: team.workspace, logo: team.logo }}
         groups={[{ caption: 'Workspace', items: pages.workspace }]} manage={pages.manage.length ? pages.manage : undefined}
         account={{
+          page: { href: home + '/account', label: 'Your account' },
           id: team.viewer.id, name: team.viewer.name, role: roleNames[team.viewer.role], email: team.viewer.email ?? '', signingOut: action.pending,
           signOut: async () => { if (await action.run(() => send(base + '/auth/logout'))) router.push('/'); },
         }}
@@ -121,6 +124,7 @@ export function TeamPage({ view }: { view: string[] }) {
   if (area === 'post' && id && !extra) return <TeamPost key={id} id={id} team={team} />;
   if (!area) return <Dashboard {...team} />;
   if (!id) {
+    if (area === 'account') return <AccountPage base={base} viewer={viewer} refresh={team.refresh} />;
     if (area === 'feedback') return <PostList {...team} staffView openPost={next => router.push(href + '/staff/post/' + next)} />;
     if (area === 'prioritization') return <Prioritization base={base} href={href} canWrite={manager(viewer.role)} />;
     if (area === 'releases' && manager(viewer.role)) return <StaffReleases {...team} />;

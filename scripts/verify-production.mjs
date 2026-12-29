@@ -10,6 +10,7 @@ import { checkFeedback, demoPassword } from './check-feedback.mjs';
 import { checkBrowser } from './check-browser.mjs';
 import { checkCustomerSignin } from './check-customer-signin.mjs';
 import { checkEmbed } from './check-embed.mjs';
+import { checkAccount } from './check-account.mjs';
 import { checkVoters } from './check-voters.mjs';
 import { checkPortal } from './check-portal.mjs';
 import { checkVisitor } from './check-visitor.mjs';
@@ -254,6 +255,7 @@ SchedulerClient.prototype.send = function (command, ...options) {
   };
   await checkVisitor(previewOrigin,latestMail,statement=>databaseSql(previewDb,statement),check);
   await checkEmbed(previewOrigin,latestMail,statement=>databaseSql(previewDb,statement),check);
+  await checkAccount(previewOrigin,statement=>databaseSql(previewDb,statement),check);
   await checkVoters(previewOrigin,latestMail,statement=>databaseSql(previewDb,statement),check);
   await checkCustomerSignin(previewOrigin,statement=>databaseSql(previewDb,statement),check);
 

@@ -52,7 +52,7 @@ const signupQuota = {
   provider: 300,
 };
 const usedLink = () => new Problem(410, 'This link has expired or has already been used. Request a new link from Neander Customer Feedback.');
-const newPassword = z.string().min(12, 'Use at least 12 characters.').max(128);
+export const newPassword = z.string().min(12, 'Use at least 12 characters.').max(128);
 
 export async function budgetTransaction<T>(work: (db: PoolClient) => Promise<T>) {
   return transaction(true, async db => {
