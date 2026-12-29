@@ -112,8 +112,8 @@ export function Loading(){
     <Shimmer className={'h-3 rounded '+width}/><Shimmer className="h-3 w-3/4 rounded"/>
   </div>)}</PageSkeleton>;
 }
-export function Empty({title,description,action}:{title:string;description?:string;action?:ReactNode}){
-  return <div className="empty"><span className="empty-mark" aria-hidden><Inbox size={18}/></span><h2>{title}</h2>{description&&<p>{description}</p>}{action}</div>;
+export function Empty({title,description,action,icon}:{title:string;description?:string;action?:ReactNode;icon?:ReactNode}){
+  return <div className="empty"><span className="empty-mark" aria-hidden>{icon??<Inbox size={18}/>}</span><h2>{title}</h2>{description&&<p>{description}</p>}{action}</div>;
 }
 /** A second email link opened in the same tab changes only the end of the address, so the page starts again with it. */
 export function useNewLink(){
@@ -169,12 +169,13 @@ export function Modal({title,description,children,close,drawer=false}:{title:str
     </DialogContent>
   </Dialog>;
 }
-const statusTones: Record<Status, string> = { open: '', review: 'warning', planned: 'info', progress: 'info', complete: 'success', closed: '' };
-export function StatusPill({status,variant='secondary'}:{status:Status;variant?:'secondary'|'outline'}){
-  return <Badge variant={variant} data-status-badge={statusTones[status]} className={'status-pill status-'+status}>
-    {statusNames[status]}
-  </Badge>;
+type Tone='success'|'warning'|'critical'|'info';
+/** The state of a record: amber waits, blue is under way, green is done, red is a problem, grey has not started. */
+export function StatusBadge({tone,children}:{tone?:Tone;children:ReactNode}){
+  return <Badge variant="secondary" data-status-badge={tone??''} className="status-pill"><span className="status-dot" aria-hidden="true"/>{children}</Badge>;
 }
+const statusTones: Record<Status, Tone|undefined> = { open: undefined, review: 'warning', planned: undefined, progress: 'info', complete: 'success', closed: undefined };
+export function StatusPill({status}:{status:Status}){return <StatusBadge tone={statusTones[status]}>{statusNames[status]}</StatusBadge>;}
 export function PageNav({page,total,size,change}:{page:number;total:number;size:number;change:(page:number)=>void}){
   if(total<=size && page===1)return null;
   const end=Math.ceil(total/size);
@@ -185,7 +186,11 @@ export function PageNav({page,total,size,change}:{page:number;total:number;size:
   </nav>;
 }
 export function day(value:string){
-  return new Intl.DateTimeFormat('en',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).format(new Date(value));
+  return new Intl.DateTimeFormat('en',{month:'short',day:'numeric',year:'numeric'}).format(new Date(value));
+}
+/** A date, with the exact time while the pointer is on it. */
+export function When({at}:{at:string}){
+  return <time dateTime={at} title={new Intl.DateTimeFormat('en',{dateStyle:'medium',timeStyle:'short'}).format(new Date(at))}>{day(at)}</time>;
 }
 export function splitWords(text:string){return text.split(',').map(x=>x.trim()).filter(Boolean);}
 

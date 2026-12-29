@@ -1,21 +1,21 @@
 'use client';
-import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
+import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { Checkbox } from './ui/checkbox';
 import { Choice, ChoiceItem } from './echo-choice';
 import { PageHeading } from './app-shell';
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Archive, ArrowDown, ArrowUp, Ban, MoreHorizontal, Plus, Search, Tags, Trash2, Undo2 } from 'lucide-react';
+import { Activity as ActivityIcon, Archive, ArrowDown, ArrowUp, Ban, LayoutGrid, Pencil, Plus, Share2, Tags, Trash2, Undo2, Users } from 'lucide-react';
 import { boardIcon } from './echo-lists';
+import { Cell, ListCount, ListTable, MainCell, MenuCell, Row, SearchBox } from './echo-table';
 import { audiences, roles, raisesRole, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
 import { InitialsAvatar } from './initials-avatar';
 import { InviteTeammate, PendingInvitations } from './echo-invitations';
-import { Closing, day,Empty,Loading,Modal,NoticeBox,PageNav,RequestProblem,send,useAction,useData,useOpenForm } from './echo-ui';
+import { Closing, When,Empty,Loading,Modal,NoticeBox,PageNav,RequestProblem,StatusBadge,send,useAction,useData,useOpenForm } from './echo-ui';
 
 type MemberList={members:Member[];total:number;page:number;pageSize:number};
 const audienceNames:Record<Audience,string>={public:'Public',staff:'Staff only',custom:'By invitation'};
@@ -36,7 +36,7 @@ function BoardEditor({board,base,close,refresh}:{board?:Board;base:string;close:
       <Label>Name<Input required maxLength={72} value={name} onChange={e=>{
         setName(e.target.value);if(!board)setSlug(e.target.value.toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,46));
       }}/></Label>
-      <Label>Board slug<Input required pattern={"[a-z0-9][a-z0-9\\-]{1,45}"} maxLength={46} value={slug} onChange={e=>setSlug(e.target.value)}/></Label>
+      <Label>Web address<Input required pattern={"[a-z0-9][a-z0-9\\-]{1,45}"} maxLength={46} value={slug} onChange={e=>setSlug(e.target.value)}/></Label>
       <Label>Description<Textarea maxLength={500} rows={3} value={description} onChange={e=>setDescription(e.target.value)}/></Label>
       <Choice label="Audience" value={audience} onValueChange={next=>setAudience(next as Audience)}>{audiences.map(a=><ChoiceItem key={a} value={a}>{audienceNames[a]}</ChoiceItem>)}</Choice>
       <p className="field-help">{audience==='public'?'Anyone can read the board. People confirm their email when they first take part.':audience==='staff'?'Workspace staff can read and contribute.':'Staff and individually granted workspace accounts can read and contribute.'}</p>
@@ -144,25 +144,26 @@ export function BoardsSettings({base,href,boards,revision,refresh}:{base:string;
   async function putAway(b:Board,away:boolean){
     if(await action.run(()=>send(base+'/boards/'+b.id+'/archive',{archived:away,version:b.version}),away?`${b.name} is archived.`:`${b.name} is back, with its posts.`)){setMode(undefined);refresh();}
   }
-  return <><PageHeading title="Boards" description="Manage where feedback goes and who can see it."><Button onClick={()=>setCreating(true)}><Plus size={16}/> New board</Button></PageHeading>
-    <section className="content-panel">
-    {active.length?<div className="settings-list">{active.map((b,index)=><article className="setting-row" key={b.id}>
-      <div className="setting-icon">{boardIcon(b,20)}</div><div className="grow"><h2>{b.name}</h2><p>{b.description||'No description'} · {b.total} {b.total===1?'post':'posts'}</p><Badge variant="secondary">{audienceNames[b.audience]}</Badge></div>
-      <div className="inline"><Button variant="outline" onClick={()=>setMode({kind:'edit',id:b.id})} aria-label={'Edit '+b.name}>Edit</Button>
-       {b.audience==='public'&&<Button variant="outline" aria-label={'Share '+b.name} onClick={()=>setMode({kind:'share',id:b.id})}>Share</Button>}
-       {b.audience==='custom'&&<Button variant="outline" onClick={()=>setMode({kind:'grants',id:b.id})} aria-label={'Access for '+b.name}>Access</Button>}
-       <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={'More actions for '+b.name}><MoreHorizontal size={16}/></Button></DropdownMenuTrigger>
-         <DropdownMenuContent align="end"><DropdownMenuItem onSelect={()=>setMode({kind:'categories',id:b.id})}><Tags/> Categories</DropdownMenuItem>
-           <DropdownMenuItem disabled={!index||action.pending} onSelect={()=>void move(b,-1)}><ArrowUp/> Move up</DropdownMenuItem>
-           <DropdownMenuItem disabled={index===active.length-1||action.pending} onSelect={()=>void move(b,1)}><ArrowDown/> Move down</DropdownMenuItem>
-           <DropdownMenuItem onSelect={()=>setMode({kind:'archive',id:b.id})}><Archive/> Archive</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div>
-    </article>)}</div>:<Empty title="No boards yet" description="Create a board to start receiving feedback."/>}
-    </section>
-    {mode?.kind!=='archive'&&(action.error||action.message)&&<NoticeBox error={action.error} message={action.message}/>}
-    {archived.length>0&&<section className="content-panel" aria-label="Archived boards"><div className="settings-list">{archived.map(b=><article className="setting-row" key={b.id}>
-      <div className="setting-icon"><Archive size={20}/></div><div className="grow"><h2>{b.name}</h2><p>Archived · {b.total} {b.total===1?'post':'posts'}, hidden from customers</p></div>
-      <Button variant="outline" aria-label={'Restore '+b.name} disabled={action.pending} onClick={()=>void putAway(b,false)}>Restore</Button>
-    </article>)}</div></section>}
+  const create=<Button onClick={()=>setCreating(true)}><Plus size={16}/> New board</Button>;
+  return <><PageHeading title="Boards" description="Where feedback goes, and who can see it.">{boards.length>0&&create}</PageHeading>
+    {boards.length?<ListTable label="Boards" columns={['Board',{label:'Who can see it',wide:true},{label:'Posts',end:true,wide:true},'Status',{label:'Actions',hidden:true}]}>
+      {[...active,...archived].map((b,index)=><Row key={b.id}>
+        <MainCell media={<span data-row-icon="">{b.archived?<Archive/>:boardIcon(b,16)}</span>} title={b.name} open={b.archived?undefined:()=>setMode({kind:'edit',id:b.id})}
+          note={<>{b.description||'No description'}<span className="phone-only"> · {audienceNames[b.audience]} · {b.total} {b.total===1?'post':'posts'}</span></>}/>
+        <Cell wide>{audienceNames[b.audience]}</Cell><Cell wide end>{b.total.toLocaleString('en')}</Cell>
+        <Cell>{b.archived?<StatusBadge>Archived</StatusBadge>:<StatusBadge tone="success">Active</StatusBadge>}</Cell>
+        <MenuCell name={b.name}>{b.archived?<DropdownMenuItem disabled={action.pending} onSelect={()=>void putAway(b,false)}><Undo2/> Restore</DropdownMenuItem>:<>
+          <DropdownMenuItem onSelect={()=>setMode({kind:'edit',id:b.id})}><Pencil/> Edit</DropdownMenuItem>
+          <DropdownMenuItem onSelect={()=>setMode({kind:'categories',id:b.id})}><Tags/> Categories</DropdownMenuItem>
+          {b.audience==='public'&&<DropdownMenuItem onSelect={()=>setMode({kind:'share',id:b.id})}><Share2/> Share link</DropdownMenuItem>}
+          {b.audience==='custom'&&<DropdownMenuItem onSelect={()=>setMode({kind:'grants',id:b.id})}><Users/> Who has access</DropdownMenuItem>}
+          <DropdownMenuSeparator/>
+          <DropdownMenuItem disabled={!index||action.pending} onSelect={()=>void move(b,-1)}><ArrowUp/> Move up</DropdownMenuItem>
+          <DropdownMenuItem disabled={index===active.length-1||action.pending} onSelect={()=>void move(b,1)}><ArrowDown/> Move down</DropdownMenuItem>
+          <DropdownMenuSeparator/>
+          <DropdownMenuItem onSelect={()=>setMode({kind:'archive',id:b.id})}><Archive/> Archive</DropdownMenuItem></>}</MenuCell>
+      </Row>)}</ListTable>:<section className="content-panel"><Empty icon={<LayoutGrid size={18}/>} title="No boards yet" description="A board collects feedback on one subject. Create one to start." action={create}/></section>}
+    {mode?.kind!=='archive'&&(action.error||action.message)&&<div className="after-list"><NoticeBox error={action.error} message={action.message}/></div>}
     <Closing>{(creating||mode?.kind==='edit'&&board)&&<BoardEditor board={creating?undefined:board} base={base} close={close} refresh={refresh}/>}</Closing>
     <Closing>{mode?.kind==='categories'&&board&&<Categories board={board} base={base} close={close} refresh={refresh}/>}</Closing>
     <Closing>{mode?.kind==='archive'&&board&&!board.archived&&<Modal title={'Archive '+board.name+'?'} description={`Customers can no longer open this board${board.total?` or its ${board.total} ${board.total===1?'post':'posts'}`:''}, and links to them stop working.`} close={close}>
@@ -261,24 +262,27 @@ export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:
   const [inviting,setInviting]=useState(false);
   const [inviteSent,setInviteSent]=useState(false);
   const {data,error,retry}=useData<MemberList>(base+'/members?'+new URLSearchParams({q,page:String(page),kind}),revision)??{};
-  return <><PageHeading title="People" description="Review members and manage workspace access.">{invitationsEnabled&&<Button onClick={()=>{setInviteSent(false);setInviting(true);}}><Plus size={16}/> Invite teammate</Button>}</PageHeading>
-    <section className="content-panel">
-    <form className="filter-bar" onSubmit={e=>{e.preventDefault();find(draft);}}>
-      <Label className="searchbox"><Search size={16}/><span className="sr-only">Search people</span><Input type="search" value={draft} onChange={e=>{const value=e.target.value;setDraft(value);window.clearTimeout(typing.current);typing.current=window.setTimeout(()=>find(value),250);}} placeholder="Name or email" maxLength={100}/></Label>
-      <Choice label="Group" value={kind} onValueChange={next=>{setKind(next);setPage(1);}}><ChoiceItem value="staff">Staff</ChoiceItem><ChoiceItem value="customer">Customers</ChoiceItem><ChoiceItem value="all">Everyone</ChoiceItem></Choice>
+  return <><PageHeading title="People" description="Your team, and the customers who take part.">{invitationsEnabled&&<Button onClick={()=>{setInviteSent(false);setInviting(true);}}><Plus size={16}/> Invite teammate</Button>}</PageHeading>
+    <div className="feedback-list">
+    <form className="filter-bar" aria-label="People filters" onSubmit={e=>{e.preventDefault();find(draft);}}>
+      <SearchBox label="Search people" placeholder="Search name or email" value={draft} maxLength={100} onChange={value=>{setDraft(value);window.clearTimeout(typing.current);typing.current=window.setTimeout(()=>find(value),250);}}/>
+      <Choice quiet label="Group" value={kind} onValueChange={next=>{setKind(next);setPage(1);}}><ChoiceItem value="staff">Staff</ChoiceItem><ChoiceItem value="customer">Customers</ChoiceItem><ChoiceItem value="all">Everyone</ChoiceItem></Choice>
     </form>
-    {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:<>
-     <p className="result-meta" aria-live="polite">{data.total} {data.total===1?'member':'members'}</p>
-     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><InitialsAvatar id={m.id} name={m.name}/><div className="grow"><h2>{m.name}</h2><p className="max-sm:truncate" title={m.email}>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:m.pendingSignIn?'Pending sign-in':m.role==='customer'?'Blocked':'Inactive'}</Badge>
-      <Button variant="outline" aria-label={'Edit '+m.name} onClick={()=>setSelected(m)}>Edit</Button>
-      {m.role==='customer'&&<DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={'More actions for '+m.name}><MoreHorizontal size={16}/></Button></DropdownMenuTrigger><DropdownMenuContent align="end">
-        {m.active?<DropdownMenuItem onSelect={()=>setBlocking(m)}><Ban/> Block</DropdownMenuItem>:!m.pendingSignIn&&!m.replacement&&<DropdownMenuItem disabled={unblock.pending} onSelect={()=>void unblock.run(()=>send(base+'/members/'+m.id,{role:m.role,active:true,version:m.version}),m.name+' can take part again.').then(done=>{if(done)refresh();})}><Undo2/> Unblock</DropdownMenuItem>}
-        <DropdownMenuItem variant="destructive" onSelect={()=>setErasing(m)}><Trash2/> Delete customer data</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</article>)}</div>:<Empty title="No matching members"/>}
-     <PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage}/>
+    {error?<NoticeBox error={error} retry={retry}/>:!data?<section className="content-panel"><Loading/></section>:<>
+     {data.members.length?<ListTable label="People" columns={['Name',{label:'Role',wide:true},'Status',{label:'Actions',hidden:true}]}>{data.members.map(m=><Row key={m.id}>
+       <MainCell media={<InitialsAvatar id={m.id} name={m.name} size="small"/>} title={m.name} open={()=>setSelected(m)}
+         note={<>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}<span className="phone-only capitalize"> · {m.role}</span></>}/>
+       <Cell wide><span className="capitalize">{m.role}</span></Cell>
+       <Cell>{m.active?<StatusBadge tone="success">Active</StatusBadge>:m.pendingSignIn?<StatusBadge tone="warning">Pending sign-in</StatusBadge>:m.role==='customer'?<StatusBadge tone="critical">Blocked</StatusBadge>:<StatusBadge>Inactive</StatusBadge>}</Cell>
+       <MenuCell name={m.name}><DropdownMenuItem onSelect={()=>setSelected(m)}><Pencil/> Edit</DropdownMenuItem>
+        {m.role==='customer'&&<>{m.active?<DropdownMenuItem onSelect={()=>setBlocking(m)}><Ban/> Block</DropdownMenuItem>:!m.pendingSignIn&&!m.replacement&&<DropdownMenuItem disabled={unblock.pending} onSelect={()=>void unblock.run(()=>send(base+'/members/'+m.id,{role:m.role,active:true,version:m.version}),m.name+' can take part again.').then(done=>{if(done)refresh();})}><Undo2/> Unblock</DropdownMenuItem>}
+        <DropdownMenuSeparator/><DropdownMenuItem variant="destructive" onSelect={()=>setErasing(m)}><Trash2/> Delete customer data</DropdownMenuItem></>}</MenuCell></Row>)}</ListTable>
+       :<section className="content-panel"><Empty icon={<Users size={18}/>} title={q?'No matching people':kind==='customer'?'No customers yet':'Nobody here yet'} description={q?'Try another name or email.':'Customers appear here once they take part on your public page.'} action={q?<Button variant="outline" onClick={()=>{setDraft('');find('');}}>Clear search</Button>:undefined}/></section>}
+     <div className="list-end">{data.members.length>0&&<ListCount total={data.total} one={kind==='customer'?'customer':'member'} many={kind==='customer'?'customers':'members'}/>}<PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage}/></div>
     </>}
     <NoticeBox error={unblock.error} message={unblock.message||(inviteSent?'Invitation sent.':undefined)}/>
     {invitationsEnabled&&<PendingInvitations base={base} revision={revision} refresh={refresh}/>}
-    </section>
+    </div>
     <Closing>{inviting&&<InviteTeammate base={base} close={()=>setInviting(false)} sent={()=>{setInviting(false);setInviteSent(true);refresh();}}/>}</Closing>
     <Closing>{blocking&&<BlockCustomer m={blocking} base={base} refresh={refresh} close={()=>setBlocking(undefined)}/>}</Closing>
     <Closing>{erasing&&<EraseCustomer m={erasing} base={base} refresh={refresh} close={()=>setErasing(undefined)}/>}</Closing>
@@ -290,9 +294,10 @@ const earlierNames:Record<string,string>={'invitation.create':'Invited a teammat
 export function ActivityPage({base,revision}:{base:string;revision:number}){
   const [page,setPage]=useState(1);
   const {data,error,retry}=useData<{activity:Activity[];total:number;page:number;pageSize:number}>(base+'/activity?page='+page,revision)??{};
-  return <><PageHeading title="Activity" description="Changes made by the product team."/><section className="content-panel">
-  {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:data.activity.length?<><div className="settings-list">{data.activity.map(entry=><article className="setting-row" key={entry.id}><InitialsAvatar name={entry.actor}/>
-   <div className="grow"><h2>{earlierNames[entry.action]??entry.action}</h2><p>{entry.actor}</p></div><time dateTime={entry.at}>{day(entry.at)}</time></article>)}</div>
-   <PageNav page={page} size={data.pageSize} total={data.total} change={setPage}/></>:<Empty title="No team activity yet"/>}
-  </section></>;
+  return <><PageHeading title="Activity" description="Changes your team made in this workspace."/>
+  {error?<NoticeBox error={error} retry={retry}/>:!data?<section className="content-panel"><Loading/></section>:data.activity.length?<><ListTable label="Activity" columns={['Change',{label:'Who',wide:true},{label:'Date',wide:true}]}>{data.activity.map(entry=><Row key={entry.id}>
+   <MainCell title={earlierNames[entry.action]??entry.action} note={<span className="phone-only">{entry.actor} · <When at={entry.at}/></span>}/>
+   <Cell wide><span className="person"><InitialsAvatar name={entry.actor} size="tiny"/>{entry.actor}</span></Cell><Cell wide><When at={entry.at}/></Cell></Row>)}</ListTable>
+   <div className="list-end"><ListCount total={data.total} one="change" many="changes"/><PageNav page={page} size={data.pageSize} total={data.total} change={setPage}/></div></>:<section className="content-panel"><Empty icon={<ActivityIcon size={18}/>} title="No changes yet" description="What your team changes is listed here."/></section>}
+  </>;
 }

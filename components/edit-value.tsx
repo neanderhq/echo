@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { Check, Pencil, X } from 'lucide-react';
+import { SettingLine } from './echo-table';
 import { NoticeBox, useAction, useLeave } from './echo-ui';
 import { Button } from './ui/button';
 
@@ -41,8 +42,7 @@ export function EditValue({ label, value, minLength = 1, maxLength, autoComplete
     if (next === shown) return stop();
     if (await action.run(() => save(next))) { setSaved({ before: value, now: next }); stop(); }
   }
-  return <div className="edit-value">
-    <span className="edit-value-label">{label}</span>
+  return <SettingLine label={label} help={(help || action.error) && <>{help}<NoticeBox error={action.error} /></>}>
     {editing ? <form className="edit-value-line" onSubmit={submit}>
       <input aria-label={label} value={text} onChange={event => setText(event.target.value)} autoFocus autoComplete={autoComplete} minLength={minLength} maxLength={maxLength} required
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); stop(); } }} />
@@ -50,8 +50,6 @@ export function EditValue({ label, value, minLength = 1, maxLength, autoComplete
       <Button type="button" size="icon-sm" variant="ghost" aria-label="Cancel" disabled={action.pending} onClick={stop}><X size={16} /></Button>
     </form> : <div className="edit-value-line"><span className="edit-value-text">{shown}</span>
       <Button ref={pencil} type="button" size="icon-sm" variant="ghost" aria-label={'Edit ' + name} onClick={() => { setTarget(''); setText(shown); }}><Pencil size={16} /></Button></div>}
-    {help && <p className="field-help">{help}</p>}
-    <NoticeBox error={action.error} />
     {question}
-  </div>;
+  </SettingLine>;
 }

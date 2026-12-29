@@ -8,9 +8,11 @@ import { PageHeading } from './app-shell';
 import Link from 'next/link';
 import { usePathname,useRouter,useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowUpRight, Check, ChevronUp, Download, Globe, ListFilter, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck, X } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronUp, Download, Globe, ListFilter, LockKeyhole, MessageCircle, Plus, ShieldCheck, X } from 'lucide-react';
+import { InitialsAvatar } from './initials-avatar';
+import { ListCount, MultiChoice, SearchBox } from './echo-table';
 import { feedbackViews,manager,priorities,roadmapStatuses,statuses,statusNames, type Board, type Post, type PostPage, type RoadmapPage, type Viewer } from '../lib/echo/model';
-import { Closing, useLeave, useOpenForm, day,Empty,Loading,Modal,NoticeBox,PageNav,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
+import { Closing, useLeave, useOpenForm, Empty,Loading,Modal,NoticeBox,PageNav,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
 
 type Filters={q:string;board:string;category:string;status:string;sort:string;archived:string;show:string;owner:string;tag:string;priority:string};
 const defaults:Filters={q:'',board:'',category:'',status:'',sort:'trending',archived:'0',show:'',owner:'',tag:'',priority:''};
@@ -22,8 +24,8 @@ export function boardIcon(board:Board,size=15){return board.audience==='public'?
 export const firstFeedback=(base:string,staffView:boolean)=>base+'/posts?sort=trending&archived=0&page=1'+(staffView?'&staff=1':'');
 export function BoardList({boards,selected,choose}:{boards:Board[];selected:string;choose:(id:string)=>void}){
   return <Choice quiet label="Board" value={selected} onValueChange={choose}>
-    <ChoiceItem value="">All boards ({boards.reduce((n,b)=>n+b.total,0)})</ChoiceItem>
-    {boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.audience!=='public'&&boardIcon(b)}{b.name} ({b.total})</ChoiceItem>)}
+    <ChoiceItem value="">All boards</ChoiceItem>
+    {boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.audience!=='public'&&boardIcon(b)}{b.name}</ChoiceItem>)}
   </Choice>;
 }
 export function CreatePost({base,href,boards,board,viewer,identify,close,refresh,onOpen}:{viewer:Viewer|null;identify?:Identify;base:string;href:string;boards:Board[];board:string;close:()=>void;refresh:()=>void;onOpen:(id:string)=>void}){
@@ -108,14 +110,13 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
   const selected=boards.find(b=>b.id===filter.board);
   const narrowed=Boolean(filter.q.trim() || filter.status || filter.category || filter.archived==='1' || filter.show || filter.owner || filter.tag || filter.priority || page>1);
   const emptyDescription=staffView
-    ? boards.length ? 'Customer requests will appear here as they arrive.' : 'There is no board yet. An administrator can create one under Boards.'
+    ? boards.length ? 'Customer requests will appear here as they arrive.' : 'There is no board yet. An admin can create one under Settings, Boards.'
     : !boards.length ? 'Nothing is open for feedback yet. Please come back soon.'
     : selected ? 'Use New post to share the first request on this board.' : 'Use New post to share the first request.';
   const set=(change:Partial<Filters>)=>show({...filter,q:text,...change});
   const title=(value:string)=>value[0].toUpperCase()+value.slice(1);
   const chips:[string,Partial<Filters>][]=[];
   if(filter.sort!==defaults.sort)chips.push(['Sort: '+(filter.sort==='top'?'Top voted':'Newest'),{sort:defaults.sort}]);
-  if(filter.status)chips.push(['Status: '+(statusNames[filter.status as Post['status']]??filter.status),{status:''}]);
   if(filter.category)chips.push(['Category: '+(boards.flatMap(b=>b.categories).find(c=>c.id===filter.category)?.name??'Unavailable'),{category:''}]);
   if(filter.owner)chips.push(['Owner: '+(filter.owner==='none'?'Unassigned':members?.find(m=>m.id===filter.owner)?.name??'…'),{owner:''}]);
   if(filter.priority)chips.push(['Priority: '+title(filter.priority),{priority:''}]);
@@ -135,23 +136,22 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
   const create=<Button disabled={!boards.length} onClick={()=>setCreating(true)}><Plus size={16}/> New post</Button>;
   return <>
     {staffView?<PageHeading title="Feedback" description="Review and organize what customers are asking for.">
-      {manager(viewer?.role)&&<Button asChild variant="outline"><a href={base+'/export?'+csv}><Download size={16}/> CSV</a></Button>}{create}
+      {manager(viewer?.role)&&<Button asChild variant="outline"><a href={base+'/export?'+csv}><Download size={16}/> Export CSV</a></Button>}{(!list||narrowed||list.total>0)&&create}
     </PageHeading>:<section className="hero"><div className="hero-content">
       <h1>Help shape what’s next.</h1><p>Share an idea, vote for what matters, and see what we’re building.</p>
       </div>{boards.length>0&&create}</section>}
     <div className="feedback-list">
       {!staffView&&<h2 className="sr-only">{selected?.name??'All feedback'}</h2>}
       {selected?.description&&<p className="muted">{selected.description}</p>}
-      <section className="content-panel" aria-busy={!data&&!error}>
         <form className="filter-bar" aria-label="Feedback filters" onSubmit={apply}>
-          <Label className="searchbox"><Search size={17}/><span className="sr-only">Search feedback</span><Input type="search" value={text} maxLength={120} placeholder="Search feedback" onChange={e=>search(e.target.value)}/></Label>
+          <SearchBox label="Search feedback" value={text} onChange={search}/>
+          <MultiChoice label="Status" all="All statuses" many="statuses" options={statuses.map(value=>({value,label:statusNames[value]}))} value={filter.status?filter.status.split(','):[]} onChange={next=>set({status:next.join(',')})}/>
           {boards.length>1&&<BoardList boards={boards} selected={filter.board} choose={choose}/>}
           <Button variant="outline" type="button" aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}><ListFilter size={16}/> Filters{inUse>0&&<span className="filter-count">{inUse}</span>}</Button>
           {filterOpen&&<div className="filter-extra">
             <Choice label="Sort" value={filter.sort} onValueChange={next=>set({sort:next})}><ChoiceItem value="trending">Trending</ChoiceItem><ChoiceItem value="top">Top voted</ChoiceItem><ChoiceItem value="newest">Newest</ChoiceItem></Choice>
-            <Choice label="Status" value={filter.status} onValueChange={next=>set({status:next})}><ChoiceItem value="">All statuses</ChoiceItem>{statuses.map(s=><ChoiceItem key={s} value={s}>{statusNames[s]}</ChoiceItem>)}</Choice>
             <Choice label="Category" value={filter.category} onValueChange={next=>set({category:next})}><ChoiceItem value="">All categories</ChoiceItem>{(selected?[selected]:boards).map(b=><ChoiceGroup key={b.id} label={b.name}>{b.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</ChoiceGroup>)}</Choice>
-            {staffView&&<Choice label="Owner" value={filter.owner} onValueChange={next=>set({owner:next})}><ChoiceItem value="">Anyone</ChoiceItem><ChoiceItem value="none">Unassigned</ChoiceItem>{members?.map(m=><ChoiceItem key={m.id} value={m.id}>{m.id===viewer?.id?m.name+' (you)':m.name}</ChoiceItem>)}</Choice>}
+            {staffView&&<Choice label="Owner" value={filter.owner} onValueChange={next=>set({owner:next})}><ChoiceItem value="">Anyone</ChoiceItem><ChoiceItem value="none">Unassigned</ChoiceItem>{members?.map(m=><ChoiceItem key={m.id} value={m.id}><InitialsAvatar id={m.id} name={m.name} size="tiny"/>{m.id===viewer?.id?m.name+' (you)':m.name}</ChoiceItem>)}</Choice>}
             {staffView&&<Choice label="Priority" value={filter.priority} onValueChange={next=>set({priority:next})}><ChoiceItem value="">Any priority</ChoiceItem>{priorities.map(p=><ChoiceItem key={p} value={p}>{title(p)}</ChoiceItem>)}</Choice>}
             {staffView&&<Choice label="Tag" value={filter.tag} onValueChange={next=>set({tag:next})}><ChoiceItem value="">Any tag</ChoiceItem>{[...new Set([...(tagsInUse??[]),...(filter.tag?[filter.tag]:[])])].map(t=><ChoiceItem key={t} value={t}>{t}</ChoiceItem>)}</Choice>}
             {staffView&&<Choice label="Show" value={filter.show} onValueChange={next=>set({show:next})}><ChoiceItem value="">All feedback</ChoiceItem>{feedbackViews.map(view=><ChoiceItem key={view} value={view}>{viewNames[view]}</ChoiceItem>)}</Choice>}
@@ -160,21 +160,22 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
           {inUse>0&&<ul className="filter-chips" aria-label="Filters in use">{chips.map(([label,change])=><li key={label}><button type="button" aria-label={'Remove filter '+label} onClick={()=>set(change)}><span>{label}</span><X size={14} aria-hidden/></button></li>)}
             <li><Button type="button" variant="ghost" size="sm" onClick={clear}>Clear filters</Button></li></ul>}
         </form>
-        {list&&<div className="result-meta" aria-live="polite">{list.total} {list.total===1?'result':'results'}{filter.q&&<> for “{filter.q}”</>}</div>}
+      <section className="content-panel" aria-busy={!data&&!error}>
         {error?<div className="panel-padded"><NoticeBox error={error}/><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Try again</Button></div>:!list?<Loading/>:!list.posts.length?(narrowed
-          ? <Empty title="No matching feedback" description="Try a different search or clear your filters."
+          ? <Empty title="No matching feedback" description="Try another search or clear your filters."
               action={<Button variant="outline" onClick={clear}>Clear filters</Button>}/>
-          : <Empty title="No feedback yet" description={emptyDescription}/>)
+          : <Empty icon={<MessageCircle size={18}/>} title="No feedback yet" description={emptyDescription} action={staffView&&boards.length>0?create:undefined}/>)
           :<div className="post-list">
           {list.posts.map(p=><article key={p.id} className="post-row">
             <Vote post={p} base={base} viewer={viewer} identify={identify} refresh={refresh}/>
             <div className="post-summary"><PostHeading staff={staffView}><Link href={href+(staffView?'/staff/post/':'/post/')+p.id}>{p.title}</Link></PostHeading>
-              <p>{p.body}</p><div className="post-meta"><span>{p.board}</span>{p.category&&<span>{p.category}</span>}<span><MessageCircle size={13}/> {p.comments}</span>{staffView&&p.owner&&<span>{p.owner}</span>}</div></div>
+              <p>{p.body}</p><div className="post-meta"><span>{p.board}</span>{p.category&&<span>{p.category}</span>}<span><MessageCircle size={13}/> {p.comments}</span>{staffView&&p.owner&&<span className="person"><InitialsAvatar id={p.owner_id} name={p.owner} size="tiny"/>{p.owner}</span>}</div></div>
             <div className="post-status"><StatusPill status={p.status}/>{staffView&&p.archived&&<small>Archived</small>}</div>
           </article>)}
         </div>}
         {list&&<PageNav page={page} total={list.total} size={list.pageSize} change={next=>show({...filter,q:text},next)}/>}
       </section>
+      {list&&list.posts.length>0&&<ListCount total={list.total} one="result" many="results" q={filter.q}/>}
     </div>
     <Closing>{creating&&boards.length>0&&<CreatePost viewer={viewer} identify={identify} base={base} href={href} boards={boards} board={filter.board} refresh={refresh} close={()=>setCreating(false)} onOpen={openPost}/>}</Closing>
   </>;
@@ -200,7 +201,7 @@ export function Roadmap({base,href,boards,viewer,revision,refresh,identify}:{bas
   {!data&&!error?<Loading/>:<div className="roadmap-grid">{roadmapStatuses.map(s=>{
     const posts=data?.posts.filter(p=>p.status===s)??[];
     const total=data?.statusTotals[s]??0;
-    return <section key={s} className="roadmap-column"><header><StatusPill status={s} variant="outline"/><span>{total}</span></header>
+    return <section key={s} className="roadmap-column"><header><StatusPill status={s}/><span>{total}</span></header>
     {posts.length?posts.map(p=><article className="roadmap-card" key={p.id}><Vote post={p} base={base} viewer={viewer} refresh={refresh} identify={identify}/>
       <div><Link href={href+'/post/'+p.id}>{p.title}</Link><p>{p.board}</p></div></article>):<p className="column-empty">{total?'No feedback on this page.':'No feedback here yet.'}</p>}
     </section>;
@@ -208,7 +209,6 @@ export function Roadmap({base,href,boards,viewer,revision,refresh,identify}:{bas
   {data&&<PageNav page={page} total={largestColumn} size={data.pageSize} change={next=>show(board,next)}/>}
   </>;
 }
-export function DateText({value}:{value:string}){return <time dateTime={value}>{day(value)}</time>;}
 
 function PostHeading({staff,children}:{staff:boolean;children:ReactNode}){
   return staff?<h2>{children}</h2>:<h3>{children}</h3>;

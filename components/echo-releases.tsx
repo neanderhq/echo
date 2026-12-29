@@ -5,19 +5,21 @@ import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
 import { Choice, ChoiceItem } from './echo-choice';
+import { Cell, ListCount, ListTable, MainCell, MenuCell, Row, SearchBox } from './echo-table';
+import { DropdownMenuItem } from './ui/dropdown-menu';
 import { PageHeading } from './app-shell';
 import { SlideMark } from './motion';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { ArrowLeft, ArrowUpRight, FileText, Pencil, Plus, Rocket } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, BookOpen, EyeOff, FileText, Pencil, Plus, Rocket } from 'lucide-react';
 import {releaseKinds,type Post,type Release,type ReleaseKind} from '../lib/echo/model';
-import { Closing,useLeave,useOpenForm,day,Empty,Loading,Modal,NoticeBox,send,splitWords,useAction,useData} from './echo-ui';
+import { Closing,useLeave,useOpenForm,When,Empty,Loading,Modal,NoticeBox,send,splitWords,StatusBadge,useAction,useData} from './echo-ui';
 
 function ReleaseCard({entry,href,detail=false}:{entry:Release;href:string;detail?:boolean}){
   return <article className="release-card content-panel"><header className="inline">
     <Badge variant="secondary" className="capitalize">{entry.kind}</Badge>{entry.labels.map(label=><Badge variant="outline" className="whitespace-normal" key={label}>{label}</Badge>)}
-    {entry.published_at&&<time dateTime={entry.published_at}>{day(entry.published_at)}</time>}
+    {entry.published_at&&<When at={entry.published_at}/>}
   </header>
   {detail?<h1>{entry.title}</h1>:<h2><Link href={href+'/changelog/'+entry.id}>{entry.title}</Link></h2>}
   <div className="markdown"><ReactMarkdown skipHtml allowedElements={['p','h1','h2','h3','h4','ul','ol','li','strong','em','code','pre','blockquote','a','hr','br']} unwrapDisallowed>{entry.body}</ReactMarkdown></div>
@@ -31,7 +33,7 @@ export function PublicReleases({base,href,id,revision}:{base:string;href:string;
   return id?<div className="release-layout"><Link className="back-link" href={href+'/changelog'}><ArrowLeft size={17}/> Back to changelog</Link>
     {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:!Array.isArray(data)&&<ReleaseCard entry={data} href={href} detail/>}</div>:
   <><section className="hero release-hero"><div className="hero-content"><h1>Good things shipped.</h1><p>The latest improvements, fixes and new features.</p></div></section>
-  <div className="release-layout"><Label className="release-search">Search updates<Input type="search" value={q} onChange={e=>setQ(e.target.value)} placeholder="Find a release"/></Label>
+  <div className="release-layout"><div className="filter-bar"><SearchBox label="Search updates" value={q} onChange={setQ}/></div>
     {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:list.length?list.map(entry=><ReleaseCard key={entry.id} entry={entry} href={href}/>):<Empty title={q?'No matching updates':'No updates yet'} description={q?'Try another search.':'Published updates will appear here.'}/>}</div></>;
 }
 function ReleaseEditor({entry,base,href,close,refresh}:{entry?:Release;base:string;href:string;close:()=>void;refresh:()=>void}){
@@ -84,15 +86,17 @@ export function StaffReleases({base,href,revision,refresh}:{base:string;href:str
   const [creating,setCreating]=useOpenForm('new-release');
   const [publication,setPublication]=useState<Release>();
   const action=useAction();
-  return <><PageHeading title="Releases" description="Write and publish updates for your customers."><Button onClick={()=>setCreating(true)}><Plus size={16}/> New release</Button></PageHeading>
-  <section className="content-panel">
-  {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:!data.length?<Empty title="No release notes yet"/>:<div className="settings-list">{data.map(entry=><article key={entry.id} className="setting-row">
-    <span className="setting-icon"><FileText size={19}/></span><div className="grow"><h2>{entry.title}</h2><p>{entry.published_at?day(entry.published_at):'Draft'} · <span className="capitalize">{entry.kind}</span></p></div>
-    <div className="inline">{entry.published_at&&<Button asChild variant="outline"><Link href={href+'/changelog/'+entry.id} target="_blank">View</Link></Button>}
-    <Button variant="outline" aria-label={'Edit '+entry.title} onClick={()=>setEditor(entry)}><Pencil size={15}/> Edit</Button>
-    <Button variant="outline" aria-label={(entry.published_at?'Unpublish ':'Publish ')+entry.title} onClick={()=>setPublication(entry)}>{entry.published_at?'Unpublish':'Publish'}</Button></div>
-  </article>)}</div>}
-  </section>
+  const create=<Button onClick={()=>setCreating(true)}><Plus size={16}/> New release</Button>;
+  return <><PageHeading title="Releases" description="Write and publish updates for your customers.">{Boolean(data?.length)&&create}</PageHeading>
+  {error?<NoticeBox error={error} retry={retry}/>:!data?<section className="content-panel"><Loading/></section>:!data.length?<section className="content-panel"><Empty icon={<BookOpen size={18}/>} title="No releases yet" description="Tell customers what you shipped. A draft stays private until you publish it." action={create}/></section>:<><ListTable label="Releases" columns={['Release',{label:'Type',wide:true},'Status',{label:'Published',wide:true},{label:'Actions',hidden:true}]}>{data.map(entry=><Row key={entry.id}>
+    <MainCell media={<span data-row-icon=""><FileText/></span>} title={entry.title} open={()=>setEditor(entry)} note={entry.labels.length>0?entry.labels.join(', '):<span className="phone-only capitalize">{entry.kind}</span>}/>
+    <Cell wide><span className="capitalize">{entry.kind}</span></Cell>
+    <Cell>{entry.published_at?<StatusBadge tone="success">Published</StatusBadge>:<StatusBadge>Draft</StatusBadge>}</Cell>
+    <Cell wide>{entry.published_at?<When at={entry.published_at}/>:undefined}</Cell>
+    <MenuCell name={entry.title}><DropdownMenuItem onSelect={()=>setEditor(entry)}><Pencil/> Edit</DropdownMenuItem>
+      {entry.published_at&&<DropdownMenuItem asChild><Link href={href+'/changelog/'+entry.id} target="_blank"><ArrowUpRight/> View on public page</Link></DropdownMenuItem>}
+      <DropdownMenuItem onSelect={()=>setPublication(entry)}>{entry.published_at?<><EyeOff/> Unpublish</>:<><Rocket/> Publish</>}</DropdownMenuItem></MenuCell>
+  </Row>)}</ListTable><div className="list-end"><ListCount total={data.length} one="release" many="releases"/></div></>}
   {!publication&&<NoticeBox message={action.message}/>}
   <Closing>{(creating||editor)&&<ReleaseEditor entry={creating?undefined:editor} base={base} href={href} close={()=>{setEditor(undefined);if(creating)setCreating(false);}} refresh={refresh}/>}</Closing>
   <Closing>{publication&&<Modal title={publication.published_at?'Unpublish release':'Publish release'} description={publication.title} close={()=>setPublication(undefined)}><div className="form-stack">

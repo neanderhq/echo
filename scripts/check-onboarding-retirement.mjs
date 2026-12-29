@@ -265,7 +265,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
       const page=await admin.newPage();
       const capture=name=>evidence&&page.screenshot({path:join(evidence,`${width}x${height}-${name}.png`),animations:'disabled'});
       await page.goto(origin+'/w/'+slug+'/staff/people');
-      await page.getByRole('button',{name:'Edit Verified admin',exact:true}).click();
+      await page.getByRole('button',{name:'Verified admin',exact:true}).click();
       const modal=page.getByRole('dialog',{name:'Edit member'});
       await modal.getByRole('combobox',{name:'Role',exact:true}).click();
       await page.getByRole('option',{name:'Contributor',exact:true}).click();
@@ -346,7 +346,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
         await page.goto(origin+'/w/'+assignmentSlug+'/staff/people');
         await expect(page.getByText('Pending sign-in',{exact:true})).toBeVisible();
         await page.screenshot({path:join(evidence,`${width}x${height}-pending.png`),animations:'disabled'});
-        await page.getByRole('button',{name:'Edit Verified staff candidate',exact:true}).click();
+        await page.getByRole('button',{name:'Verified staff candidate',exact:true}).click();
         await expect(page.getByText('This member gets access after signing in with their own password.',{exact:true})).toBeVisible();
         await page.screenshot({path:join(evidence,`${width}x${height}-pending-edit.png`),animations:'disabled'});
         await admin.close();
@@ -465,7 +465,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
     await admin.addCookies([{name:'echo_session',value:ownerSession,url:origin}]);
     const page=await admin.newPage();
     await page.goto(origin+'/w/'+slug+'/staff/people');
-    await page.getByRole('button',{name:'Edit Formerly suspended staff',exact:true}).click();
+    await page.getByRole('button',{name:'Formerly suspended staff',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'Edit member'});
     await dialog.getByRole('combobox',{name:'Role',exact:true}).click();
     await page.getByRole('option',{name:'Contributor',exact:true}).click();
@@ -484,7 +484,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
 
     await page.getByRole('combobox',{name:'Group',exact:true}).click();
     await page.getByRole('option',{name:'Customers',exact:true}).click();
-    await page.getByRole('button',{name:'Edit Granted legacy customer',exact:true}).click();
+    await page.getByRole('button',{name:'Granted legacy customer',exact:true}).click();
     await dialog.getByRole('combobox',{name:'Role',exact:true}).click();
     await page.getByRole('option',{name:'Contributor',exact:true}).click();
     await expect(submit).toBeDisabled();

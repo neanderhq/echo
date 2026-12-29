@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
-import { Activity, ArrowDownWideNarrow, ArrowUpRight, Bell, BookOpen, Building2, LayoutDashboard, LayoutGrid, MessageCircle, Share2, Users } from 'lucide-react';
+import { Activity, ArrowDownWideNarrow, ArrowUpRight, Bell, BookOpen, Building2, CircleUserRound, KeyRound, LayoutDashboard, LayoutGrid, MessageCircle, Settings, Share2, Users } from 'lucide-react';
 import { manager, staff, type Board, type Viewer } from '../lib/echo/model';
 import { AppShell, type Destination } from './app-shell';
 import { CompanySettings } from './team-company';
@@ -16,7 +16,7 @@ import { ActivityPage, BoardsSettings, PeopleSettings } from './echo-settings';
 import { Closing, Empty, NoticeBox, preload, send, useAction, useData } from './echo-ui';
 import { AppLoader, PageEnter } from './motion';
 import { ProductIcon, productName } from './shell';
-import { AccountPage } from './team-account';
+import { NotificationsPage, PasswordPage, ProfilePage } from './team-account';
 import { SharePage } from './team-share';
 import { TeamSignIn } from './team-sign-in';
 import { Button } from './ui/button';
@@ -34,20 +34,28 @@ function pagesFor(home: string, viewer: Viewer) {
   ];
   const manage: Destination[] = [];
   if (manager(viewer.role)) workspace.push({ label: 'Releases', href: home + '/releases', icon: BookOpen });
-  if (viewer.role === 'admin') manage.push({ label: 'Company', href: home + '/company', icon: Building2 }, { label: 'Boards', href: home + '/boards', icon: LayoutGrid }, { label: 'People', href: home + '/people', icon: Users }, { label: 'Share', href: home + '/share', icon: Share2 });
-  if (manager(viewer.role)) manage.push({ label: 'Activity', href: home + '/activity', icon: Activity });
-  return { workspace, manage };
+  if (viewer.role === 'admin') manage.push({ label: 'People', href: home + '/people', icon: Users });
+  const at = home + '/settings/';
+  manage.push({ label: 'Settings', href: at + 'profile', icon: Settings });
+  const settings: { caption: string; items: Destination[] }[] = [{ caption: 'You', items: [
+    { label: 'Profile', href: at + 'profile', icon: CircleUserRound }, { label: 'Password', href: at + 'password', icon: KeyRound }, { label: 'Notifications', href: at + 'notifications', icon: Bell },
+  ] }];
+  const shared: Destination[] = [];
+  if (viewer.role === 'admin') shared.push({ label: 'Company', href: at + 'company', icon: Building2 }, { label: 'Boards', href: at + 'boards', icon: LayoutGrid }, { label: 'Share', href: at + 'share', icon: Share2 });
+  if (manager(viewer.role)) shared.push({ label: 'Activity', href: at + 'activity', icon: Activity });
+  if (shared.length) settings.push({ caption: 'Workspace', items: shared });
+  return { workspace, manage, settings };
 }
 
 /** Stays mounted across the team's pages, so the sidebar never reloads. */
 // The first request of each team page, loaded while the pointer or keyboard is on its link.
 function loadAhead(href: string) {
-  const [, slug, page = ''] = /^\/w\/([^/]+)\/staff(?:\/([a-z]+))?$/.exec(href) ?? [];
+  const [, slug, page = ''] = /^\/w\/([^/]+)\/staff(?:\/(?:settings\/)?([a-z]+))?$/.exec(href) ?? [];
   if (!slug) return;
   const base = '/api/echo/' + slug;
   const first: Record<string, string> = {
     '': base + '/dashboard', feedback: firstFeedback(base, true), prioritization: base + '/prioritization?q=&page=1',
-    releases: base + '/releases?staff=1', people: base + '/members?q=&page=1&kind=staff', activity: base + '/activity?page=1', share: base + '/customer-signin',
+    releases: base + '/releases?staff=1', people: base + '/members?q=&page=1&kind=staff', activity: base + '/activity?page=1', share: base + '/customer-signin', notifications: base + '/email-preference',
   };
   if (first[page]) preload(first[page]);
 }
@@ -90,17 +98,19 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
   }
   const pages = pagesFor(home, team.viewer);
   const post = path.startsWith(home + '/post/');
-  const section = post ? pages.workspace[1] : [...pages.workspace, ...pages.manage].find(page => page.href === path);
-  const own = path === home + '/account';
-  const crumbs = [{ label: section?.label ?? (own ? 'Your account' : 'Page unavailable'), href: section?.href }];
+  const inSettings = path.startsWith(home + '/settings/'), settingsPage = pages.settings.flatMap(group => group.items).find(page => page.href === path);
+  const section = post ? pages.workspace[1] : inSettings ? pages.manage.at(-1) : [...pages.workspace, ...pages.manage].find(page => page.href === path);
+  const group = inSettings ? { label: 'Settings', href: section?.href } : { label: pages.workspace.includes(section!) ? 'Workspace' : 'Manage', href: undefined };
+  const page = inSettings ? settingsPage : section;
+  const crumbs = page ? [group, { label: page.label, href: page.href }] : [{ label: 'Page unavailable', href: undefined }];
   if (post) crumbs.push({ label: record.path === path ? record.title : 'Post', href: undefined });
   return (
     <TeamContext.Provider value={team}>
       <AppShell link={TeamLink} brand={{ name: productName, href: home, mark: <ProductIcon aria-hidden="true" /> }}
         workspace={{ name: team.workspace, logo: team.logo }}
-        groups={[{ caption: 'Workspace', items: pages.workspace }]} manage={pages.manage.length ? pages.manage : undefined}
+        groups={[{ caption: 'Workspace', items: pages.workspace }]} manage={pages.manage}
         account={{
-          page: { href: home + '/account', label: 'Your account' },
+          page: { href: home + '/settings/profile', label: 'Your profile' },
           id: team.viewer.id, name: team.viewer.name, role: roleNames[team.viewer.role], email: team.viewer.email ?? '', signingOut: action.pending,
           signOut: async () => { if (await action.run(() => send(base + '/auth/logout'))) router.push('/'); },
         }}
@@ -111,7 +121,12 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
           <Button asChild variant="outline" className="public-page-link"><a href={href} target="_blank" rel="noreferrer">
             <span>Public page</span><ArrowUpRight aria-hidden="true" /><span className="sr-only">(opens in a new tab)</span></a></Button>
         </div>}>
-        <PageEnter page={path}><NoticeBox error={action.error} />{children}</PageEnter>
+        <PageEnter page={inSettings ? home + '/settings' : path}><NoticeBox error={action.error} />
+          {inSettings ? <div className="settings-layout">
+            <nav aria-label="Settings" data-stick="" className="settings-nav">{pages.settings.map(({ caption, items }) => <div key={caption} role="group" aria-label={caption}><p>{caption}</p>
+              {items.map(({ label, href: to, icon: Glyph }) => <TeamLink key={to} href={to} aria-current={to === path ? 'page' : undefined}><Glyph aria-hidden="true" />{label}</TeamLink>)}</div>)}</nav>
+            <div className="settings-page"><PageEnter page={path}>{children}</PageEnter></div>
+          </div> : children}</PageEnter>
       </AppShell>
       <Closing>{inbox && <Inbox base={base} href={home} viewer={team.viewer} close={() => setInbox(false)} revision={revision} refresh={refresh} />}</Closing>
     </TeamContext.Provider>
@@ -132,19 +147,21 @@ export function TeamPage({ view }: { view: string[] }) {
   const router = useRouter();
   if (!team) return null;
   const { base, href, viewer } = team;
-  const [area, id, extra] = view;
+  const [area, id, extra] = view[0] === 'settings' ? [view.slice(0, 2).join('/'), view[2], view[3]] : view;
   if (area === 'post' && id && !extra) return <TeamPost key={id} id={id} team={team} />;
   if (!area) return <Dashboard {...team} />;
   if (!id) {
-    if (area === 'account') return <AccountPage base={base} viewer={viewer} refresh={team.refresh} />;
+    if (area === 'settings/profile') return <ProfilePage base={base} viewer={viewer} refresh={team.refresh} />;
+    if (area === 'settings/password') return <PasswordPage base={base} viewer={viewer} />;
+    if (area === 'settings/notifications') return <NotificationsPage base={base} viewer={viewer} />;
     if (area === 'feedback') return <PostList {...team} staffView openPost={next => router.push(href + '/staff/post/' + next)} />;
     if (area === 'prioritization') return <Prioritization base={base} href={href} canWrite={manager(viewer.role)} />;
     if (area === 'releases' && manager(viewer.role)) return <StaffReleases {...team} />;
-    if (area === 'boards' && viewer.role === 'admin') return <BoardsSettings {...team} boards={team.allBoards} />;
-    if (area === 'company' && viewer.role === 'admin') return <CompanySettings {...team} />;
+    if (area === 'settings/boards' && viewer.role === 'admin') return <BoardsSettings {...team} boards={team.allBoards} />;
+    if (area === 'settings/company' && viewer.role === 'admin') return <CompanySettings {...team} />;
     if (area === 'people' && viewer.role === 'admin') return <PeopleSettings {...team} invitationsEnabled={team.email} />;
-    if (area === 'share' && viewer.role === 'admin') return <SharePage {...team} />;
-    if (area === 'activity' && manager(viewer.role)) return <ActivityPage {...team} />;
+    if (area === 'settings/share' && viewer.role === 'admin') return <SharePage {...team} />;
+    if (area === 'settings/activity' && manager(viewer.role)) return <ActivityPage {...team} />;
   }
   return <Empty title="This page is unavailable" description="It does not exist, or your role cannot open it."
     action={<Button asChild variant="outline"><Link href={href + '/staff'}>Back to dashboard</Link></Button>} />;

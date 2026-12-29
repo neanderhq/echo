@@ -5,7 +5,10 @@ import { Label } from './ui/label';
 import { Choice, ChoiceItem } from './echo-choice';
 
 import { useState, type FormEvent } from 'react';
-import { day, Loading, Modal, NoticeBox, send, useAction, useData } from './echo-ui';
+import { Mail, X } from 'lucide-react';
+import { Cell, ListTable, MainCell, MenuCell, Row } from './echo-table';
+import { Loading, Modal, NoticeBox, send, useAction, useData, When } from './echo-ui';
+import { DropdownMenuItem } from './ui/dropdown-menu';
 
 type Invitation = {id:string;email:string;role:'admin'|'manager'|'contributor';expires_at:string};
 
@@ -38,11 +41,12 @@ export function PendingInvitations({base,revision,refresh}:{base:string;revision
   return <section className="invitation-list" aria-label="Pending invitations">
     <h2>Pending invitations</h2>
     <NoticeBox error={error||action.error}/><NoticeBox message={action.message}/>
-    {!error&&!data?<Loading/>:data?.map(invite=><article className="setting-row" key={invite.id}>
-      <div className="grow"><h3>{invite.email}</h3><p><span className="capitalize">{invite.role}</span> · Expires {day(invite.expires_at)}</p></div>
-      <Button variant="outline" aria-label={'Cancel invitation to '+invite.email} disabled={action.pending} onClick={async()=>{
+    {!error&&!data?<Loading/>:data&&data.length>0&&<ListTable label="Pending invitations" columns={['Email',{label:'Role',wide:true},{label:'Expires',wide:true},{label:'Actions',hidden:true}]}>{data.map(invite=><Row key={invite.id}>
+      <MainCell media={<span data-row-icon=""><Mail/></span>} title={invite.email} note={<span className="phone-only"><span className="capitalize">{invite.role}</span> · Expires <When at={invite.expires_at}/></span>}/>
+      <Cell wide><span className="capitalize">{invite.role}</span></Cell><Cell wide><When at={invite.expires_at}/></Cell>
+      <MenuCell name={invite.email}><DropdownMenuItem variant="destructive" disabled={action.pending} onSelect={async()=>{
         if(await action.run(()=>send(base+'/invitations/'+invite.id+'/cancel'),'Invitation cancelled.'))refresh();
-      }}>Cancel invite</Button>
-    </article>)}
+      }}><X/> Cancel invitation</DropdownMenuItem></MenuCell>
+    </Row>)}</ListTable>}
   </section>;
 }

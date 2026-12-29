@@ -18,6 +18,8 @@ export async function checkInbox(origin, sql, done = name => console.log('PASS '
   const find = async (filters, options = {}) => (await call(origin, `${options.base ?? team}/posts?${new URLSearchParams({ staff: '1', ...filters })}`, { cookie: sam, ...options })).result.posts?.map(item => item.id);
   assert.deepEqual(await find({ owner: maya, priority: 'high', tag: 'Round 7' }), [post]);
   assert(!(await find({ tag: 'Round 7', owner: 'none' })).length && !(await find({ tag: 'Round 7', priority: 'low' })).length);
+  const kept = (await call(origin, `${team}/posts/${post}?staff=1`, { cookie: sam })).result.post.status, other = kept === 'closed' ? 'open' : 'closed';
+  assert((await find({ status: other + ',' + kept, owner: maya, tag: 'Round 7' })).includes(post) && !(await find({ status: other, owner: maya, tag: 'Round 7' })).length);
   assert((await call(origin, team + '/tags', { cookie: sam })).result.includes('Round 7'));
   for (const filters of [{ owner: maya }, { tag: 'Round 7' }, { priority: 'high' }]) {
     await call(origin, `${portal}/posts?${new URLSearchParams(filters)}`, { cookie: alex, status: 400 });

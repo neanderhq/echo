@@ -46,7 +46,7 @@ export async function checkCandidateReviewLocally(origin) {
       await candidateReviewJourney(page, (name, passed) => { outcomes[name] = passed; }, { workspace: 'lumen', prefix, review });
       assert(Object.values(outcomes).every(Boolean));
       await page.goto(origin + '/w/lumen/staff/prioritization');
-      await page.getByLabel('Search candidates').fill(prefix);
+      await page.getByLabel('Search ideas').fill(prefix);
       await page.getByRole('link', { name: review.candidate.title }).waitFor();
       await page.screenshot({ path: 'test-results/prioritization-' + viewport.width + '.png' });
       await page.goto(origin + '/w/lumen/staff/post/' + review.candidate.id);

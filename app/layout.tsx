@@ -8,12 +8,14 @@ import './style.css';
 import '../components/auth.css';
 import './standard.css';
 import { themeScript } from '../components/theme';
+import { productIcons } from '../lib/echo/icons';
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 
 export const metadata:Metadata={
   title:'Neander Customer Feedback',
   description:'Share product feedback, follow progress, and explore release notes.',
+  icons:productIcons,
   robots:{index:false,follow:false},
 };
 export default function Layout({children}:{children:ReactNode}){

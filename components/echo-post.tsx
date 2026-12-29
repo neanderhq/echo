@@ -7,13 +7,15 @@ import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
 import { Checkbox } from './ui/checkbox';
 import { Choice, ChoiceItem } from './echo-choice';
+import { FileButton, RowMenu } from './echo-table';
+import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, type FormEvent } from 'react';
-import { Archive, ArrowLeft, Bell, BellOff, FileText, GitMerge, MessageCircle, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
+import { Archive, ArrowLeft, Bell, BellOff, FileText, GitMerge, MessageCircle, Paperclip, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
 import { manager, priorities,statuses,statusNames, type Attachment, type Board, type Comment, type Post, type Priority, type Status, type StatusEmailOutcome, type Viewer } from '../lib/echo/model';
 import { InitialsAvatar } from './initials-avatar';
-import { Closing, api,day,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,type Saved,StatusPill,useAction,useData,useLeave,useOpenForm,useParticipation,type Identify } from './echo-ui';
+import { Closing, api,When,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,type Saved,StatusBadge,StatusPill,useAction,useData,useLeave,useOpenForm,useParticipation,type Identify } from './echo-ui';
 import { Vote } from './echo-lists';
 import { PostVoters } from './echo-voters';
 
@@ -26,9 +28,9 @@ const queuedMessage=(count:number)=>count===1?'1 feedback email queued.':count+'
 
 function triageMessage({emailQueued,emailOutcome}:TriageResult) {
   switch (emailOutcome) {
-    case 'ineligible': return 'Status updated. No customers were eligible for email.';
+    case 'ineligible': return 'Status updated. Nobody was emailed.';
     case 'queued': return queuedMessage(emailQueued);
-    default: return 'Triage saved.';
+    default: return 'Details saved.';
   }
 }
 
@@ -46,11 +48,11 @@ function Triage({post,boards,base,close,refresh,saved}:{post:Post;boards:Board[]
   const eligible=preview?.data?.eligibleRecipients;
   const board=boards.find(b=>b.id===post.board_id);
   const needsRecipientPreview=statusChanged&&notifyCustomers&&eligible===undefined;
-  let recipientMessage='Checking eligible voters…';
-  if (preview?.error) recipientMessage='Could not check eligible voters. You can uncheck email notifications to save.';
+  let recipientMessage='Checking who gets an email…';
+  if (preview?.error) recipientMessage='Could not check who gets an email. Untick the box to save without emails.';
   if (eligible===0) recipientMessage=board?.audience==='staff'?'This staff-only board is hidden from customers.':
-    'No verified customer voters with board access have email updates enabled.';
-  if (eligible!==undefined && eligible>0) recipientMessage=eligible===1?'1 eligible voter.':eligible+' eligible voters.';
+    'Nobody who voted has email updates turned on.';
+  if (eligible!==undefined && eligible>0) recipientMessage=eligible===1?'1 person gets an email.':eligible+' people get an email.';
   const action=useAction();
   async function save(e:FormEvent){
     e.preventDefault();
@@ -70,26 +72,26 @@ function Triage({post,boards,base,close,refresh,saved}:{post:Post;boards:Board[]
       refresh();close();
     }
   }
-  return <Modal drawer title="Edit triage" description="Status and category are visible to people who can read this post." close={close}>
+  return <Modal drawer title="Edit details" description="Status and category are visible to people who can read this post." close={close}>
    <form className="form-stack" onSubmit={save}>
     <div className="form-grid">
      <Choice label="Status" value={status} onValueChange={next=>setStatus(next as Status)}>{statuses.map(s=><ChoiceItem value={s} key={s}>{statusNames[s]}</ChoiceItem>)}</Choice>
      <Choice label="Priority" value={priority} onValueChange={next=>setPriority(next as Priority)}>{priorities.map(s=><ChoiceItem value={s} key={s}>{s[0].toUpperCase()+s.slice(1)}</ChoiceItem>)}</Choice>
     </div>
     <Choice label="Owner" value={owner} onValueChange={next=>setOwner(next)}><ChoiceItem value="">Unassigned</ChoiceItem>{owner&&!members?.data?.some(m=>m.id===owner)&&<ChoiceItem value={owner}>{post.owner??'Current owner'}</ChoiceItem>}
-     {members?.data?.map(m=><ChoiceItem value={m.id} key={m.id}>{m.name}</ChoiceItem>)}</Choice>
+     {members?.data?.map(m=><ChoiceItem value={m.id} key={m.id}><InitialsAvatar id={m.id} name={m.name} size="tiny"/>{m.name}</ChoiceItem>)}</Choice>
     <Choice label="Category" value={category} onValueChange={next=>setCategory(next)}><ChoiceItem value="">Uncategorized</ChoiceItem>{board?.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</Choice>
     {statusChanged&&<div className="rounded-md border bg-muted/30 p-3">
       <div className="flex min-h-8 items-center gap-2">
         <Checkbox id="email-status-voters" checked={notifyCustomers}
           onCheckedChange={value=>setNotifyCustomers(value===true)} aria-describedby="email-status-voters-help"/>
-        <Label htmlFor="email-status-voters">Email eligible voters</Label>
+        <Label htmlFor="email-status-voters">Email people who voted</Label>
       </div>
       <p className="text-sm text-muted-foreground" id="email-status-voters-help" role="status">{recipientMessage}</p>
     </div>}
-    <Label>Internal tags<Input value={tags} maxLength={400} onChange={e=>setTags(e.target.value)} placeholder="Comma-separated tags"/></Label>
+    <Label>Tags<Input value={tags} maxLength={400} onChange={e=>setTags(e.target.value)} placeholder="Comma-separated tags"/></Label>
     <NoticeBox error={action.error||members?.error}/>
-    <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||!members?.data||needsRecipientPreview}>Save triage</Button></div>
+    <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||!members?.data||needsRecipientPreview}>Save details</Button></div>
    </form>
   </Modal>;
 }
@@ -223,7 +225,7 @@ function Discussion({data,base,url,refresh,viewer,staffView,identify}:{
   const ids=new Set(rows.map(c=>c.id));
   const row=(c:Comment,child=false)=>c.removed?<p className={`comment muted ${child?'reply':''}`}>This comment was removed by the team.</p>:<article className={`comment ${child?'reply':''} ${c.internal?'internal':''}`} key={c.id}>
     <InitialsAvatar id={c.author_id} name={c.author} size="small"/>
-    <div className="comment-content"><header><strong>{c.author}</strong><time dateTime={c.created_at}>{day(c.created_at)}</time>{c.internal&&<Badge variant="secondary">Internal</Badge>}{c.edited_at&&<small>Edited</small>}</header>
+    <div className="comment-content"><header><strong>{c.author}</strong><When at={c.created_at}/>{c.internal&&<Badge variant="secondary">Internal</Badge>}{c.edited_at&&<small>Edited</small>}</header>
       {editing===c.id?<CommentForm viewer={viewer} identify={identify} base={base} post={data.post} refresh={refresh} comment={c} done={()=>setEditing('')}/>:<p className="pre-wrap">{c.body}</p>}
       {!data.post.archived&&editing!==c.id&&<div className="inline">{!child&&!c.parent_id&&<Button variant="link" className="inline-action" onClick={()=>setReply(reply===c.id?'':c.id)}>Reply</Button>}
         {viewer&&(viewer.id===c.author_id||manager(viewer.role))&&<Button variant="link" className="inline-action" aria-label={'Edit comment by '+c.author} onClick={()=>setEditing(c.id)}>Edit</Button>}
@@ -246,7 +248,6 @@ function Discussion({data,base,url,refresh,viewer,staffView,identify}:{
 const fileTypes='image/png,image/jpeg,application/pdf,text/plain';
 function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:string;url:string;refresh:()=>void;viewer:Viewer|null;staffView:boolean}){
   const [file,setFile]=useState<File>();
-  const [fieldKey,setFieldKey]=useState(0);
   const [removing,setRemoving]=useState<{id:string;name:string}>();
   const action=useAction();
   const page=useDetailPage(data,url,staffView,'attachments',refresh);
@@ -261,7 +262,7 @@ function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:
       for(let i=0;i<bytes.length;i+=8192)chunks.push(String.fromCharCode(...bytes.subarray(i,i+8192)));
       return send(base+'/posts/'+data.post.id+'/files',{name:file.name,mime:file.type,data:btoa(chunks.join(''))});
     },'Attachment saved.');
-    if(result){setFile(undefined);setFieldKey(n=>n+1);refresh();}
+    if(result){setFile(undefined);refresh();}
   }
   return <section className="content-panel detail-side"><h2>Attachments</h2>
     {page.rows.length?<ul className="file-list">{page.rows.map(a=><li key={a.id}><a href={base+'/files/'+a.id}><FileText size={16}/><span>{a.name}</span></a><span>{Math.ceil(a.size/1024)} KB</span>
@@ -269,9 +270,9 @@ function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:
     {page.after&&<Button variant="outline" disabled={page.pending} onClick={page.more}>Load more attachments</Button>}
     <NoticeBox error={page.error}/>
     {viewer&&!data.post.archived&&(viewer.id===data.post.author_id||staffView)&&<form className="form-stack small" onSubmit={uploadFile}>
-      <Label>Choose attachment<Input key={fieldKey} type="file" accept={fileTypes} onChange={e=>setFile(e.target.files?.[0])}/></Label>
+      <FileButton label="Choose attachment" name={file?.name} accept={fileTypes} choose={setFile}><Paperclip size={16}/> {file?'Choose another file':'Choose file'}</FileButton>
       <small>PNG, JPEG, PDF or text · up to 2 MiB</small>
-      <Button variant="outline" disabled={!file||action.pending}><Plus size={16}/> Add attachment</Button>
+      {file&&<Button disabled={action.pending} aria-busy={action.pending}><Plus size={16}/> Add attachment</Button>}
     </form>}
     {!removing&&<NoticeBox error={action.error} message={action.message}/>}
     <Closing>{removing&&<Modal title="Remove this attachment?" description={removing.name+' is deleted and cannot be restored.'} close={()=>setRemoving(undefined)}>
@@ -301,15 +302,17 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
       <div className="detail-main">
         <section className="content-panel post-cover">
           <div className="post-kicker"><span>{p.board}</span>{p.category&&<span>{p.category}</span>}</div>
-          <div className="post-title"><h1>{p.title}</h1><StatusPill status={p.status}/></div>
-          <div className="author-line"><InitialsAvatar id={p.author_id} name={p.author} size="small"/><span><strong>{p.author}</strong> <time dateTime={p.created_at}>{day(p.created_at)}</time></span></div>
+          <div className="post-title"><h1>{p.title}</h1><StatusPill status={p.status}/>
+            {staffView&&data.canManage&&<RowMenu name={p.title}>
+              {!p.archived&&<><DropdownMenuItem onSelect={()=>setEditing(true)}><Pencil/> Edit post</DropdownMenuItem><DropdownMenuItem onSelect={()=>setDialog('merge')}><GitMerge/> Merge duplicate</DropdownMenuItem>
+                {!p.board_archived&&<DropdownMenuItem onSelect={()=>setDialog('archive')}><Archive/> Archive post</DropdownMenuItem>}<DropdownMenuSeparator/></>}
+              <DropdownMenuItem variant="destructive" onSelect={()=>setDialog('delete')}><Trash2/> Delete post</DropdownMenuItem></RowMenu>}</div>
+          <div className="author-line"><InitialsAvatar id={p.author_id} name={p.author} size="small"/><span><strong>{p.author}</strong> <When at={p.created_at}/></span></div>
           <p className="pre-wrap post-body">{p.body}</p>
-          <div className="post-actions">{p.archived?<><Badge variant="secondary">Archived</Badge>{p.board_archived&&<span className="muted">The board {p.board} is archived. Restoring it brings this post back.</span>}</>:<>
+          <div className="post-actions">{p.archived?<><StatusBadge>Archived</StatusBadge>{p.board_archived&&<span className="muted">The board {p.board} is archived. Restoring it brings this post back.</span>}</>:<>
             <Vote post={p} base={base} viewer={viewer} identify={identify} refresh={refresh}/>
             <Button variant="outline" aria-pressed={p.following} onClick={()=>void following.submit({kind:'follow',post:p.id},refresh,!p.following)}>{p.following?<BellOff size={17}/>:<Bell size={17}/>} {p.following?'Following':'Follow updates'}</Button></>}
-            {staffView&&data.canManage&&!p.archived&&<Button variant="ghost" onClick={()=>setEditing(true)}><Pencil size={16}/> Edit post</Button>}
-            {!p.board_archived&&(data.canArchive||staffView&&data.canManage)&&<Button variant="ghost" onClick={()=>setDialog('archive')}><Archive size={16}/> {p.archived?'Restore post':'Archive post'}</Button>}
-          {staffView&&data.canManage&&<Button variant="ghost" className="text-destructive" onClick={()=>setDialog('delete')}><Trash2 size={16}/> Delete post</Button>}
+            {!p.board_archived&&(p.archived?data.canArchive||staffView&&data.canManage:data.canArchive&&!(staffView&&data.canManage))&&<Button variant="outline" onClick={()=>setDialog('archive')}><Archive size={16}/> {p.archived?'Restore post':'Archive post'}</Button>}
           </div>
           {!dialog&&!undo&&<NoticeBox error={action.error||following.error} message={action.message||triageMessage}/>}
         </section>
@@ -317,10 +320,9 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
         <Discussion data={data} base={base} url={url} refresh={refresh} viewer={viewer} staffView={staffView} identify={identify}/>
       </div>
       <aside className="detail-aside">
-      {staffView&&<section className="content-panel detail-side"><h2>Triage</h2>
-        <dl><div><dt>Owner</dt><dd>{p.owner??'Unassigned'}</dd></div><div><dt>Priority</dt><dd className="capitalize">{p.priority}</dd></div><div><dt>Internal tags</dt><dd>{p.tags?.join(', ')||'None'}</dd></div></dl>
-        {!p.archived&&data.canManage&&<div className="form-stack small"><Button variant="outline" onClick={()=>setDialog('triage')}><Pencil size={16}/> Edit triage</Button>
-          <Button variant="outline" onClick={()=>setDialog('merge')}><GitMerge size={16}/> Merge duplicate</Button></div>}
+      {staffView&&<section className="content-panel detail-side"><h2>Details</h2>
+        <dl><div><dt>Owner</dt><dd>{p.owner?<span className="person"><InitialsAvatar id={p.owner_id} name={p.owner} size="tiny"/>{p.owner}</span>:'Unassigned'}</dd></div><div><dt>Priority</dt><dd className="capitalize">{p.priority}</dd></div><div><dt>Tags</dt><dd>{p.tags?.join(', ')||'None'}</dd></div></dl>
+        {!p.archived&&data.canManage&&<div className="form-stack small"><Button variant="outline" onClick={()=>setDialog('triage')}><Pencil size={16}/> Edit details</Button></div>}
         {data.merged.length>0&&<div className="merged-list"><h3>Merged feedback</h3>{data.merged.map(m=><div className="split" key={m.id}><Link href={href+'/staff/post/'+m.id}>{m.title}</Link>{data.canManage&&!p.archived&&<Button variant="link" className="inline-action" onClick={()=>setUndo(m)} aria-label={'Unmerge '+m.title}><Undo2 size={15}/> Unmerge</Button>}</div>)}</div>}
       </section>}
       {staffView&&viewer&&<PostVoters post={p} base={base} viewer={viewer} refresh={refresh} revision={revision}/>}

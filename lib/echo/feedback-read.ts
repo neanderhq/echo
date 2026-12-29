@@ -38,7 +38,7 @@ const search = z.object({
   q: z.string().trim().max(120).refine(v=>!v.includes('\0')).default(''),
   board: uuid.optional(),
   category: uuid.optional(),
-  status: z.enum(statuses).optional(),
+  status: z.string().transform(value=>value.split(',')).pipe(z.array(z.enum(statuses)).max(statuses.length)).optional(),
   sort: z.enum(['newest','top','trending']).default('trending'),
   page: z.coerce.number().int().min(1).max(10000).default(1),
   archived: z.enum(['0','1']).default('0'),
@@ -117,7 +117,7 @@ export async function listPosts(ctx: Context, params: URLSearchParams, mode: Pos
   const similar = input.similar && topicWords(input.q).join(' ');
   const where = ` WHERE b.workspace_id=$1 AND ${boardAccess} AND (p.archived OR b.archived)=$4 AND p.merged_into IS NULL
     AND ($5::uuid IS NULL OR p.board_id=$5) AND ($6::uuid IS NULL OR p.category_id=$6)
-    AND ($7::text IS NULL OR p.status=$7)
+    AND ($7::text[] IS NULL OR p.status=ANY($7))
     AND ($9::text IS NULL OR coalesce(p.owner_id::text,'none')=$9) AND ($10::text IS NULL OR $10=ANY(p.tags)) AND ($11::text IS NULL OR p.priority=$11)
     AND ` + (similar ? sharedWords+'>0' : "($8='' OR strpos(lower(p.title),lower($8))>0 OR strpos(lower(p.body),lower($8))>0)") +
     (mode === 'release-options' ? " AND b.audience='public' AND NOT b.archived" : '') + (input.show ? showing[input.show] : '');

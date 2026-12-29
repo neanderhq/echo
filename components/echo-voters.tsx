@@ -2,7 +2,7 @@
 import { useState, type FormEvent } from 'react';
 import { Download, Plus, ThumbsUp } from 'lucide-react';
 import { manager, type Post, type Viewer } from '../lib/echo/model';
-import { Closing, day, Empty, Loading, Modal, NoticeBox, PageNav, RequestProblem, send, useAction, useData, useLeave, useOpenForm } from './echo-ui';
+import { Closing, When, Empty, Loading, Modal, NoticeBox, PageNav, RequestProblem, send, useAction, useData, useLeave, useOpenForm } from './echo-ui';
 import { InitialsAvatar } from './initials-avatar';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
@@ -65,11 +65,11 @@ export function PostVoters({ post, base, viewer, refresh, revision }: { post: Po
     </div>
     <Closing>{open && <Modal drawer title="Who voted" description={post.title} close={() => setOpen(false)}>
       <div className="form-stack">
-        {manager(viewer.role) && <Button asChild variant="outline" className="justify-self-start"><a href={url + '?format=csv'} download><Download size={16} /> Download CSV</a></Button>}
+        {manager(viewer.role) && <Button asChild variant="outline" className="justify-self-start"><a href={url + '?format=csv'} download><Download size={16} /> Export CSV</a></Button>}
         {error ? <NoticeBox error={error} retry={retry} /> : !data ? <Loading /> : data.voters.length ? <><div className="voter-list">{data.voters.map(voter =>
           <article key={voter.id}><InitialsAvatar id={voter.id} name={voter.name} size="small" />
             <div className="grow"><h3>{voter.name}</h3><p>{voter.email}</p>{voter.added_by && <p>Added by {voter.added_by}{voter.note && <> · {voter.note}</>}</p>}</div>
-            <div className="voter-end">{voter.voted_at && <time dateTime={voter.voted_at}>{day(voter.voted_at)}</time>}
+            <div className="voter-end">{voter.voted_at && <When at={voter.voted_at}/>}
               {voter.added_by && (manager(viewer.role) || voter.added_by_id === viewer.id) && <Button variant="link" className="inline-action text-destructive" aria-label={'Remove the vote for ' + voter.name} onClick={() => setRemoving(voter)}>Remove</Button>}</div>
           </article>)}</div><PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage} /></> : <Empty title="No votes yet" />}
       </div>

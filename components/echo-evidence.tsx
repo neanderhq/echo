@@ -5,7 +5,7 @@ import { Link2, Plus, Unlink } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { EvidenceKind, EvidenceSource } from '../lib/echo/candidate-model';
 import type { Post } from '../lib/echo/model';
-import { Closing, day, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
+import { Closing, When, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -104,7 +104,7 @@ export function CandidateEvidence({ base, href, post, canWrite }: { base: string
           <div className="min-w-0 break-words">
             <p className="text-sm font-medium">{source.kind === 'submission' ?
               <Link className="underline underline-offset-4" href={href + '/staff/post/' + source.id}>{source.title}</Link> : source.title}</p>
-            <p className="text-sm text-muted-foreground">{source.channel} · {source.author} · <time dateTime={source.createdAt}>{day(source.createdAt)}</time></p>
+            <p className="text-sm text-muted-foreground">{source.channel} · {source.author} · <When at={source.createdAt}/></p>
             {source.sourceReference && <p className="text-sm text-muted-foreground">{source.sourceReference}</p>}
           </div>
           {canWrite && <Button variant="ghost" size="icon" disabled={action.pending} aria-label={'Unlink ' + source.title} title="Unlink evidence"
@@ -114,7 +114,7 @@ export function CandidateEvidence({ base, href, post, canWrite }: { base: string
               }
             }}><Unlink size={16}/></Button>}
         </li>)}
-      </ul> : !state.error && <p className="muted">No evidence linked to this candidate.</p>}
+      </ul> : !state.error && <p className="muted">Nothing linked yet. Link what customers told you elsewhere.</p>}
       {canWrite && state?.data && <div className="flex min-w-0 flex-wrap gap-2 [&_button]:h-auto [&_button]:min-h-9 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:wrap-anywhere">
         <Button variant="outline" onClick={() => setPicker('submission')}><Link2 size={16}/> Link submission</Button>
         <Button variant="outline" onClick={() => setPicker('support')}>Link support observation</Button>

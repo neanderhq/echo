@@ -31,7 +31,7 @@ async function identify(page,origin,email){
   await expect(page.getByRole('button',{name:/^Your menu/})).toBeVisible();
 }
 async function assertNoTeamControls(page){
-  await expect(page.getByRole('button',{name:/^(Sign in|Edit triage|Archive post)$/})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:/^(Sign in|Edit details|Archive post)$/})).toHaveCount(0);
   await expect(page.locator('a[href*="/staff"]')).toHaveCount(0);
   await expect(page.getByText('Neander Customer Feedback')).toHaveCount(0);
 }
@@ -74,6 +74,14 @@ async function activate(page,locator,key='Enter'){
   await focusWithin(page,locator);
   await page.keyboard.press(key);
 }
+async function pick(page,name,item,byKey=false){
+  const more=page.getByRole('button',{name:'More actions for '+name,exact:true}), choice=page.getByRole('menuitem',{name:item,exact:true});
+  if(!byKey){await more.click();return choice.click();}
+  await activate(page,more);
+  for(let i=0;i<9&&!await choice.evaluate(node=>node===document.activeElement);i++)await page.keyboard.press('ArrowDown');
+  await expect(choice).toBeFocused();
+  await page.keyboard.press('Enter');
+}
 async function type(page,locator,value){
   await focusWithin(page,locator);
   await page.keyboard.type(value);
@@ -93,6 +101,14 @@ export async function checkBrowser(origin) {
     const publicContext=await browser.newContext({viewport:desktop});
     const portal=await publicContext.newPage();
     track(portal);
+    // The browser tab shows the product's mark on every page, without signing in.
+    for(const path of ['/','/w/lumen','/w/lumen/staff','/embed/lumen','/not-a-page']){
+      await portal.goto(origin+path);
+      const icons=await portal.locator('link[rel="icon"],link[rel="apple-touch-icon"]').evaluateAll(links=>links.map(link=>[link.getAttribute('href'),link.type,link.sizes.value]));
+      assert.deepEqual(icons.map(([,,size])=>size),['any','16x16','32x32','48x48','180x180'],path);
+      for(const [href,type] of icons){const file=await portal.request.get(origin+href);assert.deepEqual([file.status(),file.headers()['content-type']],[200,type],href);}
+    }
+    assert.equal((await portal.request.get(origin+'/favicon.ico')).status(),200);
     await goto(portal,origin);
     await expect(portal.getByRole('heading',{name:'Help shape what’s next.'})).toBeVisible();
     await expect(portal.getByRole('link',{name:'A calmer notifications inbox'})).toBeVisible();
@@ -249,18 +265,18 @@ export async function checkBrowser(origin) {
     await customerContext.close();
 
     await goto(staff,origin,'/staff/post/'+postId);
-    await staff.getByRole('button',{name:'Edit triage'}).click();
+    await staff.getByRole('button',{name:'Edit details'}).click();
     modal=dialog(staff);
     await choose(staff,modal,'Status','Planned');
     await choose(staff,modal,'Priority','High');
-    await modal.getByLabel('Internal tags').fill('Phone dashboard');
+    await modal.getByLabel('Tags').fill('Phone dashboard');
     // The focused input scrolls into view on mobile. Settle the dialog before capture.
-    await modal.getByLabel('Internal tags').evaluate(input =>
+    await modal.getByLabel('Tags').evaluate(input =>
       input.scrollIntoView({behavior:'instant',block:'center'}));
     await capture(staff,'phone-triage');
-    await modal.getByRole('button',{name:'Save triage'}).click();
+    await modal.getByRole('button',{name:'Save details'}).click();
     await expect(staff.getByText('Phone dashboard')).toBeVisible();
-    await staff.getByRole('button',{name:'Merge duplicate'}).click();
+    await pick(staff,title,'Merge duplicate');
     modal=dialog(staff);
     await modal.getByLabel('Find a post').fill('Printable weekly');
     await modal.getByRole('button',{name:'Search',exact:true}).click();
@@ -283,7 +299,7 @@ export async function checkBrowser(origin) {
     await expect(modal.getByRole('heading',{name:releaseTitle})).toBeVisible();
     await modal.getByRole('button',{name:'Edit',exact:true}).click();
     await modal.getByRole('button',{name:'Save draft'}).click();
-    await staff.getByRole('button',{name:'Publish '+releaseTitle}).click();
+    await pick(staff,releaseTitle,'Publish');
     await dialog(staff).getByRole('button',{name:'Publish now'}).click();
     await expect(staff.getByText('Release published.')).toBeVisible();
     await capture(staff,'phone-releases');
@@ -315,12 +331,12 @@ export async function checkBrowser(origin) {
     await operator.keyboard.press('Enter');
     await expect(operator.getByRole('link',{name:title,exact:true})).toBeVisible();
     await activate(operator,operator.getByRole('link',{name:title,exact:true}));
-    await activate(operator,operator.getByRole('button',{name:'Edit triage'}));
+    await activate(operator,operator.getByRole('button',{name:'Edit details'}));
     modal=dialog(operator);
     await chooseByKey(operator,modal,'Status','i','In progress');
-    await activate(operator,modal.getByRole('button',{name:'Save triage'}));
+    await activate(operator,modal.getByRole('button',{name:'Save details'}));
     await expect(operator.getByRole('dialog')).toHaveCount(0);
-    await expect(operator.getByRole('button',{name:'Edit triage'})).toBeFocused();
+    await expect(operator.getByRole('button',{name:'Edit details'})).toBeFocused();
     await expect(operator.getByRole('main').getByText('In progress',{exact:true})).toBeVisible();
     await activate(operator,operator.getByRole('link',{name:'Releases',exact:true}));
     await expect(operator.getByRole('navigation',{name:'Breadcrumb'}).locator('[aria-current]')).toHaveText('Releases');
@@ -331,11 +347,13 @@ export async function checkBrowser(origin) {
     await type(operator,modal.getByLabel('Release notes'),'Release written and saved using the keyboard.');
     await activate(operator,modal.getByRole('button',{name:'Save draft'}));
     await expect(operator.getByRole('button',{name:'New release'})).toBeFocused();
-    await activate(operator,operator.getByRole('button',{name:'Publish '+keyboardRelease}));
+    await pick(operator,keyboardRelease,'Publish',true);
     await activate(operator,dialog(operator).getByRole('button',{name:'Publish now'}));
     await expect(operator.getByText('Release published.')).toBeVisible();
     await capture(operator,'staff-releases');
-    await activate(operator,operator.getByRole('link',{name:'Boards',exact:true}));
+    await activate(operator,operator.getByRole('link',{name:'Settings',exact:true}));
+    await activate(operator,operator.getByRole('navigation',{name:'Settings'}).getByRole('link',{name:'Boards'}));
+    await expect(operator.getByRole('navigation',{name:'Breadcrumb'})).toHaveText('SettingsBoards');
     const boardButton=operator.getByRole('button',{name:'New board'});
     await activate(operator,boardButton);
     modal=dialog(operator);
@@ -350,14 +368,14 @@ export async function checkBrowser(origin) {
     const boardTitle='Keyboard board '+nonce();
     await type(operator,modal.getByLabel('Name',{exact:true}),boardTitle);
     await activate(operator,modal.getByRole('button',{name:'Save board'}));
-    await expect(operator.getByRole('heading',{name:boardTitle})).toBeVisible();
+    await expect(operator.getByRole('button',{name:boardTitle,exact:true})).toBeVisible();
     await capture(operator,'staff-boards');
     await activate(operator,operator.getByRole('link',{name:'People',exact:true}));
     await expect(operator.getByText('200 members')).toBeVisible();
     const memberSearch=operator.getByRole('searchbox',{name:'Search people'});
     await type(operator,memberSearch,'Sam Rivera');
     await operator.keyboard.press('Enter');
-    const edit=operator.getByRole('button',{name:'Edit Sam Rivera'});
+    const edit=operator.getByRole('button',{name:'Sam Rivera',exact:true});
     await activate(operator,edit);
     await operator.keyboard.press('Escape');
     await expect(edit).toBeFocused();
@@ -376,24 +394,30 @@ export async function checkBrowser(origin) {
     await goto(second,origin,'/staff/post/'+postId);
     await signIn(second,'admin@lumen.example');
     await goto(operator,origin,'/staff/post/'+postId);
-    await operator.getByRole('button',{name:'Edit triage'}).click();
-    await second.getByRole('button',{name:'Edit triage'}).click();
-    await dialog(second).getByLabel('Internal tags').fill('Winner');
-    await dialog(second).getByRole('button',{name:'Save triage'}).click();
+    await operator.getByRole('button',{name:'Edit details'}).click();
+    await second.getByRole('button',{name:'Edit details'}).click();
+    await dialog(second).getByLabel('Tags').fill('Winner');
+    await dialog(second).getByRole('button',{name:'Save details'}).click();
     await expect(second.getByText('Winner')).toBeVisible();
-    await dialog(operator).getByLabel('Internal tags').fill('Unsaved conflict text');
-    await dialog(operator).getByRole('button',{name:'Save triage'}).click();
+    await dialog(operator).getByLabel('Tags').fill('Unsaved conflict text');
+    await dialog(operator).getByRole('button',{name:'Save details'}).click();
     await expect(dialog(operator).getByRole('alert')).toContainText('Your input is still here');
-    await expect(dialog(operator).getByLabel('Internal tags')).toHaveValue('Unsaved conflict text');
+    await expect(dialog(operator).getByLabel('Tags')).toHaveValue('Unsaved conflict text');
     await capture(operator,'staff-conflict');
     await operator.keyboard.press('Escape');
-    await expect(operator.getByRole('button',{name:'Edit triage'})).toBeFocused();
+    await expect(operator.getByRole('button',{name:'Edit details'})).toBeFocused();
     await expect(operator.getByText('Winner',{exact:true})).toBeVisible();
-    await activate(operator,operator.getByRole('button',{name:'Edit triage'}));
-    await expect(dialog(operator).getByLabel('Internal tags')).toHaveValue('Winner');
+    await activate(operator,operator.getByRole('button',{name:'Edit details'}));
+    await expect(dialog(operator).getByLabel('Tags')).toHaveValue('Winner');
     await operator.keyboard.press('Escape');
+    // Pages that moved into Settings still open from old links.
+    for(const [old,now,heading] of [['company','company','Company'],['boards?open=new-board','boards?open=new-board','Boards'],['activity','activity','Activity'],['account?open=change-password','password?open=change-password','Password']]){
+      await second.goto(origin+'/w/lumen/staff/'+old);
+      await expect(second).toHaveURL(origin+'/w/lumen/staff/settings/'+now);
+      await expect(second.locator('h1',{hasText:heading})).toBeVisible();
+    }
     // The company name is edited where it stands, and a logo is checked when it is chosen.
-    await goto(second,origin,'/staff/company');
+    await goto(second,origin,'/staff/settings/company');
     const pencil=second.getByRole('button',{name:'Edit company name'}), company=second.getByRole('textbox',{name:'Company name'});
     const rename=async name=>{await pencil.click();await expect(company).toBeFocused();await company.fill(name);};
     await rename('Not kept');

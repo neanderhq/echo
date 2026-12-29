@@ -573,7 +573,7 @@ export async function completeLink(req: Request, value: unknown) {
       const {id,name} = await accountFor(db,link.email,input.password,input.name);
       await db.query("INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,'admin')",[workspace.id,id]);
       await used();
-      return startSession(db,workspace.id,req,{id,name,role:'admin'},{path:'/w/'+workspaceSlug+'/staff/boards'});
+      return startSession(db,workspace.id,req,{id,name,role:'admin'},{path:'/w/'+workspaceSlug+'/staff/settings/boards'});
     }
     if (link.kind === 'customer') await eligibleBoard(db,link.workspace_id!,link.board_slug);
     // Only actual suspensions should block fresh enrollment of a verified mailbox.

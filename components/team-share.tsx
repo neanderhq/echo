@@ -3,7 +3,8 @@ import { useState, type FormEvent } from 'react';
 import { ArrowUpRight, Check, Copy, Globe, KeyRound, Plus } from 'lucide-react';
 import { embedExample, signinExample } from '../lib/echo/signin-example';
 import { PageHeading, PanelHeading } from './app-shell';
-import { Closing, day, Loading, Modal, NoticeBox, send, useAction, useData } from './echo-ui';
+import { More, SettingLine } from './echo-table';
+import { Closing, day, Loading, Modal, NoticeBox, send, useAction, useData, When } from './echo-ui';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -41,13 +42,13 @@ function CustomerSignin({ base, page, embed, slug, revision }: { base: string; p
     {!data ? !error && <Loading /> : !keys?.length ? <p className="panel-note">Not set up yet. Create a secret, then give it to your developers with the example below.</p> :
       <div className="settings-list">{keys.map(key => <article className="setting-row" key={key.id}>
         <div className="setting-icon"><KeyRound size={20} /></div>
-        <div className="grow"><h3>Created {day(key.created_at)}{key.creator && ' by ' + key.creator}</h3><p>{key.last_used_at ? 'Last used ' + day(key.last_used_at) : 'Not used yet'}</p></div>
+        <div className="grow"><h3>Created <When at={key.created_at} />{key.creator && ' by ' + key.creator}</h3><p>{key.last_used_at ? <>Last used <When at={key.last_used_at} /></> : 'Not used yet'}</p></div>
         <Button variant="outline" aria-label={'Revoke the secret created ' + day(key.created_at)} onClick={() => setEnding(key)}>Revoke</Button>
       </article>)}</div>}
-    <details className="panel-more"><summary>Example for your developers</summary>
+    <More label="Example for your developers">
       <p>Save the secret on your server as <code>FEEDBACK_SECRET</code>. Never put it in a web page or an app. Create the link when the customer clicks, because it works once and ends after 5 minutes. Set <code>email_verified</code> to true only for addresses your product has confirmed. For the page on your website, use <code>feedbackLink(user, &apos;{embed}&apos;)</code> as the address of the frame.</p>
       <CodeSample name="Node.js 20 or later" code={signinExample(page, slug)} />
-    </details>
+    </More>
     <Closing>{secret && <Modal title="Copy your secret" description="It is shown only now. Anyone who has it can take part as any of your customers." close={() => setSecret(undefined)}>
       <Label>Secret<Input value={secret} readOnly spellCheck={false} onFocus={event => event.target.select()} /></Label>
       <div className="form-actions"><Button variant="outline" onClick={() => setSecret(undefined)}>Done</Button><CopyButton primary text={secret} label="Copy secret" /></div>
@@ -90,9 +91,8 @@ export function SharePage({ base, href, workspace, revision }: { base: string; h
   const page = location.origin + href, embed = page.replace('/w/', '/embed/'), slug = href.split('/').pop()!;
   return <><PageHeading title="Share" description="Bring your customers to your feedback page." />
     <div className="feedback-list">
-      <section className="content-panel"><PanelHeading title="Public page" description="Link to it from your product, website or emails." />
-        <div className="copy-line"><Input aria-label="Public page link" value={page} readOnly onFocus={event => event.target.select()} />
-          <CopyButton text={page} label="Copy link" /><Button asChild variant="outline"><a href={href} target="_blank" rel="noreferrer">Open<ArrowUpRight size={16} /><span className="sr-only">(opens in a new tab)</span></a></Button></div>
+      <section className="content-panel"><SettingLine label="Public page" help={<>Link to it from your product, website or emails.<br /><span className="setting-link">{page}</span></>}>
+          <CopyButton text={page} label="Copy link" /><Button asChild variant="outline"><a href={href} target="_blank" rel="noreferrer">Open<ArrowUpRight size={16} /><span className="sr-only">(opens in a new tab)</span></a></Button></SettingLine>
       </section>
       <EmbedSites base={base} page={embed} company={workspace} revision={revision} />
       <CustomerSignin base={base} page={page} embed={embed} slug={slug} revision={revision} />

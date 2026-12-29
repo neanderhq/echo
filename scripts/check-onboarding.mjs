@@ -92,7 +92,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await form.getByRole('combobox',{name:'Audience'}).click();
     await page.getByRole('option',{name:'Public',exact:true}).click();
     await form.getByRole('button',{name:'Save board'}).click();
-    await expect(page.getByRole('heading',{name:'Feature requests'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Feature requests',exact:true})).toBeVisible();
   }
   const browserErrors=[];
   async function newActor(viewport={width:1440,height:900},record=false){
@@ -133,7 +133,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await admin.page.getByLabel('Full name').fill('Nora Park');
     await admin.page.getByLabel('Password',{exact:true}).fill(password);
     await admin.page.getByRole('button',{name:'Create workspace'}).click();
-    await expect(admin.page).toHaveURL(origin+portal+'/staff/boards');
+    await expect(admin.page).toHaveURL(origin+portal+'/staff/settings/boards');
     await expect(admin.page.getByRole('heading',{name:'No boards yet'})).toBeVisible();
     const workspace=await api(admin.ctx,base);
     assert.equal(workspace.viewer.role,'admin');
@@ -143,7 +143,8 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     check('verified company onboarding and first administrator');
 
     await createBoard(admin.page);
-    await admin.page.getByRole('button',{name:'Share Feature requests'}).click();
+    await admin.page.getByRole('button',{name:'More actions for Feature requests'}).click();
+    await admin.page.getByRole('menuitem',{name:'Share link'}).click();
     await expect(admin.page.getByRole('dialog').getByLabel('Board link')).toHaveValue(origin+boardPath);
     await admin.page.screenshot({path:'test-results/onboarding-share-board.png',animations:'disabled'});
     await hold();
@@ -164,7 +165,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await admin.page.getByRole('option',{name:'Manager',exact:true}).click();
     await form.getByRole('button',{name:'Send invitation'}).click();
     await expect(admin.page.getByText('Invitation sent.')).toBeVisible();
-    await expect(admin.page.getByRole('heading',{name:staffEmail})).toBeVisible();
+    await expect(admin.page.getByRole('region',{name:'Pending invitations'}).getByRole('cell',{name:staffEmail})).toBeVisible();
     await hold();
     const invite=await mail(staffEmail,'invited to a Neander Customer Feedback workspace',[
       'staff-invitation','Accept invitation','You’ve been invited to join Harbor Studio in Neander Customer Feedback as manager. The invitation is valid for 48 hours.',
@@ -252,14 +253,14 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await staff.page.goto(origin+portal+'/staff/feedback');
     await staff.page.getByRole('link',{name:title,exact:true}).click();
     await expect(staff.page.getByRole('heading',{name:title,exact:true})).toBeVisible();
-    await staff.page.getByRole('button',{name:'Edit triage'}).click();
+    await staff.page.getByRole('button',{name:'Edit details'}).click();
     const triage=staff.page.getByRole('dialog');
     await triage.getByRole('combobox',{name:'Status'}).click();
     await staff.page.getByRole('option',{name:'Complete',exact:true}).click();
-    await expect(triage.getByRole('checkbox',{name:'Email eligible voters'})).toBeChecked();
+    await expect(triage.getByRole('checkbox',{name:'Email people who voted'})).toBeChecked();
     await staff.page.screenshot({path:'test-results/first-use-staff-status.png',animations:'disabled'});
     await hold();
-    await triage.getByRole('button',{name:'Save triage'}).click();
+    await triage.getByRole('button',{name:'Save details'}).click();
     await expect(staff.page.getByText('1 feedback email queued.')).toBeVisible();
     await hold();
     const postUrl=phone.page.url();

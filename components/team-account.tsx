@@ -2,7 +2,8 @@
 import { useState, type FormEvent } from 'react';
 import { manager, type Viewer } from '../lib/echo/model';
 import { TeamEmailAlerts } from './echo-email';
-import { PageHeading, PanelHeading } from './app-shell';
+import { PageHeading } from './app-shell';
+import { SettingLine } from './echo-table';
 import { EditValue } from './edit-value';
 import { Closing, Modal, NoticeBox, send, useAction, useOpenForm } from './echo-ui';
 import { SecretInput } from './secret-input';
@@ -28,23 +29,31 @@ function ChangePassword({ base, email, close, saved }: { base: string; email: st
   </Modal>;
 }
 
-export function AccountPage({ base, viewer, refresh }: { base: string; viewer: Viewer; refresh: () => void }) {
+/** Your own settings, for every role. */
+export function ProfilePage({ base, viewer, refresh }: { base: string; viewer: Viewer; refresh: () => void }) {
+  return <><PageHeading title="Profile" description="How your team and customers see you." />
+    <section className="content-panel">
+      <EditValue label="Name" help="It appears on your posts, comments and changes." value={viewer.name} maxLength={80} autoComplete="name" save={async name => { await send(base + '/account', { name }); refresh(); return true; }} />
+      <SettingLine label="Email address" help="You sign in with this address. Ask an admin for a new invitation if it changes."><span className="setting-value">{viewer.email}</span></SettingLine>
+      <SettingLine label="Role" help={roleHelp[viewer.role]}><span className="setting-value capitalize">{viewer.role}</span></SettingLine>
+    </section></>;
+}
+const roleHelp = {
+  admin: 'You manage people, boards, feedback and everything in Settings.', manager: 'You organize feedback and publish releases.',
+  contributor: 'You see the team’s feedback and add internal notes.', customer: 'You share feedback on the public page.',
+};
+export function PasswordPage({ base, viewer }: { base: string; viewer: Viewer }) {
   const [changing, setChanging] = useOpenForm('change-password');
   const [changed, setChanged] = useState(false);
-  return <><PageHeading title="Your account" description="Your name and how you sign in." />
-    <div className="feedback-list">
-      <section className="content-panel"><PanelHeading title="Profile" description="Your name appears on your posts, comments and changes." />
-        <div className="edit-values">
-          <EditValue label="Name" value={viewer.name} maxLength={80} autoComplete="name" save={async name => { await send(base + '/account', { name }); refresh(); return true; }} />
-          <div className="edit-value"><span className="edit-value-label">Email address</span><div className="edit-value-line"><span className="edit-value-text">{viewer.email}</span></div>
-            <p className="field-help">You sign in with this address. Ask an admin for a new invitation if it changes.</p></div>
-        </div>
-      </section>
-      <TeamEmailAlerts base={base} manages={manager(viewer.role)} />
-      <section className="content-panel"><PanelHeading title="Password" description="Change it if someone else may know it.">
-        <Button variant="outline" onClick={() => { setChanged(false); setChanging(true); }}>Change password</Button></PanelHeading>
-        {changed && <div className="panel-note" role="status">Password changed. Your other devices are signed out.</div>}
-      </section>
-    </div>
+  return <><PageHeading title="Password" description="What you use to sign in with your email address." />
+    <section className="content-panel">
+      <SettingLine label="Password" help="Change it if someone else may know it. Your other devices are signed out.">
+        <Button variant="outline" onClick={() => { setChanged(false); setChanging(true); }}>Change password</Button></SettingLine>
+      {changed && <div className="panel-note" role="status">Password changed. Your other devices are signed out.</div>}
+    </section>
     <Closing>{changing && <ChangePassword base={base} email={viewer.email ?? ''} close={() => setChanging(false)} saved={() => { setChanging(false); setChanged(true); }} />}</Closing></>;
+}
+export function NotificationsPage({ base, viewer }: { base: string; viewer: Viewer }) {
+  return <><PageHeading title="Notifications" description="When we email you about feedback." />
+    <TeamEmailAlerts base={base} manages={manager(viewer.role)} /></>;
 }
