@@ -307,14 +307,14 @@ export async function checkFeedback(origin, onCase, sql) {
   assert.equal((await m.get('releases/'+entry.id+'?staff=1')).title,notes.title);
   // Deleting: only what customers cannot see, only by those who edit releases, and never over a newer change.
   const drop=(who,release,version,status)=>who.post('releases/'+release+'/delete',{version},status);
-  const hidden=await m.get('releases/'+entry.id+'?staff=1');
-  await drop(c,entry.id,hidden.version,403);
-  await drop(anon,entry.id,hidden.version,401);
+  const withdrawn=await m.get('releases/'+entry.id+'?staff=1');
+  await drop(c,entry.id,withdrawn.version,403);
+  await drop(anon,entry.id,withdrawn.version,401);
   await m.post('releases/'+entry.id+'/delete',{},400);
-  await drop(m,entry.id,hidden.version-1,409);
-  await m.post('releases/'+entry.id+'/publication',{version:hidden.version,published:true});
+  await drop(m,entry.id,withdrawn.version-1,409);
+  await m.post('releases/'+entry.id+'/publication',{version:withdrawn.version,published:true});
   const live=await m.get('releases/'+entry.id+'?staff=1');
-  await drop(m,entry.id,hidden.version,409);
+  await drop(m,entry.id,withdrawn.version,409);
   await drop(m,entry.id,live.version,409);
   assert.equal((await anon.get('releases/'+entry.id)).title,notes.title);
   await m.post('releases/'+entry.id+'/publication',{version:live.version,published:false});
