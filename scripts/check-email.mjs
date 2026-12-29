@@ -530,8 +530,8 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.deepEqual(states(busyPost),{queued:everyone,suppressed:everyone});
     check('a status change queues email for every eligible voter and replaces an older one still waiting');
 
-    const disabled=await mode('disable-schedule');
-    assert.equal(disabled.schedule.State,'DISABLED');
+    const stopped=await mode('disable-schedule');
+    assert.equal(stopped.schedule.State,'DISABLED');
     await mode('schedule-unavailable');
     await restart();
     await mode('normal');
@@ -544,7 +544,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await triage.getByRole('button',{name:'Save triage'}).click();
     await expect(admin.page.getByText(everyone+' feedback emails queued.')).toBeVisible();
     await expect.poll(async()=>(await api(admin,'/email-delivery')).scheduled).toBe(true);
-    assert.equal((await mode('normal')).scheduleWrites,disabled.scheduleWrites+1);
+    assert.equal((await mode('normal')).scheduleWrites,stopped.scheduleWrites+1);
     check('a status change restores the delivery schedule');
 
     const foreignPost=(await foreignApi(voterElsewhere,'/posts',{
