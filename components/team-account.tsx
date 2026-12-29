@@ -3,10 +3,10 @@ import { useState, type FormEvent } from 'react';
 import { manager, type Viewer } from '../lib/echo/model';
 import { TeamEmailAlerts } from './echo-email';
 import { PageHeading, PanelHeading } from './app-shell';
+import { EditValue } from './edit-value';
 import { Closing, Modal, NoticeBox, send, useAction, useOpenForm } from './echo-ui';
 import { SecretInput } from './secret-input';
 import { Button } from './ui/button';
-import { Input } from './ui/input';
 import { Label } from './ui/label';
 
 function ChangePassword({ base, email, close, saved }: { base: string; email: string; close: () => void; saved: () => void }) {
@@ -29,23 +29,16 @@ function ChangePassword({ base, email, close, saved }: { base: string; email: st
 }
 
 export function AccountPage({ base, viewer, refresh }: { base: string; viewer: Viewer; refresh: () => void }) {
-  const [name, setName] = useState(viewer.name);
   const [changing, setChanging] = useOpenForm('change-password');
   const [changed, setChanged] = useState(false);
-  const action = useAction();
   return <><PageHeading title="Your account" description="Your name and how you sign in." />
     <div className="feedback-list">
       <section className="content-panel"><PanelHeading title="Profile" description="Your name appears on your posts, comments and changes." />
-        <form className="panel-form form-stack" onSubmit={async (event: FormEvent) => {
-          event.preventDefault();
-          if (await action.run(() => send(base + '/account', { name }), 'Name saved.')) refresh();
-        }}>
-          <Label>Name<Input value={name} onChange={event => setName(event.target.value)} autoComplete="name" maxLength={80} required /></Label>
-          <Label>Email address<Input value={viewer.email ?? ''} readOnly aria-describedby="account-email-help" /></Label>
-          <p className="field-help" id="account-email-help">You sign in with this address. Ask an admin for a new invitation if it changes.</p>
-          <NoticeBox error={action.error} message={action.message} />
-          <div className="form-actions"><Button disabled={action.pending || !name.trim() || name.trim() === viewer.name} aria-busy={action.pending}>Save name</Button></div>
-        </form>
+        <div className="edit-values">
+          <EditValue label="Name" value={viewer.name} maxLength={80} autoComplete="name" save={async name => { await send(base + '/account', { name }); refresh(); return true; }} />
+          <div className="edit-value"><span className="edit-value-label">Email address</span><div className="edit-value-line"><span className="edit-value-text">{viewer.email}</span></div>
+            <p className="field-help">You sign in with this address. Ask an admin for a new invitation if it changes.</p></div>
+        </div>
       </section>
       <TeamEmailAlerts base={base} manages={manager(viewer.role)} />
       <section className="content-panel"><PanelHeading title="Password" description="Change it if someone else may know it.">
