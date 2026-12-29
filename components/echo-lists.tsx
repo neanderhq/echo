@@ -113,7 +113,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
   const selected=boards.find(b=>b.id===filter.board);
   const narrowed=Boolean(filter.q.trim() || filter.status || filter.category || filter.archived==='1' || filter.show || filter.owner || filter.tag || filter.priority || page>1);
   const emptyDescription=staffView
-    ? boards.length ? 'Customer requests will appear here as they arrive.' : 'There is no board yet. An admin can create one under Settings, Boards.'
+    ? boards.length ? 'Customer requests will appear here as they arrive.' : viewer?.role==='admin' ? 'Feedback is collected on boards. Create the first one to start.' : 'There is no board yet. An admin can create one.'
     : !boards.length ? 'Nothing is open for feedback yet. Please come back soon.'
     : selected ? 'Use New post to share the first request on this board.' : 'Use New post to share the first request.';
   const set=(change:Partial<Filters>)=>show({...filter,q:text,...change});
@@ -167,7 +167,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
         {error?<div className="panel-padded"><NoticeBox error={error}/><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Try again</Button></div>:!list?<Loading/>:!list.posts.length?(narrowed
           ? <Empty title="No matching feedback" description="Try another search or clear your filters."
               action={<Button variant="outline" onClick={clear}>Clear filters</Button>}/>
-          : <Empty icon={<MessageCircle size={18}/>} title="No feedback yet" description={emptyDescription} action={staffView&&boards.length>0?create:undefined}/>)
+          : <Empty icon={<MessageCircle size={18}/>} title="No feedback yet" description={emptyDescription} action={!staffView?undefined:boards.length>0?create:viewer?.role==='admin'?<Button asChild><Link href={href+'/staff/settings/boards'}>Go to boards</Link></Button>:undefined}/>)
           :<div className="post-list">
           {list.posts.map(p=><article key={p.id} className="post-row">
             <Vote post={p} base={base} viewer={viewer} identify={identify} refresh={refresh}/>

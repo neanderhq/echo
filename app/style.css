@@ -7,7 +7,8 @@ h2, h3 { font-size: 1rem; line-height: 1.5rem; letter-spacing: normal; }
 small { font-size: .75rem; line-height: 1rem; }
 
 p { line-height: inherit; }
-a { color: inherit; text-underline-offset: .18em; }
+a { text-underline-offset: .18em; }
+a:where(:not([data-slot=button])) { color: inherit; }
 [data-app-content] a:not([data-slot=button]):hover, .public-main a:not([data-slot=button]):hover { color: var(--primary); }
 button, a, input, textarea, select { -webkit-tap-highlight-color: transparent; }
 button svg, a svg { flex: none; }
