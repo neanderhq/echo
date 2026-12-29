@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { absent, one, Problem, validate, uuid, type Context } from './db';
-import { feedbackViews, manager, pageSize, roadmapStatuses, staff, statuses, type Board, type Post, type Comment, type Attachment, type FeedbackView, type RoadmapCard, type RoadmapPage, type Status } from './model';
+import { feedbackViews, manager, pageSize, priorities, roadmapStatuses, staff, statuses, type Board, type Post, type Comment, type Attachment, type FeedbackView, type RoadmapCard, type RoadmapPage, type Status } from './model';
 
 // $3 is what this request may read: every board, public boards plus individual grants, or public boards only.
 export const boardAccess = `(b.audience='public' OR $3='staff' OR
@@ -36,6 +36,9 @@ const search = z.object({
   page: z.coerce.number().int().min(1).max(10000).default(1),
   archived: z.enum(['0','1']).default('0'),
   show: z.enum(feedbackViews).optional(),
+  owner: z.union([uuid,z.literal('none')]).optional(),
+  tag: z.string().trim().min(1).max(30).optional(),
+  priority: z.enum(priorities).optional(),
   similar: z.literal('1').optional(),
 });
 // Words that say nothing about what an idea is about.
@@ -95,7 +98,7 @@ export async function listPosts(ctx: Context, params: URLSearchParams, mode: Pos
   const staffView = mode === 'staff' || mode === 'export';
   if (staffView && !staff(ctx.viewer?.role)) throw new Problem(403,'Staff access is required.');
   if (input.archived === '1' && !staffView) throw new Problem(400,'Archive filtering is available in the staff workspace.');
-  if (input.show && !staffView) throw new Problem(400,'This view is available in the team app.');
+  if ((input.show || input.owner || input.tag || input.priority) && !staffView) throw new Problem(400,'This view is available in the team app.');
   if (input.board) await getBoard(ctx,input.board);
   if (input.category) {
     const category = await one<{ board_id: string }>(ctx.db, `
@@ -108,22 +111,23 @@ export async function listPosts(ctx: Context, params: URLSearchParams, mode: Pos
   const where = ` WHERE b.workspace_id=$1 AND ${boardAccess} AND p.archived=$4 AND p.merged_into IS NULL
     AND ($5::uuid IS NULL OR p.board_id=$5) AND ($6::uuid IS NULL OR p.category_id=$6)
     AND ($7::text IS NULL OR p.status=$7)
+    AND ($9::text IS NULL OR coalesce(p.owner_id::text,'none')=$9) AND ($10::text IS NULL OR $10=ANY(p.tags)) AND ($11::text IS NULL OR p.priority=$11)
     AND ` + (similar ? sharedWords+'>0' : "($8='' OR strpos(lower(p.title),lower($8))>0 OR strpos(lower(p.body),lower($8))>0)") +
     (mode === 'release-options' ? " AND b.audience='public'" : '') + (input.show ? showing[input.show] : '');
-  const args = [...visibility(ctx),input.archived==='1',input.board??null,input.category??null,input.status??null,similar||input.q];
+  const args = [...visibility(ctx),input.archived==='1',input.board??null,input.category??null,input.status??null,similar||input.q,input.owner??null,input.tag??null,input.priority??null];
   if (mode === 'roadmap') {
     const roadmapArgs = [...args,roadmapStatuses];
     const totals = (await ctx.db.query<{status:Status;total:number}>(`
       SELECT p.status,count(*)::int total FROM posts p JOIN boards b ON b.id=p.board_id
-      ${where} AND p.status=ANY($9::text[]) GROUP BY p.status
+      ${where} AND p.status=ANY($12::text[]) GROUP BY p.status
     `, roadmapArgs)).rows;
     const posts = (await ctx.db.query<RoadmapCard>(`
       SELECT p.id,p.title,p.board,p.status,vote_info.votes,vote_info.voted
-      FROM unnest($9::text[]) AS column_status(status)
+      FROM unnest($12::text[]) AS column_status(status)
       CROSS JOIN LATERAL (
         SELECT p.id,p.title,b.name AS board,p.status,p.status_at FROM posts p JOIN boards b ON b.id=p.board_id
         ${where} AND p.status=column_status.status
-        ORDER BY p.status_at DESC,p.id LIMIT $10 OFFSET $11
+        ORDER BY p.status_at DESC,p.id LIMIT $13 OFFSET $14
       ) p
       ${voteJoin}
       ORDER BY p.status_at DESC,p.id
@@ -137,11 +141,18 @@ export async function listPosts(ctx: Context, params: URLSearchParams, mode: Pos
   if (mode === 'export' && (total?.total ?? 0) > 25000) throw new Problem(422,'Narrow your filters to 25,000 rows or fewer before exporting.');
   const page = mode !== 'export';
   const rows = (await ctx.db.query<Post>(projection+(staffView?privateFields:'')+joins+where+` ORDER BY ${similar?sharedWords+' DESC,':''}${orderBy[input.sort]}`+
-    (page?' LIMIT $9 OFFSET $10':''),
+    (page?' LIMIT $12 OFFSET $13':''),
     page?[...args,pageSize,(input.page-1)*pageSize]:args)).rows;
   return { posts:rows,total:total?.total??0,page:input.page,pageSize };
 }
 
+/** Internal tags in use, for the team's filters. */
+export async function tags(ctx: Context) {
+  if (!staff(ctx.viewer?.role)) throw new Problem(403,'Staff access is required.');
+  return (await ctx.db.query<{tag:string}>(`
+    SELECT DISTINCT unnest(p.tags) AS tag FROM posts p WHERE p.workspace_id=$1 AND p.merged_into IS NULL ORDER BY tag LIMIT 200
+  `,[ctx.workspace.id])).rows.map(row=>row.tag);
+}
 export async function dashboard(ctx: Context) {
   if (!staff(ctx.viewer?.role)) throw new Problem(403,'Staff access is required.');
   const view = async (show: FeedbackView, sort: string) => {

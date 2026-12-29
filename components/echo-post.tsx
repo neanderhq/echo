@@ -13,7 +13,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { Archive, ArrowLeft, Bell, BellOff, FileText, GitMerge, MessageCircle, Pencil, Plus, Undo2 } from 'lucide-react';
 import { manager, priorities,statuses,statusNames, type Attachment, type Board, type Comment, type Post, type Priority, type Status, type StatusEmailOutcome, type Viewer } from '../lib/echo/model';
 import { InitialsAvatar } from './initials-avatar';
-import { Closing, api,day,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,type Saved,StatusPill,useAction,useData,useParticipation,type Identify } from './echo-ui';
+import { Closing, api,day,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,type Saved,StatusPill,useAction,useData,useLeave,useOpenForm,useParticipation,type Identify } from './echo-ui';
 import { Vote } from './echo-lists';
 import { PostVoters } from './echo-voters';
 
@@ -91,6 +91,31 @@ function Triage({post,boards,base,close,refresh,saved}:{post:Post;boards:Board[]
     <NoticeBox error={action.error||members?.error}/>
     <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||!members?.data||needsRecipientPreview}>Save triage</Button></div>
    </form>
+  </Modal>;
+}
+function EditPost({post,boards,base,close,refresh}:{post:Post;boards:Board[];base:string;close:()=>void;refresh:()=>void}){
+  const [version]=useState(post.version);
+  const [title,setTitle]=useState(post.title);
+  const [body,setBody]=useState(post.body);
+  const [board,setBoard]=useState(post.board_id);
+  const [category,setCategory]=useState(post.category_id??'');
+  const action=useAction();
+  const chosen=boards.find(b=>b.id===board), moved=board!==post.board_id;
+  const {leave,question}=useLeave(title!==post.title||body!==post.body||moved||category!==(post.category_id??''),close);
+  return <Modal drawer title="Edit post" description="Votes, comments and links stay. Nobody is notified." close={leave}>{question}
+    <form className="form-stack" onSubmit={async (event:FormEvent)=>{
+      event.preventDefault();
+      if(await action.run(()=>send(base+'/posts/'+post.id+'/edit',{version,title,body,board,category:category||null}))){refresh();close();}
+    }}>
+      <Label>Title<Input value={title} onChange={e=>setTitle(e.target.value)} minLength={4} maxLength={120} required/></Label>
+      <Label>Details<Textarea rows={8} value={body} onChange={e=>setBody(e.target.value)} minLength={10} maxLength={6000} required/></Label>
+      <Choice label="Board" value={board} onValueChange={next=>{setBoard(next);setCategory(next===post.board_id?post.category_id??'':'');}}>{boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}</ChoiceItem>)}</Choice>
+      {moved&&chosen&&<p className="field-help">{chosen.audience==='public'?'Anyone can read this board, so the post, its public comments and its files become public.':
+        `Only ${chosen.audience==='staff'?'the team':'the team and invited customers'} can open this board. Everyone else loses sight of the post, including people who voted, and gets no more updates about it.`}</p>}
+      <Choice label="Category" value={category} onValueChange={setCategory}><ChoiceItem value="">Uncategorized</ChoiceItem>{chosen?.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</Choice>
+      <NoticeBox error={action.error}/>
+      <div className="form-actions"><Button type="button" variant="outline" onClick={leave}>Cancel</Button><Button disabled={action.pending} aria-busy={action.pending}>{moved?'Save and move':'Save post'}</Button></div>
+    </form>
   </Modal>;
 }
 function MergeDialog({post,base,close,refresh,openTarget}:{post:Post;base:string;close:()=>void;refresh:()=>void;openTarget:(id:string)=>void}){
@@ -260,6 +285,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
   const {data,error,retry}=detail??{};
   const router=useRouter();
   const [dialog,setDialog]=useState<'triage'|'merge'|'archive'|null>(null);
+  const [editing,setEditing]=useOpenForm('edit-post');
   const [undo,setUndo]=useState<{id:string;title:string;version:number}>();
   const [triageMessage,setTriageMessage]=useState('');
   const action=useAction();
@@ -281,6 +307,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
           <div className="post-actions">{p.archived?<Badge variant="secondary">Archived</Badge>:<>
             <Vote post={p} base={base} viewer={viewer} identify={identify} refresh={refresh}/>
             <Button variant="outline" aria-pressed={p.following} onClick={()=>void following.submit({kind:'follow',post:p.id},refresh,!p.following)}>{p.following?<BellOff size={17}/>:<Bell size={17}/>} {p.following?'Following':'Follow updates'}</Button></>}
+            {staffView&&data.canManage&&!p.archived&&<Button variant="ghost" onClick={()=>setEditing(true)}><Pencil size={16}/> Edit post</Button>}
             {(data.canArchive||staffView&&data.canManage)&&<Button variant="ghost" onClick={()=>setDialog('archive')}><Archive size={16}/> {p.archived?'Restore post':'Archive post'}</Button>}
           </div>
           {!dialog&&!undo&&<NoticeBox error={action.error||following.error} message={action.message||triageMessage}/>}
@@ -300,6 +327,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
       {!staffView&&<section className="content-panel detail-side"><h2><MessageCircle size={17}/> Feedback board</h2><p>{p.board}</p><Button asChild variant="outline"><Link href={href}>Browse feedback</Link></Button></section>}
       </aside>
     </div>
+    <Closing>{editing&&staffView&&data.canManage&&!p.archived&&<EditPost key={p.id} post={p} boards={boards} base={base} close={()=>setEditing(false)} refresh={refresh}/>}</Closing>
     <Closing>{dialog==='triage'&&<Triage post={p} boards={boards} base={base} close={close} refresh={refresh} saved={setTriageMessage}/>}</Closing>
     <Closing>{dialog==='merge'&&<MergeDialog post={p} base={base} close={close} refresh={refresh} openTarget={openPost}/>}</Closing>
     <Closing>{(dialog==='archive'||undo)&&<Modal title={undo?'Unmerge feedback':p.archived?'Restore feedback':'Archive feedback'}

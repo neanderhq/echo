@@ -9,12 +9,12 @@ import { SlideMark } from './motion';
 import Link from 'next/link';
 import { usePathname,useRouter,useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowUpRight, Check, ChevronUp, Download, Globe, ListFilter, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck } from 'lucide-react';
-import { feedbackViews,manager,roadmapStatuses,statuses,statusNames, type Board, type Post, type PostPage, type RoadmapPage, type Viewer } from '../lib/echo/model';
+import { ArrowUpRight, Check, ChevronUp, Download, Globe, ListFilter, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck, X } from 'lucide-react';
+import { feedbackViews,manager,priorities,roadmapStatuses,statuses,statusNames, type Board, type Post, type PostPage, type RoadmapPage, type Viewer } from '../lib/echo/model';
 import { Closing, useLeave, useOpenForm, day,Empty,Loading,Modal,NoticeBox,PageNav,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
 
-type Filters={q:string;board:string;category:string;status:string;sort:string;archived:string;show:string};
-const defaults:Filters={q:'',board:'',category:'',status:'',sort:'trending',archived:'0',show:''};
+type Filters={q:string;board:string;category:string;status:string;sort:string;archived:string;show:string;owner:string;tag:string;priority:string};
+const defaults:Filters={q:'',board:'',category:'',status:'',sort:'trending',archived:'0',show:'',owner:'',tag:'',priority:''};
 const filterNames=Object.keys(defaults) as (keyof Filters)[];
 const viewNames={new:'New this week',reply:'Needs a reply',active:'Open ideas'};
 
@@ -106,21 +106,32 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
     typing.current=window.setTimeout(()=>show({...filter,q:value},1,true),250);
   }
   const [creating,setCreating]=useOpenForm('new-post');
-  const [filterOpen,setFilterOpen]=useState(Boolean(filter.show||filter.status||filter.category));
+  const [filterOpen,setFilterOpen]=useState(false);
   const [retry,setRetry]=useState(0);
   const params=new URLSearchParams({sort:filter.sort,archived:filter.archived,page:String(page)});
-  for(const key of ['q','board','status','category','show'] as const)if(filter[key])params.set(key,filter[key]);
+  const members=useData<Viewer[]>(staffView?base+'/staff':null)?.data, tagsInUse=useData<string[]>(staffView?base+'/tags':null,revision)?.data;
+  for(const key of ['q','board','status','category','show','owner','tag','priority'] as const)if(filter[key])params.set(key,filter[key]);
   if(staffView)params.set('staff','1');
   const {data,error}=useData<PostPage>(base+'/posts?'+params,revision+retry)??{};
   const selected=boards.find(b=>b.id===filter.board);
-  const narrowed=Boolean(filter.q.trim() || filter.status || filter.category || filter.archived==='1' || filter.show || page>1);
+  const narrowed=Boolean(filter.q.trim() || filter.status || filter.category || filter.archived==='1' || filter.show || filter.owner || filter.tag || filter.priority || page>1);
   const emptyDescription=staffView
     ? 'Customer requests will appear here as they arrive.'
     : selected ? 'Use New post to share the first request on this board.' : 'Use New post to share the first request.';
   const set=(change:Partial<Filters>)=>show({...filter,q:text,...change});
-  const inUse=[filter.status,filter.category,filter.show,filter.archived==='1',filter.sort!==defaults.sort].filter(Boolean).length;
+  const title=(value:string)=>value[0].toUpperCase()+value.slice(1);
+  const chips:[string,Partial<Filters>][]=[];
+  if(filter.sort!==defaults.sort)chips.push(['Sort: '+(filter.sort==='top'?'Top voted':'Newest'),{sort:defaults.sort}]);
+  if(filter.status)chips.push(['Status: '+(statusNames[filter.status as Post['status']]??filter.status),{status:''}]);
+  if(filter.category)chips.push(['Category: '+(boards.flatMap(b=>b.categories).find(c=>c.id===filter.category)?.name??'Unavailable'),{category:''}]);
+  if(filter.owner)chips.push(['Owner: '+(filter.owner==='none'?'Unassigned':members?.find(m=>m.id===filter.owner)?.name??'…'),{owner:''}]);
+  if(filter.priority)chips.push(['Priority: '+title(filter.priority),{priority:''}]);
+  if(filter.tag)chips.push(['Tag: '+filter.tag,{tag:''}]);
+  if(filter.show)chips.push([viewNames[filter.show as keyof typeof viewNames]??filter.show,{show:''}]);
+  if(filter.archived==='1')chips.push(['Archived',{archived:'0'}]);
+  const inUse=chips.length;
   // While someone searches, the rows of the same view stay until the new ones arrive.
-  const scope=[base,filter.board,filter.category,filter.status,filter.sort,filter.archived,filter.show].join('|');
+  const scope=[base,filter.board,filter.category,filter.status,filter.sort,filter.archived,filter.show,filter.owner,filter.tag,filter.priority].join('|');
   const [last,setLast]=useState<{scope:string;data:PostPage}>();
   if(data&&last?.data!==data)setLast({scope,data});
   const list=data??(last?.scope===scope?last.data:undefined);
@@ -147,10 +158,14 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
             <Choice label="Sort" value={filter.sort} onValueChange={next=>set({sort:next})}><ChoiceItem value="trending">Trending</ChoiceItem><ChoiceItem value="top">Top voted</ChoiceItem><ChoiceItem value="newest">Newest</ChoiceItem></Choice>
             <Choice label="Status" value={filter.status} onValueChange={next=>set({status:next})}><ChoiceItem value="">All statuses</ChoiceItem>{statuses.map(s=><ChoiceItem key={s} value={s}>{statusNames[s]}</ChoiceItem>)}</Choice>
             <Choice label="Category" value={filter.category} onValueChange={next=>set({category:next})}><ChoiceItem value="">All categories</ChoiceItem>{(selected?[selected]:boards).map(b=><ChoiceGroup key={b.id} label={b.name}>{b.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</ChoiceGroup>)}</Choice>
+            {staffView&&<Choice label="Owner" value={filter.owner} onValueChange={next=>set({owner:next})}><ChoiceItem value="">Anyone</ChoiceItem><ChoiceItem value="none">Unassigned</ChoiceItem>{members?.map(m=><ChoiceItem key={m.id} value={m.id}>{m.id===viewer?.id?m.name+' (you)':m.name}</ChoiceItem>)}</Choice>}
+            {staffView&&<Choice label="Priority" value={filter.priority} onValueChange={next=>set({priority:next})}><ChoiceItem value="">Any priority</ChoiceItem>{priorities.map(p=><ChoiceItem key={p} value={p}>{title(p)}</ChoiceItem>)}</Choice>}
+            {staffView&&<Choice label="Tag" value={filter.tag} onValueChange={next=>set({tag:next})}><ChoiceItem value="">Any tag</ChoiceItem>{[...new Set([...(tagsInUse??[]),...(filter.tag?[filter.tag]:[])])].map(t=><ChoiceItem key={t} value={t}>{t}</ChoiceItem>)}</Choice>}
             {staffView&&<Choice label="Show" value={filter.show} onValueChange={next=>set({show:next})}><ChoiceItem value="">All feedback</ChoiceItem>{feedbackViews.map(view=><ChoiceItem key={view} value={view}>{viewNames[view]}</ChoiceItem>)}</Choice>}
             {staffView&&<Choice label="Visibility" value={filter.archived} onValueChange={next=>set({archived:next})}><ChoiceItem value="0">Active</ChoiceItem><ChoiceItem value="1">Archived</ChoiceItem></Choice>}
-            <Button type="button" variant="ghost" onClick={clear}>Clear filters</Button>
           </div>}
+          {inUse>0&&<ul className="filter-chips" aria-label="Filters in use">{chips.map(([label,change])=><li key={label}><button type="button" aria-label={'Remove filter '+label} onClick={()=>set(change)}><span>{label}</span><X size={14} aria-hidden/></button></li>)}
+            <li><Button type="button" variant="ghost" size="sm" onClick={clear}>Clear filters</Button></li></ul>}
         </form>
         {list&&<div className="result-meta" aria-live="polite">{list.total} {list.total===1?'result':'results'}{filter.q&&<> for “{filter.q}”</>}</div>}
         {error?<div className="panel-padded"><NoticeBox error={error}/><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Try again</Button></div>:!list?<Loading/>:!list.posts.length?(narrowed

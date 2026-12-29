@@ -168,6 +168,24 @@ export async function removeComment(ctx:Context,id:string,commentId:string) {
   await audit(ctx,removed.internal?'Removed internal note':'Removed public comment',post.id);
   return {id:removed.id};
 }
+const editInput=z.object({version,title:word('Title',120,4),body:word('Details',6000,10),board:uuid,category:uuid.nullable()}).strict();
+/** The team corrects a post or moves it. Its votes, comments and links stay, and nobody is told. */
+export async function editPost(ctx:Context,id:string,value:unknown) {
+  insist(manager(requireUser(ctx).role));
+  const post=await activeCanonical(ctx,id), input=validate(editInput,value);
+  current(post.version,input.version);
+  const board=await getBoard(ctx,input.board), moved=board.id!==post.board_id;
+  await categoryOn(ctx,board.id,input.category);
+  // Duplicates merged into the post stay on the same board as it. A category belongs to one board.
+  await ctx.db.query(`
+    UPDATE posts SET board_id=$2,version=version+1,
+      category_id=CASE WHEN id=$1 THEN $3::uuid WHEN board_id=$2 THEN category_id END,
+      title=CASE WHEN id=$1 THEN $4 ELSE title END,body=CASE WHEN id=$1 THEN $5 ELSE body END
+    WHERE id=$1 OR (merged_into=$1 AND board_id<>$2)
+  `,[post.id,board.id,input.category,input.title,input.body]);
+  await audit(ctx,moved?'Moved feedback to '+board.name:'Edited feedback',post.id);
+  return {id:post.id};
+}
 const triageInput=z.object({
   version,status:z.enum(statuses),priority:z.enum(priorities),owner:uuid.nullable(),category:uuid.nullable(),
   tags:z.array(word('Tag',30)).max(12),notifyCustomers:z.boolean().optional(),

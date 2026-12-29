@@ -9,8 +9,8 @@ import { emailCounts, emailPreference } from '../../../../../lib/echo/feedback-e
 import { emailScheduleStatus,ensureEmailSchedule,publishedEmailRuntime } from '../../../../../lib/echo/email-schedule';
 import { authenticate,context,protectedWriteContext,sameOrigin } from '../../../../../lib/echo/auth';
 import { absent,insist,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
-import { boards,csvCell,dashboard,detail,listPosts } from '../../../../../lib/echo/feedback-read';
-import { archive,authorizeUpload,comment,createPost,feedbackPreference,file,merge,removeComment,statusEmailPreview,triage,upload } from '../../../../../lib/echo/feedback-write';
+import { boards,csvCell,dashboard,detail,listPosts,tags } from '../../../../../lib/echo/feedback-read';
+import { archive,authorizeUpload,comment,createPost,editPost,feedbackPreference,file,merge,removeComment,statusEmailPreview,triage,upload } from '../../../../../lib/echo/feedback-write';
 import { candidateEvidence,captureSupport,linkEvidence,supportObservations } from '../../../../../lib/echo/evidence';
 import { candidateRanking,saveCandidateScore,savePrioritizationSettings } from '../../../../../lib/echo/prioritization';
 import { mailEnabled } from '../../../../../lib/echo/mail';
@@ -26,6 +26,7 @@ async function read(ctx:Context,parts:string[],query:URLSearchParams) {
   if(!resource) return {workspace:{slug:ctx.workspace.slug,name:ctx.workspace.name},
     viewer:ctx.viewer&&(staff(ctx.viewer.role)?{...ctx.viewer,email:await viewerEmail(ctx)}:ctx.viewer),boards:await boards(ctx),verifiedSignup:mailEnabled(),logo:await logoAddress(ctx)};
   if(resource==='dashboard' && !id) return dashboard(ctx);
+  if(resource==='tags' && !id) return tags(ctx);
   if(resource==='boards' && id && action==='grants') return boardGrants(ctx,id);
   if(resource==='posts' && !action) {
     const staffView=query.get('staff')==='1';
@@ -78,6 +79,7 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
           if(!child) return linkEvidence(ctx,id,value);
           if(child==='capture') return captureSupport(ctx,id,value);
           break;
+        case 'edit': if(!child) return editPost(ctx,id,value); break;
         case 'triage': if(!child) return triage(ctx,id,value); break;
         case 'merge': case 'unmerge': if(!child) return merge(ctx,id,value,action==='unmerge'); break;
         case 'archive': if(!child) return archive(ctx,id,value); break;
@@ -145,7 +147,7 @@ async function handle(req:Request,params:Params,mutate:boolean) {
     // These mutations can invalidate a queued recipient while dispatch is using it.
     const boardAccessChange=resource==='boards' && id && (!action || action==='grants');
     const voteRemoval=action==='vote' && typeof body==='object' && body!==null && 'active' in body && body.active===false;
-    const postEligibilityChange=resource==='posts' && id && (voteRemoval || action==='merge' || action==='unmerge' || action==='archive');
+    const postEligibilityChange=resource==='posts' && id && (voteRemoval || action==='merge' || action==='unmerge' || action==='archive' || action==='edit');
     const preferenceChange=resource==='email-preference' && !id;
     const commentRemoval=req.method==='DELETE' && resource==='posts';
     const changesFeedbackEligibility=commentRemoval || (req.method==='POST' && parts.length<=3 && Boolean(boardAccessChange || postEligibilityChange || preferenceChange));
