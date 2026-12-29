@@ -18,7 +18,7 @@ import { logoAddress, saveCompany, saveLogo } from '../../../../../lib/echo/logo
 import { cancelInvitation, invite, pendingInvitations } from '../../../../../lib/echo/onboarding';
 import { manager,staff } from '../../../../../lib/echo/model';
 import { customerContent,deletePost,eraseCustomer } from '../../../../../lib/echo/removal';
-import { activity,archiveBoard,boardGrants,changeBoard,changeCategory,orderBoards,readNotices,unreadNotices,editMember,memberOptions,members,notices,publishRelease,releases,saveBoard,saveRelease } from '../../../../../lib/echo/workspace';
+import { activity,archiveBoard,boardGrants,changeBoard,changeCategory,deleteRelease,orderBoards,readNotices,unreadNotices,editMember,memberOptions,members,notices,publishRelease,releases,saveBoard,saveRelease } from '../../../../../lib/echo/workspace';
 
 type Params={ params:Promise<{workspace:string;resource?:string[]}> };
 async function read(ctx:Context,parts:string[],query:URLSearchParams) {
@@ -107,6 +107,7 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
   if(resource==='releases' && req.method==='POST' && !child) {
     if(!action) return saveRelease(ctx,id,value);
     if(id && action==='publication') return publishRelease(ctx,id,value);
+    if(id && action==='delete') return deleteRelease(ctx,id,value);
   }
   if(resource==='invitations' && req.method==='POST' && id && action==='cancel' && !child) return cancelInvitation(ctx,id);
   if(resource==='notices' && req.method==='POST' && id==='read' && !action) return readNotices(ctx);

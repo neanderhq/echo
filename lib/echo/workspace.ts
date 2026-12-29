@@ -309,6 +309,17 @@ export async function publishRelease(ctx:Context,id:string,value:unknown) {
   await audit(ctx,input.published?'Published release notes':'Returned release notes to draft',id);
   return {id};
 }
+/** Only a release customers cannot see. Linked posts are kept: the release holds the links. */
+export async function deleteRelease(ctx:Context,id:string,value:unknown) {
+  insist(manager(requireUser(ctx).role));
+  const input=validate(z.object({version}).strict(),value);
+  const item=await releases(ctx,id,true) as Release;
+  if(item.published_at) throw new Problem(409,'This release is published. Unpublish it before deleting it.');
+  current(item.version,input.version);
+  await ctx.db.query('DELETE FROM releases WHERE id=$1',[id]);
+  await audit(ctx,`Deleted the release “${item.title}”`,id);
+  return {deleted:true};
+}
 export async function notices(ctx:Context,id?:string) {
   const viewer=requireUser(ctx);
   // Use the same unread representative for the inbox and for Mark read.

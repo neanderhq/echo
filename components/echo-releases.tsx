@@ -6,13 +6,13 @@ import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
 import { Choice, ChoiceItem } from './echo-choice';
 import { Cell, ListCount, ListTable, MainCell, MenuCell, Row, SearchBox } from './echo-table';
-import { DropdownMenuItem } from './ui/dropdown-menu';
+import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { PageHeading } from './app-shell';
 import { SlideMark } from './motion';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { ArrowLeft, ArrowUpRight, BookOpen, EyeOff, FileText, Pencil, Plus, Rocket } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, BookOpen, EyeOff, FileText, Pencil, Plus, Rocket, Trash2 } from 'lucide-react';
 import {releaseKinds,type Post,type Release,type ReleaseKind} from '../lib/echo/model';
 import { Closing,useLeave,useOpenForm,When,Empty,Loading,Modal,NoticeBox,send,splitWords,StatusBadge,useAction,useData} from './echo-ui';
 
@@ -85,6 +85,7 @@ export function StaffReleases({base,href,revision,refresh}:{base:string;href:str
   const [editor,setEditor]=useState<Release>();
   const [creating,setCreating]=useOpenForm('new-release');
   const [publication,setPublication]=useState<Release>();
+  const [deleting,setDeleting]=useState<Release>();
   const action=useAction();
   const create=<Button onClick={()=>setCreating(true)}><Plus size={16}/> New release</Button>;
   return <><PageHeading title="Releases" description="Write and publish updates for your customers.">{Boolean(data?.length)&&create}</PageHeading>
@@ -95,14 +96,21 @@ export function StaffReleases({base,href,revision,refresh}:{base:string;href:str
     <Cell wide>{entry.published_at?<When at={entry.published_at}/>:undefined}</Cell>
     <MenuCell name={entry.title}><DropdownMenuItem onSelect={()=>setEditor(entry)}><Pencil/> Edit</DropdownMenuItem>
       {entry.published_at&&<DropdownMenuItem asChild><Link href={href+'/changelog/'+entry.id} target="_blank"><ArrowUpRight/> View on public page</Link></DropdownMenuItem>}
-      <DropdownMenuItem onSelect={()=>setPublication(entry)}>{entry.published_at?<><EyeOff/> Unpublish</>:<><Rocket/> Publish</>}</DropdownMenuItem></MenuCell>
+      <DropdownMenuItem onSelect={()=>{action.setError('');setPublication(entry);}}>{entry.published_at?<><EyeOff/> Unpublish</>:<><Rocket/> Publish</>}</DropdownMenuItem>
+      {!entry.published_at&&<><DropdownMenuSeparator/><DropdownMenuItem variant="destructive" onSelect={()=>{action.setError('');setDeleting(entry);}}><Trash2/> Delete</DropdownMenuItem></>}</MenuCell>
   </Row>)}</ListTable><div className="list-end"><ListCount total={data.length} one="release" many="releases"/></div></>}
-  {!publication&&<NoticeBox message={action.message}/>}
+  {!publication&&!deleting&&<NoticeBox message={action.message}/>}
   <Closing>{(creating||editor)&&<ReleaseEditor entry={creating?undefined:editor} base={base} href={href} close={()=>{setEditor(undefined);if(creating)setCreating(false);}} refresh={refresh}/>}</Closing>
   <Closing>{publication&&<Modal title={publication.published_at?'Unpublish release':'Publish release'} description={publication.title} close={()=>setPublication(undefined)}><div className="form-stack">
-    <p>{publication.published_at?'This entry will disappear from the public changelog. It will still be available as a draft.':'The entry will appear on the public changelog with today’s publication date.'}</p>
+    <p>{publication.published_at?'This entry will disappear from the public changelog. It stays here as a draft, which you can edit or delete.':'The entry will appear on the public changelog with today’s publication date.'}</p>
     <NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={()=>setPublication(undefined)}>Cancel</Button>
       <Button disabled={action.pending} onClick={async()=>{const result=await action.run(()=>send(base+'/releases/'+publication.id+'/publication',{version:publication.version,published:!publication.published_at}),publication.published_at?'Release returned to draft.':'Release published.');if(result){refresh();setPublication(undefined);}}}><Rocket size={16}/> {publication.published_at?'Confirm unpublish':'Publish now'}</Button></div>
+  </div></Modal>}</Closing>
+  <Closing>{deleting&&<Modal title="Delete this release?" description="It cannot be restored." close={()=>setDeleting(undefined)}><div className="form-stack">
+    <blockquote className="confirm-quote"><strong>{deleting.title}</strong></blockquote>
+    <p className="field-help">The release and its notes are deleted. {deleting.links.length>0&&'Linked feedback posts stay as they are. '}The activity log keeps the title.</p>
+    <NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={()=>setDeleting(undefined)}>Cancel</Button>
+      <Button variant="destructive" disabled={action.pending} onClick={async()=>{const result=await action.run(()=>send(base+'/releases/'+deleting.id+'/delete',{version:deleting.version}),'Release deleted.');refresh();if(result)setDeleting(undefined);}}>{action.pending?'Deleting…':'Delete release'}</Button></div>
   </div></Modal>}</Closing>
   </>;
 }

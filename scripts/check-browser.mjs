@@ -311,6 +311,22 @@ export async function checkBrowser(origin) {
     await dialog(staff).getByRole('button',{name:'Publish now'}).click();
     await expect(staff.getByText('Release published.')).toBeVisible();
     await capture(staff,'phone-releases');
+    // A published release offers no deletion. After it is unpublished it does, and the question names it.
+    const more=staff.getByRole('button',{name:'More actions for '+releaseTitle,exact:true});
+    await more.click();
+    await expect(staff.getByRole('menuitem',{name:'Unpublish',exact:true})).toBeVisible();
+    await expect(staff.getByRole('menuitem',{name:'Delete',exact:true})).toHaveCount(0);
+    await staff.getByRole('menuitem',{name:'Unpublish',exact:true}).click();
+    await dialog(staff).getByRole('button',{name:'Confirm unpublish'}).click();
+    await expect(staff.getByText('Release returned to draft.')).toBeVisible();
+    await pick(staff,releaseTitle,'Delete');
+    await expect(dialog(staff)).toContainText(releaseTitle);
+    await dialog(staff).getByRole('button',{name:'Cancel'}).click();
+    await expect(more).toBeVisible();
+    await pick(staff,releaseTitle,'Delete');
+    await dialog(staff).getByRole('button',{name:'Delete release'}).click();
+    await expect(staff.getByText('Release deleted.')).toBeVisible();
+    await expect(more).toHaveCount(0);
     console.log('PASS staff-phone');
 
     const desktopStaff=await browser.newContext({viewport:desktop});

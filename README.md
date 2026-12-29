@@ -142,7 +142,9 @@ the tab is open, for one day at most, and sends it in the `X-Echo-Embed` header.
   preserves feedback and removes it from public surfaces.
 - The roadmap shows permitted ideas in four status columns. Release drafts
   stay in the staff workspace until publication. The public changelog includes
-  public linked feedback and removes an entry when it is unpublished.
+  public linked feedback and removes an entry when it is unpublished. Managers
+  and administrators can delete a draft or an unpublished release. A published
+  one must be unpublished first. Linked feedback is kept.
 - In-app follows and assignments stay available alongside customer email.
   Public staff announcements email the verified customer author and voters.
   A public reply emails its parent comment author when eligible. When staff
