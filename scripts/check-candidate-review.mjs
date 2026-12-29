@@ -9,7 +9,7 @@ import { checkCandidateReview } from '../.neander/certify.mjs';
 import { client, demoPassword } from './check-feedback.mjs';
 
 export async function checkCandidateReviewLocally(origin) {
-  const manager = client(origin), contributor = client(origin), customer = client(origin), second = client(origin);
+  const manager = client(origin), contributor = client(origin), customer = client(origin, 'lumen', 'portal'), second = client(origin, 'lumen', 'portal');
   const outsider = client(origin, 'northstar');
   await Promise.all([
     manager.logIn('admin@lumen.example'), contributor.logIn('sam@lumen.example'),

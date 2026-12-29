@@ -4,10 +4,10 @@ import { randomUUID } from 'node:crypto';
 export const demoPassword = 'echo-fixture-password-only';
 const password = demoPassword;
 
-export function client(origin, workspace='lumen') {
+export function client(origin, workspace='lumen', surface='echo') {
   let cookie = '';
   const request = async (path='', { method='GET', value, status=200, cookieOverride, originOverride }={}) => {
-    const response=await fetch(origin+'/api/echo/'+workspace+(path?'/'+path:''),{
+    const response=await fetch(origin+'/api/'+surface+'/'+workspace+(path?'/'+path:''),{
       method,headers:{'Content-Type':'application/json',Origin:originOverride??origin,Cookie:cookieOverride??cookie},
       body:value===undefined?undefined:JSON.stringify(value),
     });

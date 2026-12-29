@@ -201,6 +201,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await admin.page.screenshot({path:resultDir+'email-triage-phone.png'});
     await triage.getByRole('button',{name:'Save triage'}).click();
     await expect(admin.page.getByText('1 feedback email queued.')).toBeVisible();
+    await expect(triage).toBeHidden();
     await expect(admin.page.getByText('Complete',{exact:true})).toBeVisible();
     await api(admin,'/posts/'+post+'/triage',{version:1,status:'complete',priority:'normal',category:null,owner:null,tags:[],notifyCustomers:true},409);
     assert.equal((await status(admin,post,'complete')).emailQueued,0);
