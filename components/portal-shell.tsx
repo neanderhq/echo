@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 import { Bell, BookOpen, ChevronDown, Compass, LogOut, MessageCircle } from 'lucide-react';
 import type { Company } from '../lib/echo/portal';
 import type { Board, Viewer, VisitorAction } from '../lib/echo/model';
+import { useCustomerLink } from './customer-link';
 import { Inbox } from './echo-inbox';
 import { firstFeedback, PostList, Roadmap } from './echo-lists';
 import { PostDetail, type Detail } from './echo-post';
@@ -32,6 +33,7 @@ export function PortalShell({ company, children }: { company: Company; children:
   const leaving = useAction();
   const state = useData<Bootstrap>(base, revision);
   const refresh = useCallback(() => setRevision(n => n + 1), []);
+  const arrival = useCustomerLink(base, company.name, refresh);
   const viewer = state?.data?.viewer ?? null;
   const portal = useMemo(() => state?.data ? {
     base, href, viewer, boards: state.data.boards, revision, refresh,
@@ -68,10 +70,11 @@ export function PortalShell({ company, children }: { company: Company; children:
       </>}</div>
     </div></header>
     <main id="main-content" tabIndex={-1} className="public-main">
-      <NoticeBox error={leaving.error} message={notice?.path === path ? notice.message : undefined} />
-      {!state ? <Loading /> : state.error ? <Empty title="This page is unavailable" description={state.error} action={<Button variant="outline" onClick={refresh}>Try again</Button>} />
+      <NoticeBox error={leaving.error || arrival.error} message={notice?.path === path ? notice.message : undefined} />
+      {!state || arrival.working ? <Loading /> : state.error ? <Empty title="This page is unavailable" description={state.error} action={<Button variant="outline" onClick={refresh}>Try again</Button>} />
         : <PortalContext.Provider value={portal}><PageEnter page={path}>{children}</PageEnter></PortalContext.Provider>}
     </main>
+    {arrival.question}
     <Closing>{asking && state?.data && <VisitorDialog base={base} company={company} email={state.data.email} action={asking.action} close={() => setAsking(undefined)} saved={finished} />}</Closing>
     <Closing>{inbox && viewer && <Inbox base={base} href={href} viewer={viewer} close={() => setInbox(false)} revision={revision} refresh={refresh} />}</Closing>
   </div>;

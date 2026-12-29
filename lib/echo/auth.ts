@@ -182,12 +182,12 @@ export function activateMembership(db: PoolClient, workspaceId: string, accountI
     [workspaceId,accountId]);
 }
 
-export async function startSession(db: PoolClient, workspaceId: string, req: Request, viewer: Viewer, extra = {}, surface: Surface = cookieName, emailOnly = false) {
+export async function startSession(db: PoolClient, workspaceId: string, req: Request, viewer: Viewer, extra = {}, surface: Surface = cookieName, emailOnly = false, signinKey: string | null = null) {
   const previous = sessionToken(req, surface);
   if (previous) await db.query('DELETE FROM sessions WHERE token_hash=$1', [previous]);
   await db.query('DELETE FROM sessions WHERE expires_at<=now()');
   const token = randomBytes(32).toString('base64url');
-  await db.query(`INSERT INTO sessions(token_hash,workspace_id,account_id,expires_at,email_only)
-    VALUES ($1,$2,$3,now()+$4::int*interval '1 day',$5)`, [sessionHash(token, surface),workspaceId,viewer.id,sessionDays[surface],emailOnly]);
+  await db.query(`INSERT INTO sessions(token_hash,workspace_id,account_id,expires_at,email_only,signin_key_id)
+    VALUES ($1,$2,$3,now()+$4::int*interval '1 day',$5,$6)`, [sessionHash(token, surface),workspaceId,viewer.id,sessionDays[surface],emailOnly,signinKey]);
   return reply(req, token, viewer, extra, surface);
 }

@@ -17,7 +17,7 @@ const inspectInput = z.object({ token: tokenInput }).strict();
 const confirmInput = z.object({ token: tokenInput, name: word('Name', 80).optional() }).strict();
 const purposes = { vote: 'add your vote', follow: 'follow this idea', post: 'share your idea', comment: 'add your comment' };
 
-async function workspaceFor(db: PoolClient, slug: string, lock = false) {
+export async function workspaceFor(db: PoolClient, slug: string, lock = false) {
   const workspace = await one<Workspace>(db, 'SELECT id,slug,name FROM workspaces WHERE slug=$1' + (lock ? ' FOR UPDATE' : ''), [slug]);
   if (!workspace) throw absent();
   return workspace;
@@ -53,10 +53,10 @@ async function openLink(db: PoolClient, workspace: Workspace, token: string, loc
  * The person behind a confirmed mailbox. An account they already use here is reused, so they keep one vote.
  * It is never marked as verified and never gains access: a visitor only takes part in public boards.
  */
-async function findVisitor(db: PoolClient, workspace: Workspace, email: string) {
-  const { rows } = await db.query<{ id: string; name: string; verified: boolean; member: boolean; active: boolean; pending: boolean }>(`
+export async function findVisitor(db: PoolClient, workspace: Workspace, email: string) {
+  const { rows } = await db.query<{ id: string; name: string; verified: boolean; member: boolean; staff: boolean; active: boolean; pending: boolean }>(`
     SELECT a.id,a.name,a.email=$2 AND a.email_verified_at IS NOT NULL AS verified,
-      m.account_id IS NOT NULL AS member,coalesce(m.active,false) AS active,coalesce(m.pending_signin,false) AS pending
+      m.account_id IS NOT NULL AS member,coalesce(m.role<>'customer',false) AS staff,coalesce(m.active,false) AS active,coalesce(m.pending_signin,false) AS pending
     FROM accounts a LEFT JOIN memberships m ON m.account_id=a.id AND m.workspace_id=$1 AND m.onboarding_replaced_at IS NULL
     WHERE (a.email=$2 AND (a.email_verified_at IS NOT NULL OR m.account_id IS NOT NULL))
       OR (m.account_id IS NOT NULL AND (a.email IN ($3,$4) OR a.email='retired:' || a.id::text || ':' || $2))
@@ -66,7 +66,7 @@ async function findVisitor(db: PoolClient, workspace: Workspace, email: string) 
   const active = members.find(row => row.active);
   // Confirming an address must not lift a suspension.
   const blocked = members.some(row => !row.active && !row.pending) || (members.length > 0 && !active);
-  return { blocked, member: active, account: rows.find(row => row.verified) };
+  return { blocked, staff: rows.some(row => row.staff), member: active, account: rows.find(row => row.verified) };
 }
 
 export async function inspectVisitorLink(slug: string, value: unknown) {

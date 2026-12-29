@@ -1,4 +1,5 @@
 import { authenticate, portalContext, portalCookie, protectedWriteContext, sameOrigin } from '../../../../../lib/echo/auth';
+import { exchangeSigninToken } from '../../../../../lib/echo/customer-signin';
 import { absent, readBody, slug, transaction, validate } from '../../../../../lib/echo/db';
 import { authorizeUpload, upload } from '../../../../../lib/echo/feedback-write';
 import { logoFile } from '../../../../../lib/echo/logo';
@@ -36,6 +37,7 @@ async function write(req: Request, { params }: Params) {
       if (req.method !== 'POST' || parts.length !== 2) throw absent();
       if (id === 'identify') return Response.json(await requestVisitorLink(workspace, body), { status: 202, headers: resultHeaders });
       if (id === 'inspect') return answer(await inspectVisitorLink(workspace, body));
+      if (id === 'token') return await exchangeSigninToken(req, workspace, body);
       if (id === 'confirm') {
         const { response, saved } = await confirmVisitor(req, workspace, body);
         deliverQueued(saved);

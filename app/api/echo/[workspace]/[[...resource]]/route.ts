@@ -1,3 +1,4 @@
+import { createCustomerSignin, customerSignin, revokeCustomerSignin } from '../../../../../lib/echo/customer-signin';
 import { after } from 'next/server';
 import { answer,problem,resultHeaders as headers } from '../../../../../lib/echo/respond';
 import { viewerEmail } from '../../../../../lib/echo/team';
@@ -45,6 +46,7 @@ async function read(ctx:Context,parts:string[],query:URLSearchParams) {
   if(resource==='notices' && !id) return notices(ctx);
   if(resource==='email-preference' && !id) return emailPreference(ctx);
   if(resource==='activity' && !id) return activity(ctx,query);
+  if(resource==='customer-signin' && !id) return customerSignin(ctx);
   if(resource==='export' && !id) {
     insist(manager(requireUser(ctx).role));
     const {posts}=await listPosts(ctx,query,'export');
@@ -78,6 +80,10 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
     }
   }
   if(resource==='logo' && !id && req.method==='POST') return saveLogo(ctx,value);
+  if(resource==='customer-signin' && req.method==='POST' && !child) {
+    if(!id) return createCustomerSignin(ctx);
+    if(action==='revoke') return revokeCustomerSignin(ctx,id);
+  }
   if(resource==='boards' && req.method==='POST' && !child) {
     if(!action) return saveBoard(ctx,id,value);
     if(id && (action==='categories'||action==='grants')) return changeBoard(ctx,id,action,value);

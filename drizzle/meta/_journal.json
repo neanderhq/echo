@@ -71,6 +71,13 @@
       "when": 1798502400000,
       "tag": "0009_visitor_confirmation",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798588800000,
+      "tag": "0010_customer_sign_in",
+      "breakpoints": true
     }
   ]
 }

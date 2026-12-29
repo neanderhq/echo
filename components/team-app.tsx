@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
-import { Activity, ArrowDownWideNarrow, ArrowUpRight, Bell, BookOpen, LayoutDashboard, LayoutGrid, MessageCircle, Users } from 'lucide-react';
+import { Activity, ArrowDownWideNarrow, ArrowUpRight, Bell, BookOpen, LayoutDashboard, LayoutGrid, MessageCircle, Share2, Users } from 'lucide-react';
 import { manager, staff, type Board, type Viewer } from '../lib/echo/model';
 import { AppShell, type Destination } from './app-shell';
 import { Dashboard } from './team-dashboard';
@@ -15,6 +15,7 @@ import { ActivityPage, BoardsSettings, PeopleSettings } from './echo-settings';
 import { Closing, Empty, NoticeBox, preload, send, useAction, useData } from './echo-ui';
 import { AppLoader, PageEnter } from './motion';
 import { ProductIcon, productName } from './shell';
+import { SharePage } from './team-share';
 import { TeamSignIn } from './team-sign-in';
 import { Button } from './ui/button';
 
@@ -31,7 +32,7 @@ function pagesFor(home: string, viewer: Viewer) {
   ];
   const manage: Destination[] = [];
   if (manager(viewer.role)) workspace.push({ label: 'Releases', href: home + '/releases', icon: BookOpen });
-  if (viewer.role === 'admin') manage.push({ label: 'Boards', href: home + '/boards', icon: LayoutGrid }, { label: 'People', href: home + '/people', icon: Users });
+  if (viewer.role === 'admin') manage.push({ label: 'Boards', href: home + '/boards', icon: LayoutGrid }, { label: 'People', href: home + '/people', icon: Users }, { label: 'Share', href: home + '/share', icon: Share2 });
   if (manager(viewer.role)) manage.push({ label: 'Activity', href: home + '/activity', icon: Activity });
   return { workspace, manage };
 }
@@ -44,7 +45,7 @@ function loadAhead(href: string) {
   const base = '/api/echo/' + slug;
   const first: Record<string, string> = {
     '': base + '/dashboard', feedback: firstFeedback(base, true), prioritization: base + '/prioritization?q=&page=1',
-    releases: base + '/releases?staff=1', people: base + '/members?q=&page=1&kind=staff', activity: base + '/activity?page=1',
+    releases: base + '/releases?staff=1', people: base + '/members?q=&page=1&kind=staff', activity: base + '/activity?page=1', share: base + '/customer-signin',
   };
   if (first[page]) preload(first[page]);
 }
@@ -125,6 +126,7 @@ export function TeamPage({ view }: { view: string[] }) {
     if (area === 'releases' && manager(viewer.role)) return <StaffReleases {...team} />;
     if (area === 'boards' && viewer.role === 'admin') return <BoardsSettings {...team} />;
     if (area === 'people' && viewer.role === 'admin') return <PeopleSettings {...team} invitationsEnabled={team.email} />;
+    if (area === 'share' && viewer.role === 'admin') return <SharePage {...team} />;
     if (area === 'activity' && manager(viewer.role)) return <ActivityPage {...team} />;
   }
   return <Empty title="This page is unavailable" description="It does not exist, or your role cannot open it."

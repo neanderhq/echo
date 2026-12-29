@@ -84,7 +84,8 @@ export async function members(ctx:Context,params:URLSearchParams) {
   const args=[ctx.workspace.id,q,kind];
   const total=await one<{total:number}>(ctx.db,'SELECT count(*)::int total '+from,args);
   const rows=(await ctx.db.query<Member>(`
-    SELECT a.id,a.name,CASE WHEN a.email LIKE 'legacy:%' THEN substring(a.email from 8) ELSE a.email END AS email,m.role,m.active,m.version,
+    SELECT a.id,a.name,CASE WHEN a.email LIKE 'legacy:%' THEN substring(a.email from 8)
+      WHEN a.email LIKE ('demo:' || m.workspace_id::text || ':%') THEN substring(a.email from length('demo:' || m.workspace_id::text || ':')+1) ELSE a.email END AS email,m.role,m.active,m.version,
       m.pending_signin AS "pendingSignIn",
       (a.email LIKE 'legacy:%') AS "legacyCustomer",
       (a.email LIKE ('demo:' || m.workspace_id::text || ':%')) AS "scopedCustomer",

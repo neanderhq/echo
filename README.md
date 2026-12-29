@@ -105,6 +105,19 @@ self-service at the homepage.
 - Administrators set the company logo under **Boards** (PNG or JPEG, up to
   200 KB). Without one the public page shows the company's initials.
 
+## Customers already signed in to your product
+
+An admin creates a secret under Share. Your server signs a short-lived token with it for a signed-in customer and
+sends them to the public page, which recognises them without an email. Share shows a complete example.
+
+- The secret is an Ed25519 private key. It is shown once; the database keeps only the public key, which cannot sign.
+- A token needs `aud`, `sub`, `email`, `email_verified`, `name`, `iat`, `exp` and `jti`. It works once and may live 10 minutes at most.
+- `sub`, your own user ID, decides who the customer is. An email finds an existing visitor only the first time, when
+  `email_verified` is true and no other customer of yours is linked to that visitor.
+- A token never signs in a team member, and never reaches a person of another workspace.
+- These customers take part in public boards. They receive email only after they confirm their address on the page.
+- Two secrets can overlap while you change them. Revoking one also ends every visit that began with it.
+
 ## Feedback workflow
 
 - The portal lists readable boards and allows searching, filters, pagination,
