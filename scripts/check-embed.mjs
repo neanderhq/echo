@@ -93,14 +93,14 @@ export async function checkEmbed(origin, latest, sql, done = name => console.log
     for (const [name, options] of [['desktop', { viewport: { width: 1280, height: 860 } }], ['phone', { viewport: { width: 375, height: 812 } }], ['dark', { viewport: { width: 1280, height: 860 }, colorScheme: 'dark' }]]) {
       const context = await browser.newContext(options), tab = await context.newPage();
       const frame = tab.frameLocator('iframe');
-      const picture = async label => { if (pictures) await tab.screenshot({ path: `${pictures}/embed-${name}-${label}.png` }); };
+      const picture = async label => { if (pictures) await tab.waitForTimeout(600).then(() => tab.screenshot({ path: `${pictures}/embed-${name}-${label}.png` })); };
       await allow(home, {}, false);
       await tab.goto(home);
       await expect(frame.getByRole('main')).toHaveCount(0);
       await allow(home);
       for (const path of ['/public', '/team']) { await tab.goto(home + path); await expect(frame.getByRole('main')).toHaveCount(0); }
       await tab.goto(home);
-      await expect(frame.getByRole('heading', { name: idea.title })).toBeVisible();
+      await expect(frame.getByRole('link', { name: 'Printable weekly overview' })).toBeVisible();
       await expect(frame.getByRole('link', { name: 'Lumen Labs feedback' })).toHaveCount(0);
       const inner = tab.frames().find(item => item.url().includes('/embed/'));
       assert(await inner.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + ' does not fit');
@@ -123,7 +123,7 @@ export async function checkEmbed(origin, latest, sql, done = name => console.log
       await expect(dialog).toHaveCount(0);
       await expect(frame.getByRole('button', { name: 'Your menu, Code Visitor' })).toBeVisible();
       await frame.getByRole('link', { name: 'Roadmap' }).click();
-      await expect(frame.getByRole('heading', { name: 'Roadmap', exact: true })).toBeVisible();
+      await expect(frame.getByRole('heading', { name: 'From idea to shipped.' })).toBeVisible();
       await tab.reload();
       await expect(frame.getByRole('button', { name: 'Your menu, Code Visitor' })).toBeVisible();
       assert.deepEqual((await context.cookies()).filter(cookie => cookie.name.startsWith('echo_')), [], 'The embed left a cookie');

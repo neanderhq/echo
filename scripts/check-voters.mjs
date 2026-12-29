@@ -71,7 +71,7 @@ export async function checkVoters(origin, latest, sql, done = name => console.lo
   assert.equal(alexJobs(), 0);
   await call(origin, `${portal}/posts/${post}/vote`, { cookie: alex, value: { active: true } });
   assert.equal((await list()).voters.find(item => item.id === alexId).added_by, null);
-  await status('in_progress');
+  await status('progress');
   assert.equal(alexJobs(), 1);
   await call(origin, `${voters}/${alexId}`, { cookie: admin, method: 'DELETE', status: 404 });
   done('a silent vote stays silent until the customer votes');

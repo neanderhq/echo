@@ -46,7 +46,7 @@ function ScoreEditor({ base, candidate, settings, close, saved }: {
   return <Modal drawer title="Edit RICE score" description={candidate.title} close={close}>
     <form className="form-stack" onSubmit={save}>
       {previous && !current && <p className="muted">This candidate was scored using earlier settings. Enter the estimates using the current units to rank it again.</p>}
-      <Label className="form-stack small wrap-anywhere">Reach ({settings.period})
+      <Label className="wrap-anywhere">Reach ({settings.period})
         <Input type="number" required min={0} max={Number.MAX_SAFE_INTEGER} step={1} value={reach} onChange={e => setReach(e.target.value)}/>
       </Label>
       <div className="form-stack small">
@@ -58,10 +58,10 @@ function ScoreEditor({ base, candidate, settings, close, saved }: {
           </SelectItem>)}</SelectContent>
         </Select>
       </div>
-      <Label className="form-stack small">Confidence (%)
+      <Label>Confidence (%)
         <Input type="number" required min={0} max={100} step="any" value={confidence} onChange={e => setConfidence(e.target.value)}/>
       </Label>
-      <Label className="form-stack small wrap-anywhere">Effort ({settings.effortUnit})
+      <Label className="wrap-anywhere">Effort ({settings.effortUnit})
         <Input type="number" required min={0} step="any" value={effort} onChange={e => setEffort(e.target.value)}/>
       </Label>
       <NoticeBox error={action.error}/>
@@ -92,8 +92,8 @@ function SettingsEditor({ base, settings, close, saved }: {
 
   return <Modal drawer title="Scoring settings" description="Scores entered under earlier settings keep their original units and stay out of the current ranking until reviewed." close={close}>
     <form className="form-stack" onSubmit={save}>
-      <Label className="form-stack small">Reach period<Input required maxLength={60} value={period} onChange={e => setPeriod(e.target.value)}/></Label>
-      <Label className="form-stack small">Effort unit<Input required maxLength={60} value={effortUnit} onChange={e => setEffortUnit(e.target.value)}/></Label>
+      <Label>Reach period<Input required maxLength={60} value={period} onChange={e => setPeriod(e.target.value)}/></Label>
+      <Label>Effort unit<Input required maxLength={60} value={effortUnit} onChange={e => setEffortUnit(e.target.value)}/></Label>
       <fieldset className="form-stack small">
         <legend className="mb-2 text-sm font-medium">Impact scale</legend>
         <div className="grid grid-cols-[5rem_minmax(0,1fr)_auto] gap-2 text-sm text-muted-foreground" aria-hidden>

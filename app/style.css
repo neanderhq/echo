@@ -274,15 +274,23 @@ dd { font-weight: 500; }
 .confirm-quote strong { font-weight: 600; }
 .confirm-quote p { margin: 0; }
 
+/* The shared entrance moves `translate`, which also centres the dialog, so it flew in from the corner. */
+@keyframes centred-dialog-in { from { opacity: 0; transform: translateY(12px) scale(.98); } }
+@keyframes centred-dialog-out { to { opacity: 0; transform: translateY(8px) scale(.98); } }
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot=dialog-content][data-motion=dialog] { animation-name: centred-dialog-in; }
+  [data-slot=dialog-content][data-motion=dialog][data-state=closed] { animation-name: centred-dialog-out; }
+}
+
 /* Longer forms, at the side over the page. The buttons stay in view while the fields scroll. */
 /* The centred dialog's offset is taken back here: the build drops `translate: none` from the shared style. */
 [data-slot=dialog-content][data-drawer].form-drawer { translate: 0 0; width: min(calc(100vw - 24px), 560px); }
 @media (max-width: 640px) { [data-slot=dialog-content][data-drawer].form-drawer { width: 100vw; } }
 .form-drawer > .dialog-head { flex: none; padding: 20px 24px; border-bottom: 1px solid var(--edge); }
 .drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px 0; }
-.drawer-body > .form-stack { min-height: 100%; align-content: start; padding-bottom: 20px; }
-.drawer-body > form { grid-auto-rows: max-content; }
-.drawer-body .form-actions:last-child { position: sticky; bottom: 0; z-index: 1; margin: 0 -24px -20px; padding: 16px 24px; border-top: 1px solid var(--edge); background: var(--card); }
+.drawer-body > .form-stack { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 20px; }
+.drawer-body > .form-stack > * { flex: none; }
+.drawer-body .form-actions:last-child { position: sticky; bottom: 0; z-index: 1; margin: auto -24px -20px; padding: 16px 24px; border-top: 1px solid var(--edge); background: var(--card); }
 @media (max-width: 767px) { .candidate-row { padding: 12px 16px; } .form-drawer > .dialog-head, .drawer-body { padding-inline: 16px; } .drawer-body .form-actions:last-child { margin-inline: -16px; padding-inline: 16px; } }
 
 /* A link or code to copy. */
