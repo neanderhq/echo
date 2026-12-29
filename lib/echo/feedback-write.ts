@@ -88,7 +88,11 @@ export async function feedbackPreference(ctx: Context,id:string,kind:'vote'|'fol
   if (kind==='follow') {
     if (input.active) await ctx.db.query('INSERT INTO follows VALUES($1,$2) ON CONFLICT DO NOTHING',[post.id,user.id]);
     else await ctx.db.query('DELETE FROM follows WHERE post_id=$1 AND account_id=$2',[post.id,user.id]);
-  } else if (await one(ctx.db,'SELECT 1 FROM posts WHERE merged_into=$1 LIMIT 1',[post.id])) {
+    return {active:input.active};
+  }
+  // The customer decided for themselves, so a vote the team added is theirs from now on.
+  await ctx.db.query('DELETE FROM customer_votes WHERE account_id=$2 AND post_id IN (SELECT id FROM posts WHERE id=$1 OR merged_into=$1)',[post.id,user.id]);
+  if (await one(ctx.db,'SELECT 1 FROM posts WHERE merged_into=$1 LIMIT 1',[post.id])) {
     await ctx.db.query(`INSERT INTO merge_ballots VALUES($1,$2,$3)
       ON CONFLICT(post_id,account_id) DO UPDATE SET voted=excluded.voted`,[post.id,user.id,input.active]);
   } else if (input.active) await ctx.db.query('INSERT INTO votes VALUES($1,$2) ON CONFLICT DO NOTHING',[post.id,user.id]);
@@ -224,6 +228,7 @@ export async function merge(ctx:Context,id:string,value:unknown,undo=false) {
   }
   if (undo && !await one(ctx.db,'SELECT 1 FROM posts WHERE merged_into=$1 LIMIT 1',[target.id])) {
     await ctx.db.query('DELETE FROM merge_ballots WHERE post_id=$1',[target.id]);
+    await ctx.db.query('DELETE FROM customer_votes c WHERE post_id=$1 AND NOT EXISTS(SELECT 1 FROM votes v WHERE v.post_id=c.post_id AND v.account_id=c.account_id)',[target.id]);
   }
   await audit(ctx,undo?'Unmerged duplicate feedback':'Merged duplicate feedback',source.id);
   return {id:target.id};

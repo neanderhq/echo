@@ -15,6 +15,7 @@ import { manager, priorities,statuses,statusNames, type Attachment, type Board, 
 import { InitialsAvatar } from './initials-avatar';
 import { Closing, api,day,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,type Saved,StatusPill,useAction,useData,useParticipation,type Identify } from './echo-ui';
 import { Vote } from './echo-lists';
+import { PostVoters } from './echo-voters';
 
 type DetailPages={discussion:Comment[];attachments:Attachment[];discussionAfter:string|null;attachmentsAfter:string|null};
 export type Detail=DetailPages&{post:Post;merged:{id:string;title:string;version:number}[];canArchive:boolean;canManage:boolean};
@@ -256,7 +257,7 @@ function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:
     </Modal>}</Closing>
   </section>;
 }
-export function PostDetail({id,staffView,base,href,boards,viewer,detail,refresh,identify,openPost}:Shared&{detail?:{data?:Detail;error?:string;retry?:()=>void};id:string;staffView:boolean;openPost:(id:string)=>void}){
+export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision,refresh,identify,openPost}:Shared&{detail?:{data?:Detail;error?:string;retry?:()=>void};id:string;staffView:boolean;openPost:(id:string)=>void}){
   const url=base+'/posts/'+id;
   const {data,error,retry}=detail??{};
   const router=useRouter();
@@ -296,6 +297,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,refresh,
           <Button variant="outline" onClick={()=>setDialog('merge')}><GitMerge size={16}/> Merge duplicate</Button></div>}
         {data.merged.length>0&&<div className="merged-list"><h3>Merged feedback</h3>{data.merged.map(m=><div className="split" key={m.id}><Link href={href+'/staff/post/'+m.id}>{m.title}</Link>{data.canManage&&!p.archived&&<Button variant="link" className="inline-action" onClick={()=>setUndo(m)} aria-label={'Unmerge '+m.title}><Undo2 size={15}/> Unmerge</Button>}</div>)}</div>}
       </section>}
+      {staffView&&viewer&&<PostVoters post={p} base={base} viewer={viewer} refresh={refresh} revision={revision}/>}
       <Attachments data={data} base={base} url={url} refresh={refresh} viewer={viewer} staffView={staffView}/>
       {!staffView&&<section className="content-panel detail-side"><h2><MessageCircle size={17}/> Feedback board</h2><p>{p.board}</p><Button asChild variant="outline"><Link href={href}>Browse feedback</Link></Button></section>}
       </aside>

@@ -82,8 +82,8 @@ export async function checkCustomerSignin(origin, sql, done = name => console.lo
   sql(`UPDATE memberships SET role='manager' WHERE account_id='${stranger.result.viewer.id}'`);
   await enter(token({ id: 'u4', email: 'alex+other@customer.example' }), { status: 403 });
   assert.equal((await me(stranger.cookie)).role, 'customer');
-  await call(origin, team + '/dashboard', { cookie: stranger.cookie, status: 401 });
-  await call(origin, team + '/dashboard', { cookie: stranger.cookie.replace('echo_visitor', 'echo_session'), status: 401 });
+  await call(origin, team + '/dashboard', { cookie: stranger.cookie, status: 403 });
+  await call(origin, team + '/dashboard', { cookie: stranger.cookie.replace('echo_visitor', 'echo_session'), status: 403 });
   sql(`UPDATE memberships SET role='customer',active=false WHERE account_id='${stranger.result.viewer.id}'`);
   await enter(token({ id: 'u4', email: 'alex+other@customer.example' }), { status: 403 });
   assert.equal(await me(stranger.cookie), null);

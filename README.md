@@ -151,6 +151,13 @@ the tab is open, for one day at most, and sends it in the `X-Echo-Embed` header.
   or confirm an opt-out from the message. Restricted board details, internal notes
   and comment text stay inside Neander Customer Feedback.
 
+### Votes the team adds
+
+From a post, a team member adds a vote for a customer by email, with an optional note. It counts once per person, is
+recorded in Activity and can be removed by the person who added it or by a manager. The customer hears nothing, now or
+later, unless the team member chooses to email them. When the customer votes or takes the vote back themselves, it is
+theirs from then on. The list of voters, and its CSV file for managers, is only in the team app.
+
 ## Feedback email operation
 
 Neander Customer Feedback writes one database queue entry per recipient and event in the same

@@ -1,4 +1,5 @@
 import { embedSites, saveEmbedSite } from '../../../../../lib/echo/embed';
+import { addVoter, removeVoter, voters } from '../../../../../lib/echo/voters';
 import { createCustomerSignin, customerSignin, revokeCustomerSignin } from '../../../../../lib/echo/customer-signin';
 import { after } from 'next/server';
 import { answer,problem,resultHeaders as headers } from '../../../../../lib/echo/respond';
@@ -33,6 +34,7 @@ async function read(ctx:Context,parts:string[],query:URLSearchParams) {
   if(resource==='prioritization' && !id) return candidateRanking(ctx,query);
   if(resource==='support-observations' && !id) return supportObservations(ctx,query);
   if(resource==='posts' && id && action==='evidence') return candidateEvidence(ctx,id);
+  if(resource==='posts' && id && action==='voters') return voters(ctx,id,query);
   if(resource==='posts' && id && action==='status-email-preview') return statusEmailPreview(ctx,id);
   if(resource==='release-options' && !id) {
     insist(manager(requireUser(ctx).role));
@@ -98,6 +100,7 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
   if(resource==='invitations' && req.method==='POST' && id && action==='cancel' && !child) return cancelInvitation(ctx,id);
   if(resource==='notices' && req.method==='POST' && id && !action) return notices(ctx,id);
   if(resource==='posts' && req.method==='DELETE' && id && action==='comments' && child) return removeComment(ctx,id,child);
+  if(resource==='posts' && req.method==='DELETE' && id && action==='voters' && child) return removeVoter(ctx,id,child);
   if(resource==='files' && req.method==='DELETE' && id && !action) return file(ctx,id,true);
   throw absent();
 }
@@ -117,6 +120,8 @@ async function handle(req:Request,params:Params,mutate:boolean) {
     }
     if(mutate&&req.method==='POST'&&parts.length===1&&parts[0]==='invitations')
       return Response.json(await invite(workspace,req,body),{headers,status:202});
+    if(mutate&&req.method==='POST'&&resource==='posts'&&id&&action==='voters'&&parts.length===3)
+      return Response.json(await addVoter(workspace,req,id,body),{headers});
     if(mutate&&req.method==='POST'&&resource==='members'&&id&&parts.length===2)
       return Response.json(await editMember(workspace,req,id,body),{headers});
     if(parts.length===1 && parts[0]==='email-delivery') {
@@ -147,7 +152,7 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       const ctx=mutate && !uploadId
         ? await protectedWriteContext(db,workspace,req,{
           changesFeedbackEligibility,
-          authorize:commentRemoval ? ctx=>insist(manager(requireUser(ctx).role)) : changesFeedbackEligibility && requiredRole ? ctx=>insist(requireUser(ctx).role===requiredRole) : undefined,
+          authorize:commentRemoval ? ctx=>insist(action==='voters' ? staff(requireUser(ctx).role) : manager(requireUser(ctx).role)) : changesFeedbackEligibility && requiredRole ? ctx=>insist(requireUser(ctx).role===requiredRole) : undefined,
         })
         : await context(db,workspace,req,mutate);
       if(uploadId) return upload(ctx,uploadId,body);

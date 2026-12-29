@@ -14,6 +14,12 @@ type Job = {
 };
 type Recipient = { email: string; title: string; audience: string; revision: number };
 
+// The team added this vote and chose not to tell the customer. A vote of their own on a merged post still counts.
+const quietVote = `(EXISTS(SELECT 1 FROM customer_votes added JOIN posts related ON related.id=added.post_id
+    WHERE added.account_id=m.account_id AND NOT added.notify AND (related.id=p.id OR related.merged_into=p.id))
+  AND NOT EXISTS(SELECT 1 FROM votes own JOIN posts related ON related.id=own.post_id
+    WHERE own.account_id=m.account_id AND (related.id=p.id OR related.merged_into=p.id)
+      AND NOT EXISTS(SELECT 1 FROM customer_votes added WHERE added.post_id=own.post_id AND added.account_id=own.account_id)))`;
 function recipientQuery(accountFilter: string) {
   return `
     SELECT m.account_id,a.email,m.feedback_email_revision AS revision,p.title,b.audience
@@ -34,9 +40,9 @@ function recipientQuery(accountFilter: string) {
       AND CASE $3
         WHEN 'reply' THEN NOT parent.internal AND parent.author_id=m.account_id
         WHEN 'status' THEN actor.role IN ('admin','manager') AND EXISTS(
-          SELECT 1 FROM (${effectiveVotes}) voters WHERE voters.account_id=m.account_id)
+          SELECT 1 FROM (${effectiveVotes}) voters WHERE voters.account_id=m.account_id) AND NOT ${quietVote}
         WHEN 'announcement' THEN actor.role<>'customer' AND (p.author_id=m.account_id OR EXISTS(
-          SELECT 1 FROM (${effectiveVotes}) voters WHERE voters.account_id=m.account_id))
+          SELECT 1 FROM (${effectiveVotes}) voters WHERE voters.account_id=m.account_id) AND NOT ${quietVote})
         ELSE false END
       ${accountFilter}`;
 }

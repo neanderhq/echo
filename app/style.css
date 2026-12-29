@@ -307,3 +307,9 @@ dd { font-weight: 500; }
   .embed-bar .header-inner { flex-wrap: nowrap; padding-inline: 8px; }
   .embed-bar .site-nav { position: static; flex: 1; width: auto; min-width: 0; box-shadow: none; }
 }
+
+.voter-list > article { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-top: 1px solid var(--edge); }
+.voter-list > article:first-child { border-top: 0; }
+.voter-list h3 { font-size: .875rem; font-weight: 500; overflow-wrap: anywhere; }
+.voter-list p, .voter-list time { color: var(--muted-foreground); font-size: .8125rem; overflow-wrap: anywhere; }
+.voter-end { display: grid; justify-items: end; gap: 4px; flex: none; }

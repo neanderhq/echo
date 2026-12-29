@@ -29,6 +29,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
     CREATE TABLE memberships (workspace_id, account_id, role, active, feedback_email_enabled, feedback_email_revision);
     CREATE TABLE votes (post_id, account_id);
     CREATE TABLE merge_ballots (post_id, account_id, voted);
+    CREATE TABLE customer_votes (post_id, account_id, notify);
     CREATE TABLE follows (post_id, account_id);
     CREATE TABLE comments (id DEFAULT (gen_random_uuid()), post_id, author_id, parent_id, body, internal, removed_at, created_at DEFAULT 7200,
       request_key, request_fingerprint);

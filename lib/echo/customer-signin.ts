@@ -72,7 +72,7 @@ async function findCustomer(db: PoolClient, workspace: Context['workspace'], cla
   return { person: found.member, link: true };
 }
 
-async function createCustomer(db: PoolClient, workspaceId: string, claims: Claims) {
+export async function createCustomer(db: PoolClient, workspaceId: string, claims: Pick<Claims, 'email' | 'name'>) {
   // The account belongs to this workspace alone. One client can never reach a person of another.
   const person = await one<Person>(db, 'INSERT INTO accounts(email,name) VALUES ($1,$2) ON CONFLICT(email) DO NOTHING RETURNING id,name',
     [demoAccountKey(workspaceId, claims.email), claims.name]);
