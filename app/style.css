@@ -309,8 +309,9 @@ dd { font-weight: 500; }
 .voter-end { display: grid; justify-items: end; gap: 4px; flex: none; }
 
 /* A short form inside a panel. */
-.panel-form { max-width: 560px; padding: 16px 24px 20px; }
-@media (max-width: 767px) { .panel-form { max-width: none; padding-inline: 16px; } }
+.panel-form { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; padding: 16px 24px 20px; }
+.panel-form > :not(label), .panel-form > label:only-of-type { grid-column: 1 / -1; }
+@media (max-width: 767px) { .panel-form { grid-template-columns: minmax(0, 1fr); padding-inline: 16px; } }
 
 /* Filters in use, under the search box. Each one can be taken off by itself. */
 .filter-chips { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 4px 0 0; list-style: none; }
@@ -333,6 +334,6 @@ dd { font-weight: 500; }
 .filter-bar > .choice-field { flex: 0 1 220px; min-width: 0; }
 .popup-company { display: flex; align-items: center; gap: 10px; font-weight: 600; overflow-wrap: anywhere; }
 .panel-count { margin-left: 6px; color: var(--muted-foreground); font-weight: 500; font-variant-numeric: tabular-nums; }
-@media (max-width: 767px) { [data-panel-head], .setting-row, .panel-form { padding-inline: 16px; } .filter-bar > .choice-field { flex: 1 1 100%; } }
+@media (max-width: 767px) { .content-panel > [data-panel-head], .setting-row { padding-inline: 16px; } .filter-bar > .choice-field { flex: 1 1 0; } }
 .dashboard-pair[data-single] { grid-template-columns: minmax(0, 1fr); }
 .dashboard-pair:first-child { margin-top: 0; }
