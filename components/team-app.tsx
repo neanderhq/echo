@@ -115,7 +115,6 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
         workspace={{ name: team.workspace, logo: team.logo }}
         groups={[{ caption: 'Workspace', items: pages.workspace }]} manage={pages.manage}
         account={{
-          page: { href: home + '/settings/profile', label: 'Your profile' },
           id: team.viewer.id, name: team.viewer.name, role: roleNames[team.viewer.role], email: team.viewer.email ?? '', signingOut: action.pending,
           signOut: async () => { if (await action.run(() => send(base + '/auth/logout'))) router.push('/'); },
         }}

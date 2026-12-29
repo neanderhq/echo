@@ -7,7 +7,7 @@ import { Choice, ChoiceGroup, ChoiceItem } from './echo-choice';
 import { PageHeading } from './app-shell';
 import Link from 'next/link';
 import { usePathname,useRouter,useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { startTransition, useOptimistic, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUpRight, Check, ChevronUp, Download, Globe, ListFilter, LockKeyhole, MessageCircle, Plus, ShieldCheck, X } from 'lucide-react';
 import { InitialsAvatar } from './initials-avatar';
 import { ListCount, SearchBox } from './echo-table';
@@ -71,7 +71,9 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
   // Filters live in the address, so Back, reload and shared links keep them.
   const initial=initialBoard?{...defaults,board:initialBoard}:defaults;
   const query=useSearchParams().toString(), path=usePathname(), router=useRouter();
-  const saved=new URLSearchParams(query);
+  // The next address counts at once, so two quick choices never undo each other.
+  const [current,setCurrent]=useOptimistic(query);
+  const saved=new URLSearchParams(current);
   const filter={...initial};
   for(const name of filterNames)filter[name]=saved.get(name)??initial[name];
   const page=Math.max(1,Number.parseInt(saved.get('page')??'')||1);
@@ -93,7 +95,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
     if(nextPage>1)address.set('page',String(nextPage));
     if(next.q!==filter.q)setAsked([...asked,next.q]);
     const to=path+(address.size?'?'+address:'');
-    if(replace)router.replace(to,{scroll:false});else router.push(to,{scroll:nextPage!==page});
+    startTransition(()=>{setCurrent(address.toString());if(replace)router.replace(to,{scroll:false});else router.push(to,{scroll:nextPage!==page});});
   }
   function search(value:string){
     setText(value);
@@ -148,7 +150,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
           <SearchBox label="Search feedback" value={text} onChange={search}/>
           <MultiSelect label="Status" all="All statuses" many="statuses" options={statuses.map(value=>({value,label:statusNames[value]}))} value={filter.status?filter.status.split(','):[]} onChange={next=>set({status:next.join(',')})}/>
           {boards.length>1&&<BoardList boards={boards} selected={filter.board} choose={choose}/>}
-          <Button variant="outline" type="button" aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}><ListFilter size={16}/> Filters{inUse>0&&<span className="filter-count">{inUse}</span>}</Button>
+          <Button variant="outline" type="button" className="filter-more" aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}><ListFilter size={16}/> Filters{inUse>0&&<span className="filter-count">{inUse}</span>}</Button>
           {filterOpen&&<div className="filter-extra">
             <Choice label="Sort" value={filter.sort} onValueChange={next=>set({sort:next})}><ChoiceItem value="trending">Trending</ChoiceItem><ChoiceItem value="top">Top voted</ChoiceItem><ChoiceItem value="newest">Newest</ChoiceItem></Choice>
             <Choice label="Category" value={filter.category} onValueChange={next=>set({category:next})}><ChoiceItem value="">All categories</ChoiceItem>{(selected?[selected]:boards).map(b=><ChoiceGroup key={b.id} label={b.name}>{b.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</ChoiceGroup>)}</Choice>

@@ -327,6 +327,14 @@ export async function checkBrowser(origin) {
     await expect(sidebar).toHaveCSS('width','256px');
     await expect(operator.getByRole('combobox',{name:'Board'})).toContainText('All boards');
     await capture(operator,'staff-desktop');
+    // Two quick choices both count, also before the first list has loaded.
+    await operator.getByRole('button',{name:'Status: All statuses'}).click();
+    await operator.getByRole('menuitemcheckbox',{name:'Planned'}).evaluate(first=>{first.click();[...document.querySelectorAll('[role=menuitemcheckbox]')].find(item=>item.textContent.includes('In progress')).click();});
+    await expect(operator.locator('[data-multi-select]')).toHaveText('2 statuses');
+    await expect(operator).toHaveURL(/status=planned(,|%2C)progress/);
+    await operator.getByRole('menuitem',{name:'Clear'}).click();
+    await operator.keyboard.press('Escape');
+    await expect(operator).not.toHaveURL(/status=/);
     await type(operator,operator.getByRole('searchbox',{name:'Search feedback'}),title);
     await operator.keyboard.press('Enter');
     await expect(operator.getByRole('link',{name:title,exact:true})).toBeVisible();

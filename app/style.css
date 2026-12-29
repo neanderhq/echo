@@ -112,8 +112,8 @@ hr { border: 0; border-top: 1px solid var(--border); }
 .post-cover { padding: 24px; }
 .post-kicker, .author-line { display: flex; gap: 10px; align-items: center; color: var(--muted-foreground); flex-wrap: wrap; font-size: .875rem; }
 .post-kicker span + span::before { content: "· "; }
-.post-title { display: flex; gap: 8px; justify-content: space-between; align-items: start; margin: 8px 0 16px; }
-.post-title h1 { overflow-wrap: anywhere; }
+.post-title { display: flex; gap: 8px; align-items: start; margin: 8px 0 16px; }
+.post-title h1 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .post-title .status-pill { flex: none; max-width: 42%; white-space: normal; }
 .author-line strong { color: var(--foreground); margin-right: 5px; }
 .post-body { margin: 16px 0 24px; }
@@ -178,8 +178,11 @@ dd { font-weight: 500; }
   .hero { padding: 0; margin-bottom: 16px; }
   .detail-grid { grid-template-columns: minmax(0,1fr); gap: 16px; }
   .section-head { padding: 16px; align-items: start; }
+  /* Search and Filters on the first line, the other filters in even fields below. */
   .filter-bar .searchbox { flex: 1 1 140px; }
-  .filter-bar:has(> .choice-field) .searchbox { flex-basis: 100%; }
+  .filter-bar:has(> .filter-more) .searchbox { order: -2; flex-basis: calc(100% - 128px); }
+  .filter-more { order: -1; }
+  .filter-bar:not(:has(> .filter-more)):has(> .choice-field) .searchbox { flex-basis: 100%; }
   .filter-extra { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .post-row { grid-template-columns: 44px minmax(0,1fr); gap: 4px 12px; padding: 12px 16px; }
   .post-status { grid-column: 2; }
@@ -405,7 +408,8 @@ dd { font-weight: 500; }
 
 /* The app's own file button. */
 .file-button { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.file-button label { position: relative; cursor: pointer; }
+.file-button label { position: relative; display: inline-flex; flex-direction: row; align-items: center; gap: 8px; cursor: pointer; }
 .file-button label[data-disabled] { opacity: .5; pointer-events: none; }
-.file-button label:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+.file-button input { border: 0; outline: 0; box-shadow: none; }
+.file-button label:has(:focus-visible) { outline: 2px solid var(--focus-soft, rgb(37 99 235 / 45%)); outline-offset: 2px; }
 .file-name { font-size: 14px; overflow-wrap: anywhere; }

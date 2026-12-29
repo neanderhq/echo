@@ -165,7 +165,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await admin.page.getByRole('option',{name:'Manager',exact:true}).click();
     await form.getByRole('button',{name:'Send invitation'}).click();
     await expect(admin.page.getByText('Invitation sent.')).toBeVisible();
-    await expect(admin.page.getByRole('region',{name:'Pending invitations'}).getByRole('cell',{name:staffEmail})).toBeVisible();
+    await expect(admin.page.getByRole('region',{name:'Pending invitations'}).getByRole('row').filter({hasText:staffEmail})).toBeVisible();
     await hold();
     const invite=await mail(staffEmail,'invited to a Neander Customer Feedback workspace',[
       'staff-invitation','Accept invitation','You’ve been invited to join Harbor Studio in Neander Customer Feedback as manager. The invitation is valid for 48 hours.',
