@@ -1,23 +1,26 @@
 import { after } from 'next/server';
+import { answer,problem,resultHeaders as headers } from '../../../../../lib/echo/respond';
+import { viewerEmail } from '../../../../../lib/echo/team';
 import { drainFeedbackEmail, emailCounts, emailPreference } from '../../../../../lib/echo/feedback-email';
 import { emailScheduleStatus,ensureEmailSchedule,publishedEmailRuntime } from '../../../../../lib/echo/email-schedule';
 import { authenticate,context,protectedWriteContext,sameOrigin } from '../../../../../lib/echo/auth';
-import { absent,insist,Problem,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
-import { boards,csvCell,detail,listPosts } from '../../../../../lib/echo/feedback-read';
+import { absent,insist,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
+import { boards,csvCell,dashboard,detail,listPosts } from '../../../../../lib/echo/feedback-read';
 import { archive,authorizeUpload,comment,createPost,feedbackPreference,file,merge,statusEmailPreview,triage,upload } from '../../../../../lib/echo/feedback-write';
 import { candidateEvidence,captureSupport,linkEvidence,supportObservations } from '../../../../../lib/echo/evidence';
 import { candidateRanking,saveCandidateScore,savePrioritizationSettings } from '../../../../../lib/echo/prioritization';
 import { mailEnabled } from '../../../../../lib/echo/mail';
 import { cancelInvitation, invite, pendingInvitations } from '../../../../../lib/echo/onboarding';
-import { manager } from '../../../../../lib/echo/model';
+import { manager,staff } from '../../../../../lib/echo/model';
 import { activity,boardGrants,changeBoard,editMember,memberOptions,members,notices,publishRelease,releases,saveBoard,saveRelease } from '../../../../../lib/echo/workspace';
 
 type Params={ params:Promise<{workspace:string;resource?:string[]}> };
-const headers={ 'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff' };
 async function read(ctx:Context,parts:string[],query:URLSearchParams) {
   const [resource,id,action]=parts;
   if(parts.length>3) throw absent();
-  if(!resource) return {workspace:{slug:ctx.workspace.slug,name:ctx.workspace.name},viewer:ctx.viewer,boards:await boards(ctx),verifiedSignup:mailEnabled()};
+  if(!resource) return {workspace:{slug:ctx.workspace.slug,name:ctx.workspace.name},
+    viewer:ctx.viewer&&(staff(ctx.viewer.role)?{...ctx.viewer,email:await viewerEmail(ctx)}:ctx.viewer),boards:await boards(ctx),verifiedSignup:mailEnabled()};
+  if(resource==='dashboard' && !id) return dashboard(ctx);
   if(resource==='boards' && id && action==='grants') return boardGrants(ctx,id);
   if(resource==='posts' && !action) {
     const staffView=query.get('staff')==='1';
@@ -137,24 +140,9 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       if(uploadId) return upload(ctx,uploadId,body);
       return mutate?write(ctx,req,parts,body):read(ctx,parts,new URL(req.url).searchParams);
     });
-    if(result && 'emailQueued' in result && 'staffEmailCapped' in result) {
-      const {staffEmailCapped,...response}=result;
-      if(Number(response.emailQueued)>0 || staffEmailCapped===true) after(async()=>{
-        if(publishedEmailRuntime()) {
-          if(!await ensureEmailSchedule()) console.error('Echo feedback email is queued while scheduling is unavailable.');
-        } else if(mailEnabled()) {
-          await drainFeedbackEmail().catch(()=>console.error('Echo could not drain preview feedback email.'));
-        }
-      });
-      return Response.json(response,{headers});
-    }
-    return result instanceof Response?result:Response.json(result,{headers});
+    return answer(result);
   } catch(error) {
-    if(error instanceof Problem) return Response.json({error:error.message},{status:error.status,headers});
-    const code=typeof error==='object' && error!==null && 'code' in error?error.code:undefined;
-    if(code==='23505') return Response.json({error:'That name or slug is already in use. Choose another.'},{status:409,headers});
-    console.error('Echo request failed',code??(error instanceof Error?error.name:'unknown'));
-    return Response.json({error:'The workspace could not complete this request. Try again.'},{status:503,headers});
+    return problem(error);
   }
 }
 export const GET=(req:Request,params:Params)=>handle(req,params,false);

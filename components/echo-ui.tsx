@@ -2,13 +2,11 @@
 import { Alert, AlertDescription } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
-import { Card } from './ui/card';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { Skeleton } from './ui/skeleton';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, Radio, X } from 'lucide-react';
-import Link from 'next/link';
-import { statusNames, type Status } from '../lib/echo/model';
+import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, X } from 'lucide-react';
+import { statusNames, type Status, type Viewer, type VisitorAction } from '../lib/echo/model';
 
 export class RequestProblem extends Error {
   constructor(public status:number,message:string){super(message);}
@@ -49,6 +47,34 @@ export function useAction(){
   };
   return {pending,error,message,run,setError};
 }
+export type Saved = { id?: string; emailQueued?: number; /** Waiting for a confirmed email address. */ sent?: boolean };
+/** Asks a visitor who they are, then finishes what they started. */
+export type Identify = (action: VisitorAction, done: (saved: Saved) => void) => void;
+const visitorRequest = ({ kind, ...input }: VisitorAction, active: boolean): [string, unknown] => {
+  if (kind === 'post') return ['/posts', input];
+  const { post, ...body } = input as Exclude<VisitorAction, { kind: 'post' }>;
+  return kind === 'comment' ? ['/posts/' + post + '/comments', { ...body, internal: false }] : ['/posts/' + post + '/' + kind, { active }];
+};
+export function saveAction(base: string, action: VisitorAction, active = true) {
+  const [path, body] = visitorRequest(action, active);
+  return send<Saved>(base + path, body);
+}
+/** Voting, following, posting and commenting. `identify` exists on the public page only. */
+export function useParticipation(base: string, viewer: Viewer | null, identify?: Identify) {
+  const action = useAction();
+  async function submit(input: VisitorAction, done: (saved: Saved) => void, active = true) {
+    if (!viewer && identify) return identify(input, done);
+    const saved = await action.run(async () => {
+      try { return await saveAction(base, input, active); }
+      catch (error) {
+        if (!identify || !(error instanceof RequestProblem) || error.status !== 401) throw error;
+        identify(input, done);
+      }
+    });
+    if (saved) done(saved);
+  }
+  return { ...action, submit };
+}
 export function NoticeBox({error,message}:{error?:string;message?:string}){
   if(!error&&!message)return null;
   return <Alert role={error?'alert':'status'} variant={error?'destructive':'default'} className={error?'notice *:data-[slot=alert-description]:text-destructive':'notice'}>
@@ -65,33 +91,6 @@ export function Empty({title,description,action}:{title:string;description?:stri
   return <div className="empty"><span className="empty-mark" aria-hidden>◇</span><h2>{title}</h2>{description&&<p>{description}</p>}{action}</div>;
 }
 export const authTagline='Give customer feedback a home.';
-export function EchoMark({auth=false}:{auth?:boolean}){
-  return <span data-ui="brand-mark" className="brand-mark" aria-hidden><Radio size={auth?24:16}/></span>;
-}
-export function AuthBrand({href}:{href?:string}){
-  const content=<><EchoMark auth/><span data-ui="brand-name">Neander Customer Feedback</span></>;
-  return href?<Link className="auth-brand" href={href} aria-label="Neander Customer Feedback home">{content}</Link>:<div className="auth-brand">{content}</div>;
-}
-/** Sign-in, sign-up and reset: a full-screen dialog in the shared auth layout (brand, card, tagline). */
-export function AuthDialog({title,description,children,close}:{title:string;description:string;children:ReactNode;close:()=>void}){
-  const origin=useRef<HTMLElement|null>(null);
-  return <Dialog open onOpenChange={open=>{if(!open)close();}}>
-    <DialogContent showCloseButton={false} className="auth-dialog"
-      onOpenAutoFocus={()=>{if(document.activeElement instanceof HTMLElement)origin.current=document.activeElement;}}
-      onCloseAutoFocus={e=>{e.preventDefault();if(origin.current?.isConnected)origin.current.focus();}}>
-      <DialogClose asChild><Button className="auth-close" variant="ghost" size="icon" aria-label="Close dialog"><X/></Button></DialogClose>
-      <div className="auth-column">
-        <AuthBrand/>
-        <Card className="setup-card">
-          <DialogHeader className="auth-head"><DialogTitle asChild><h1>{title}</h1></DialogTitle>
-            <DialogDescription>{description}</DialogDescription></DialogHeader>
-          {children}
-        </Card>
-        <p className="auth-footer">{authTagline}</p>
-      </div>
-    </DialogContent>
-  </Dialog>;
-}
 export function Modal({title,description,children,close}:{title:string;description?:string;children:ReactNode;close:()=>void}){
   const origin=useRef<HTMLElement|null>(null);
   return <Dialog open onOpenChange={open=>{if(!open)close();}}>
@@ -108,8 +107,9 @@ export function Modal({title,description,children,close}:{title:string;descripti
     </DialogContent>
   </Dialog>;
 }
+const statusTones: Record<Status, string> = { open: '', review: 'warning', planned: 'info', progress: 'info', complete: 'success', closed: '' };
 export function StatusPill({status,variant='secondary'}:{status:Status;variant?:'secondary'|'outline'}){
-  return <Badge variant={variant} className={'status-pill status-'+status}>
+  return <Badge variant={variant} data-status-badge={statusTones[status]} className={'status-pill status-'+status}>
     {statusNames[status]}
   </Badge>;
 }
@@ -125,5 +125,4 @@ export function PageNav({page,total,size,change}:{page:number;total:number;size:
 export function day(value:string){
   return new Intl.DateTimeFormat('en',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).format(new Date(value));
 }
-export function initials(name:string){return name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();}
 export function splitWords(text:string){return text.split(',').map(x=>x.trim()).filter(Boolean);}

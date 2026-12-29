@@ -1,0 +1,99 @@
+'use client';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { Bell, BookOpen, ChevronDown, Compass, LogOut, MessageCircle } from 'lucide-react';
+import type { Company } from '../lib/echo/portal';
+import type { Board, Viewer, VisitorAction } from '../lib/echo/model';
+import { Inbox } from './echo-inbox';
+import { PostList, Roadmap } from './echo-lists';
+import { PostDetail, type Detail } from './echo-post';
+import { PublicReleases } from './echo-releases';
+import { Empty, Loading, NoticeBox, send, useAction, useData, type Identify, type Saved } from './echo-ui';
+import { avatarInitials, InitialsAvatar } from './initials-avatar';
+import { PageEnter } from './motion';
+import { Button } from './ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
+import { VisitorDialog } from './visitor-dialog';
+
+type Bootstrap = { workspace: Company; viewer: Viewer | null; boards: Board[]; email: boolean };
+type Portal = { base: string; href: string; viewer: Viewer | null; boards: Board[]; revision: number; refresh: () => void; identify: Identify; openAccount: () => void };
+const PortalContext = createContext<Portal | null>(null);
+
+/** The company's public page. It carries their name and nothing of the team app. */
+export function PortalShell({ company, children }: { company: Company; children: ReactNode }) {
+  const base = '/api/portal/' + company.slug, href = '/w/' + company.slug;
+  const path = usePathname();
+  const [revision, setRevision] = useState(0);
+  const [asking, setAsking] = useState<{ action?: VisitorAction; done?: (saved: Saved) => void }>();
+  const [inbox, setInbox] = useState(false);
+  const leaving = useAction();
+  const state = useData<Bootstrap>(base, revision);
+  const refresh = useCallback(() => setRevision(n => n + 1), []);
+  const viewer = state?.data?.viewer ?? null;
+  const portal = useMemo(() => state?.data ? {
+    base, href, viewer, boards: state.data.boards, revision, refresh,
+    identify: (action: VisitorAction, done: (saved: Saved) => void) => setAsking({ action, done }),
+    openAccount: () => setAsking({}),
+  } : null, [base, href, viewer, state, revision, refresh]);
+  const tabs = [
+    { name: 'Feedback', to: href, active: path === href || path.startsWith(href + '/post/') || path.startsWith(href + '/board/'), icon: MessageCircle },
+    { name: 'Roadmap', to: href + '/roadmap', active: path === href + '/roadmap', icon: Compass },
+    { name: 'Changelog', to: href + '/changelog', active: path.startsWith(href + '/changelog'), icon: BookOpen },
+  ];
+  return <div className="echo-app">
+    <a className="skip-link" href="#main-content">Skip to content</a>
+    <header className="site-header"><div className="header-inner">
+      <Link className="company" href={href} aria-label={company.name + ' feedback'}>
+        <span className="company-mark" aria-hidden="true">{avatarInitials(company.name)}</span><strong>{company.name}</strong>
+      </Link>
+      <nav className="site-nav" aria-label="Main navigation">{tabs.map(tab => <Link href={tab.to} key={tab.name} aria-current={tab.active ? 'page' : undefined}><tab.icon size={16} />{tab.name}</Link>)}</nav>
+      <div className="account-actions">{viewer && <>
+        <Button variant="ghost" size="icon" type="button" onClick={() => setInbox(true)} aria-label="Notifications"><Bell size={18} /></Button>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild><button type="button" className="visitor-menu" aria-label={'Your menu, ' + viewer.name}>
+            <InitialsAvatar id={viewer.id} name={viewer.name} size="small" /><ChevronDown aria-hidden size={16} /></button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuLabel className="max-w-64 break-words">{viewer.name}</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem disabled={leaving.pending} onSelect={async () => { if (await leaving.run(() => send(base + '/auth/logout'))) refresh(); }}>
+              <LogOut size={16} />Forget me on this browser</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </>}</div>
+    </div></header>
+    <main id="main-content" tabIndex={-1} className="public-main">
+      <NoticeBox error={leaving.error} />
+      {!state ? <Loading /> : state.error ? <Empty title="This page is unavailable" description={state.error} action={<Button variant="outline" onClick={refresh}>Try again</Button>} />
+        : <PortalContext.Provider value={portal}><PageEnter page={path}>{children}</PageEnter></PortalContext.Provider>}
+    </main>
+    {asking && state?.data && <VisitorDialog base={base} company={company} email={state.data.email} action={asking.action} close={() => setAsking(undefined)}
+      saved={result => { setAsking(undefined); refresh(); asking.done?.(result); }} />}
+    {inbox && viewer && <Inbox base={base} href={href} viewer={viewer} close={() => setInbox(false)} revision={revision} refresh={refresh} />}
+  </div>;
+}
+
+function PortalPost({ id, portal }: { id: string; portal: Portal }) {
+  const router = useRouter();
+  const detail = useData<Detail>(portal.base + '/posts/' + id, portal.revision);
+  return <PostDetail {...portal} detail={detail} id={id} staffView={false} openPost={next => router.push(portal.href + '/post/' + next)} />;
+}
+
+export function PortalPage({ view }: { view: string[] }) {
+  const portal = useContext(PortalContext);
+  const router = useRouter();
+  if (!portal) return null;
+  const { href, boards } = portal;
+  const [area, id] = view;
+  const board = area === 'board' ? boards.find(item => item.slug === id) : undefined;
+  if (!area || board) return <PostList key={board?.id ?? 'all'} {...portal} initialBoard={board?.id} staffView={false}
+    openPost={next => router.push(href + '/post/' + next)}
+    navigateBoard={next => { const chosen = boards.find(item => item.id === next); router.push(chosen ? href + '/board/' + chosen.slug : href); }} />;
+  if (area === 'post' && id) return <PortalPost key={id} id={id} portal={portal} />;
+  if (area === 'roadmap' && !id) return <Roadmap {...portal} />;
+  if (area === 'changelog') return <PublicReleases key={id ?? 'changelog'} {...portal} id={id} />;
+  const back = <Button asChild variant="outline"><Link href={href}>See all feedback</Link></Button>;
+  if (area === 'board' && !portal.viewer) return <Empty title="This board is not public" description="If the team invited you to it, continue with the password you chose."
+    action={<div className="inline justify-center"><Button onClick={portal.openAccount}>Continue with a password</Button>{back}</div>} />;
+  return <Empty title="Page unavailable" action={back} />;
+}

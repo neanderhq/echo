@@ -9,6 +9,9 @@ export const statusNames: Record<Status, string> = {
 export const pageSize = 12;
 export const roadmapStatuses = ['review', 'planned', 'progress', 'complete'] as const;
 
+export const feedbackViews = ['new', 'reply', 'active'] as const;
+
+export type FeedbackView = typeof feedbackViews[number];
 export type Status = typeof statuses[number];
 export type Audience = typeof audiences[number];
 export type Role = typeof roles[number];
@@ -16,7 +19,12 @@ export type StatusEmailOutcome = 'ineligible' | 'queued' | 'partial' | 'failed';
 export const raisesRole = (current:Role, next:Role) => roles.indexOf(next)<roles.indexOf(current);
 export type Priority = typeof priorities[number];
 export type ReleaseKind = typeof releaseKinds[number];
-export type Viewer = { id: string; name: string; role: Role };
+export type Viewer = { id: string; name: string; role: Role; email?: string };
+/** What someone on the public page wants to do. It is kept while they confirm who they are. */
+export type VisitorAction =
+  | { kind: 'vote' | 'follow'; post: string }
+  | { kind: 'post'; board: string; title: string; body: string; category: string | null; key: string }
+  | { kind: 'comment'; post: string; body: string; parent: string | null; key: string };
 export type Category = { id: string; name: string };
 export type Board = {
   id: string; slug: string; name: string; description: string; audience: Audience;
@@ -29,6 +37,7 @@ export type Post = {
   version: number; archived?: boolean; owner_id?: string | null; owner?: string | null;
   priority?: Priority; tags?: string[];
 };
+export type PostPage = { posts: Post[]; total: number; page: number; pageSize: number };
 export type RoadmapCard = Pick<Post, 'id' | 'title' | 'board' | 'status' | 'votes' | 'voted'>;
 export type RoadmapPage = {
   posts: RoadmapCard[]; total: number; page: number; pageSize: number;

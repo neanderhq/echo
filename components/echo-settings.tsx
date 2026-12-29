@@ -6,12 +6,14 @@ import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
 import { Checkbox } from './ui/checkbox';
 import { Choice, ChoiceItem } from './echo-choice';
+import { PageHeading } from './app-shell';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
-import { Plus, Search, Shield, Users } from 'lucide-react';
+import { Plus, Search, Shield } from 'lucide-react';
 import { audiences, roles, raisesRole, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
+import { InitialsAvatar } from './initials-avatar';
 import { InviteTeammate, PendingInvitations } from './echo-invitations';
-import { day,Empty,initials,Loading,Modal,NoticeBox,PageNav,RequestProblem,send,useAction,useData } from './echo-ui';
+import { day,Empty,Loading,Modal,NoticeBox,PageNav,RequestProblem,send,useAction,useData } from './echo-ui';
 
 type MemberList={members:Member[];total:number;page:number;pageSize:number};
 const audienceNames:Record<Audience,string>={public:'Public',staff:'Staff only',custom:'By invitation'};
@@ -35,7 +37,7 @@ function BoardEditor({board,base,close,refresh}:{board?:Board;base:string;close:
       <Label>Board slug<Input required pattern={"[a-z0-9][a-z0-9\\-]{1,45}"} maxLength={46} value={slug} onChange={e=>setSlug(e.target.value)}/></Label>
       <Label>Description<Textarea maxLength={500} rows={3} value={description} onChange={e=>setDescription(e.target.value)}/></Label>
       <Choice label="Audience" value={audience} onValueChange={next=>setAudience(next as Audience)}>{audiences.map(a=><ChoiceItem key={a} value={a}>{audienceNames[a]}</ChoiceItem>)}</Choice>
-      <p className="field-help">{audience==='public'?'Anyone can read the board. An account is required to contribute.':audience==='staff'?'Workspace staff can read and contribute.':'Staff and individually granted workspace accounts can read and contribute.'}</p>
+      <p className="field-help">{audience==='public'?'Anyone can read the board. People confirm their email when they first take part.':audience==='staff'?'Workspace staff can read and contribute.':'Staff and individually granted workspace accounts can read and contribute.'}</p>
       <NoticeBox error={action.error}/>
       <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending}>Save board</Button></div>
     </form>
@@ -88,7 +90,7 @@ function ShareBoard({href,close}:{href:string;close:()=>void}){
     <div className="form-stack">
       <Label>Board link<Input type="url" value={url} readOnly onFocus={e=>e.target.select()}/></Label>
       <NoticeBox error={action.error} message={action.message}/>
-      <div className="form-actions"><Button asChild variant="outline"><Link href={href}>Open board</Link></Button>
+      <div className="form-actions"><Button asChild variant="outline"><Link href={href} target="_blank">Open board</Link></Button>
         <Button onClick={()=>void action.run(async()=>{
           if(!navigator.clipboard)throw new Error('Select the link to copy it.');
           await navigator.clipboard.writeText(url);
@@ -102,8 +104,8 @@ export function BoardsSettings({base,href,boards,revision,refresh}:{base:string;
   const [mode,setMode]=useState<{kind:'new'|'edit'|'categories'|'grants'|'share';id?:string}>();
   const board=boards.find(b=>b.id===mode?.id);
   const close=()=>setMode(undefined);
-  return <section className="content-panel">
-    <header className="section-head"><div><h1>Boards</h1><p>Manage where feedback goes and who can see it.</p></div><Button onClick={()=>setMode({kind:'new'})}><Plus size={18}/> New board</Button></header>
+  return <><PageHeading title="Boards" description="Manage where feedback goes and who can see it."><Button onClick={()=>setMode({kind:'new'})}><Plus size={16}/> New board</Button></PageHeading>
+    <section className="content-panel">
     {boards.length?<div className="settings-list">{boards.map(b=><article className="setting-row" key={b.id}>
       <div className="setting-icon"><Shield size={20}/></div><div className="grow"><h2>{b.name}</h2><p>{b.description||'No description'} · {b.total} posts</p><Badge variant="secondary">{audienceNames[b.audience]}</Badge></div>
       <div className="inline"><Button variant="outline" onClick={()=>setMode({kind:'edit',id:b.id})} aria-label={'Edit '+b.name}>Edit</Button>
@@ -111,11 +113,12 @@ export function BoardsSettings({base,href,boards,revision,refresh}:{base:string;
        <Button variant="outline" onClick={()=>setMode({kind:'categories',id:b.id})} aria-label={'Categories for '+b.name}>Categories</Button>
        {b.audience==='custom'&&<Button variant="outline" onClick={()=>setMode({kind:'grants',id:b.id})} aria-label={'Access for '+b.name}>Access</Button>}</div>
     </article>)}</div>:<Empty title="No boards yet" description="Create a board to start receiving feedback."/>}
+    </section>
     {(mode?.kind==='new'||mode?.kind==='edit'&&board)&&<BoardEditor board={board} base={base} close={close} refresh={refresh}/>}
     {mode?.kind==='categories'&&board&&<Categories board={board} base={base} close={close} refresh={refresh}/>}
     {mode?.kind==='share'&&board&&<ShareBoard href={href+'/board/'+board.slug} close={close}/>}
     {mode?.kind==='grants'&&board&&<Grants board={board} base={base} revision={revision} close={close} refresh={refresh}/>}
-  </section>;
+  </>;
 }
 function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>void;close:()=>void}){
   const [role,setRole]=useState<Role>(m.role);
@@ -169,30 +172,31 @@ export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:
   const [inviting,setInviting]=useState(false);
   const [inviteSent,setInviteSent]=useState(false);
   const {data,error}=useData<MemberList>(base+'/members?'+new URLSearchParams({q,page:String(page),kind}),revision)??{};
-  return <section className="content-panel"><header className="section-head"><div><h1>People</h1><p>Review members and manage workspace access.</p></div>{invitationsEnabled?<Button onClick={()=>{setInviteSent(false);setInviting(true);}}><Plus size={17}/> Invite teammate</Button>:
-    <span className="setting-icon"><Users size={20}/></span>}</header>
+  return <><PageHeading title="People" description="Review members and manage workspace access.">{invitationsEnabled&&<Button onClick={()=>{setInviteSent(false);setInviting(true);}}><Plus size={16}/> Invite teammate</Button>}</PageHeading>
+    <section className="content-panel">
     <form className="filter-bar" onSubmit={e=>{e.preventDefault();setQ(draft);setPage(1);}}>
       <Label className="searchbox"><Search size={16}/><span className="sr-only">Search people</span><Input type="search" value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Name or email" maxLength={100}/></Label>
       <Choice label="Group" value={kind} onValueChange={next=>{setKind(next);setPage(1);}}><ChoiceItem value="staff">Staff</ChoiceItem><ChoiceItem value="customer">Customers</ChoiceItem><ChoiceItem value="all">Everyone</ChoiceItem></Choice><Button variant="outline">Search</Button>
     </form>
     {error?<NoticeBox error={error}/>:!data?<Loading/>:<>
      <p className="result-meta" aria-live="polite">{data.total} {data.total===1?'member':'members'}</p>
-     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><span className="avatar" aria-hidden>{initials(m.name)}</span><div className="grow"><h2>{m.name}</h2><p>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:m.pendingSignIn?'Pending sign-in':'Inactive'}</Badge>
+     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><InitialsAvatar id={m.id} name={m.name}/><div className="grow"><h2>{m.name}</h2><p>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:m.pendingSignIn?'Pending sign-in':'Inactive'}</Badge>
       <Button variant="outline" aria-label={'Edit '+m.name} onClick={()=>setSelected(m)}>Edit</Button></article>)}</div>:<Empty title="No matching members"/>}
      <PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage}/>
     </>}
     <NoticeBox message={inviteSent?'Invitation sent.':undefined}/>
     {invitationsEnabled&&<PendingInvitations base={base} revision={revision} refresh={refresh}/>}
+    </section>
     {inviting&&<InviteTeammate base={base} close={()=>setInviting(false)} sent={()=>{setInviting(false);setInviteSent(true);refresh();}}/>}
     {selected&&<MemberEditor m={selected} base={base} refresh={refresh} close={()=>setSelected(undefined)}/>}
-  </section>;
+  </>;
 }
 export function ActivityPage({base,revision}:{base:string;revision:number}){
   const [page,setPage]=useState(1);
   const {data,error}=useData<{activity:Activity[];total:number;page:number;pageSize:number}>(base+'/activity?page='+page,revision)??{};
-  return <section className="content-panel"><header className="section-head"><div><h1>Activity</h1><p>Changes made by the product team.</p></div></header>
-  {error?<NoticeBox error={error}/>:!data?<Loading/>:data.activity.length?<><div className="settings-list">{data.activity.map(entry=><article className="setting-row" key={entry.id}><span className="avatar" aria-hidden>{initials(entry.actor)}</span>
+  return <><PageHeading title="Activity" description="Changes made by the product team."/><section className="content-panel">
+  {error?<NoticeBox error={error}/>:!data?<Loading/>:data.activity.length?<><div className="settings-list">{data.activity.map(entry=><article className="setting-row" key={entry.id}><InitialsAvatar name={entry.actor}/>
    <div className="grow"><h2>{entry.action}</h2><p>{entry.actor}</p></div><time dateTime={entry.at}>{day(entry.at)}</time></article>)}</div>
-   <PageNav page={page} size={data.pageSize} total={data.total} change={setPage}/></>:<Empty title="No staff activity yet"/>}
-  </section>;
+   <PageNav page={page} size={data.pageSize} total={data.total} change={setPage}/></>:<Empty title="No team activity yet"/>}
+  </section></>;
 }

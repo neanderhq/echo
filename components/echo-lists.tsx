@@ -4,15 +4,18 @@ import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
 import { Choice, ChoiceGroup, ChoiceItem } from './echo-choice';
+import { PageHeading } from './app-shell';
 import Link from 'next/link';
+import { usePathname,useRouter,useSearchParams } from 'next/navigation';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUpRight, Check, ChevronUp, Download, Filter, Globe, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck } from 'lucide-react';
-import { roadmapStatuses,statuses,statusNames, type Board, type Post, type RoadmapPage, type Viewer } from '../lib/echo/model';
-import { day,Empty,Loading,Modal,NoticeBox,PageNav,send,StatusPill,useAction,useData } from './echo-ui';
+import { feedbackViews,manager,roadmapStatuses,statuses,statusNames, type Board, type Post, type PostPage, type RoadmapPage, type Viewer } from '../lib/echo/model';
+import { day,Empty,Loading,Modal,NoticeBox,PageNav,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
 
-type Filters={q:string;board:string;category:string;status:string;sort:string;archived:string};
-const defaults:Filters={q:'',board:'',category:'',status:'',sort:'trending',archived:'0'};
-type List={posts:Post[];total:number;page:number;pageSize:number};
+type Filters={q:string;board:string;category:string;status:string;sort:string;archived:string;show:string};
+const defaults:Filters={q:'',board:'',category:'',status:'',sort:'trending',archived:'0',show:''};
+const filterNames=Object.keys(defaults) as (keyof Filters)[];
+const viewNames={new:'New this week',reply:'Needs a reply',active:'Open ideas'};
 
 function boardIcon(board:Board){return board.audience==='public'?<Globe size={15}/>:board.audience==='staff'?<LockKeyhole size={15}/>:<ShieldCheck size={15}/>;}
 export function BoardList({boards,selected,choose}:{boards:Board[];selected:string;choose:(id:string)=>void}){
@@ -23,19 +26,18 @@ export function BoardList({boards,selected,choose}:{boards:Board[];selected:stri
       {boardIcon(b)}<span>{b.name}</span><small>{b.total}</small></Button>)}
   </nav>;
 }
-export function CreatePost({base,href,boards,board,close,refresh,onOpen}:{base:string;href:string;boards:Board[];board:string;close:()=>void;refresh:()=>void;onOpen:(id:string)=>void}){
+export function CreatePost({base,href,boards,board,viewer,identify,close,refresh,onOpen}:{viewer:Viewer|null;identify?:Identify;base:string;href:string;boards:Board[];board:string;close:()=>void;refresh:()=>void;onOpen:(id:string)=>void}){
   const [selected,setSelected]=useState(board||boards.find(b=>b.audience==='public')?.id||boards[0]?.id||'');
   const [title,setTitle]=useState('');
   const [body,setBody]=useState('');
   const [category,setCategory]=useState('');
   const [key]=useState(()=>crypto.randomUUID());
   const current=boards.find(b=>b.id===selected);
-  const suggestions=useData<List>(title.trim().length>=4 && selected?base+'/posts?'+new URLSearchParams({q:title.trim().slice(0,100), board:selected}):null);
-  const action=useAction();
-  async function submit(event:FormEvent){
+  const suggestions=useData<PostPage>(title.trim().length>=4 && selected?base+'/posts?'+new URLSearchParams({q:title.trim().slice(0,100), board:selected}):null);
+  const action=useParticipation(base,viewer,identify);
+  function submit(event:FormEvent){
     event.preventDefault();
-    const result=await action.run(()=>send<{id:string}>(base+'/posts',{board:selected,title,body,category:category||null,key}));
-    if(result){refresh();close();onOpen(result.id);}
+    void action.submit({kind:'post',board:selected,title,body,category:category||null,key},saved=>{refresh();close();if(saved.id)onOpen(saved.id);});
   }
   return <Modal title="Share feedback" description="Tell us what you want to do and what’s getting in the way." close={close}>
     <form className="form-stack" onSubmit={submit}>
@@ -51,48 +53,61 @@ export function CreatePost({base,href,boards,board,close,refresh,onOpen}:{base:s
     </form>
   </Modal>;
 }
-export function Vote({post,base,viewer,signIn,refresh}:{post:Pick<Post,'id'|'title'|'votes'|'voted'>;base:string;viewer:Viewer|null;signIn:()=>void;refresh:()=>void}){
-  const action=useAction();
+export function Vote({post,base,viewer,identify,refresh}:{post:Pick<Post,'id'|'title'|'votes'|'voted'>;base:string;viewer:Viewer|null;identify?:Identify;refresh:()=>void}){
+  const action=useParticipation(base,viewer,identify);
   return <div className="vote-wrap"><Button variant="outline" className={`vote ${post.voted?'voted':''}`} type="button" disabled={action.pending}
     aria-pressed={post.voted} aria-label={`${post.voted?'Remove vote':'Vote'} for ${post.title}, ${post.votes} votes`}
-    onClick={async()=>{if(!viewer){signIn();return;}const result=await action.run(()=>send(base+'/posts/'+post.id+'/vote',{active:!post.voted}));if(result)refresh();}}>
+    onClick={()=>void action.submit({kind:'vote',post:post.id},refresh,!post.voted)}>
     {post.voted?<Check aria-hidden size={17}/>:<ChevronUp aria-hidden size={17}/>}<span>{post.votes}</span></Button>
     {action.error&&<span className="vote-error" role="alert">{action.error}</span>}</div>;
 }
-export function PostList({base,href,boards,viewer,staffView,revision,refresh,signIn,openPost,initialBoard,navigateBoard}:{
- base:string;href:string;boards:Board[];viewer:Viewer|null;staffView:boolean;revision:number;refresh:()=>void;signIn:()=>void;openPost:(id:string,staffView?:boolean)=>void;initialBoard?:string;navigateBoard?:(id:string)=>void;
+export function PostList({base,href,boards,viewer,staffView,revision,refresh,identify,openPost,initialBoard,navigateBoard}:{
+ base:string;href:string;boards:Board[];viewer:Viewer|null;staffView:boolean;revision:number;refresh:()=>void;identify?:Identify;openPost:(id:string)=>void;initialBoard?:string;navigateBoard?:(id:string)=>void;
 }){
+  // Filters live in the address, so Back, reload and shared links keep them.
   const initial=initialBoard?{...defaults,board:initialBoard}:defaults;
-  const [draft,setDraft]=useState<Filters>(initial);
-  const [filter,setFilter]=useState<Filters>(initial);
-  const [page,setPage]=useState(1);
+  const query=useSearchParams().toString(), path=usePathname(), router=useRouter();
+  const saved=new URLSearchParams(query);
+  const filter={...initial};
+  for(const name of filterNames)filter[name]=saved.get(name)??initial[name];
+  const page=Math.max(1,Number.parseInt(saved.get('page')??'')||1);
+  const [draft,setDraft]=useState<Filters>(filter);
+  const [seen,setSeen]=useState(query);
+  if(seen!==query){setSeen(query);setDraft(filter);}
+  function show(next:Filters,nextPage=1){
+    const address=new URLSearchParams();
+    for(const name of filterNames)if(next[name]!==initial[name])address.set(name,next[name]);
+    if(nextPage>1)address.set('page',String(nextPage));
+    router.push(path+(address.size?'?'+address:''),{scroll:nextPage!==page});
+  }
   const [creating,setCreating]=useState(false);
-  const [filterOpen,setFilterOpen]=useState(false);
+  const [filterOpen,setFilterOpen]=useState(Boolean(filter.show||filter.status||filter.category));
   const [retry,setRetry]=useState(0);
   const params=new URLSearchParams({sort:filter.sort,archived:filter.archived,page:String(page)});
-  for(const key of ['q','board','status','category'] as const)if(filter[key])params.set(key,filter[key]);
+  for(const key of ['q','board','status','category','show'] as const)if(filter[key])params.set(key,filter[key]);
   if(staffView)params.set('staff','1');
-  const {data,error}=useData<List>(base+'/posts?'+params,revision+retry)??{};
+  const {data,error}=useData<PostPage>(base+'/posts?'+params,revision+retry)??{};
   const selected=boards.find(b=>b.id===filter.board);
-  const narrowed=Boolean(filter.q.trim() || filter.status || filter.category || filter.archived==='1' || page>1);
+  const narrowed=Boolean(filter.q.trim() || filter.status || filter.category || filter.archived==='1' || filter.show || page>1);
   const emptyDescription=staffView
     ? 'Customer requests will appear here as they arrive.'
     : selected ? 'Use New post to share the first request on this board.' : 'Use New post to share the first request.';
   const board=boards.find(b=>b.id===draft.board);
-  function choose(id:string){if(navigateBoard){navigateBoard(id);return;}const next={...draft,board:id,category:''};setDraft(next);setFilter(next);setPage(1);}
-  function apply(event:FormEvent){event.preventDefault();setFilter(draft);setPage(1);}
-  function clear(){setDraft(initial);setFilter(initial);setPage(1);}
+  function choose(id:string){if(navigateBoard){navigateBoard(id);return;}const next={...draft,board:id,category:''};show(next);}
+  function apply(event:FormEvent){event.preventDefault();show(draft);}
+  function clear(){setDraft(initial);show(initial);}
   const csv=new URLSearchParams(params);csv.delete('staff');csv.delete('page');
+  const create=<Button disabled={!boards.length} onClick={()=>setCreating(true)}><Plus size={16}/> New post</Button>;
   return <>
-    {!staffView&&<section className="hero"><div className="hero-content">
-      <p className="eyebrow">Feedback hub</p><h1>Help shape what’s next.</h1><p>Share an idea, vote for what matters, and see what we’re building.</p>
+    {staffView?<PageHeading title="Feedback" description="Review and organize what customers are asking for.">
+      {manager(viewer?.role)&&<Button asChild variant="outline"><a href={base+'/export?'+csv}><Download size={16}/> CSV</a></Button>}{create}
+    </PageHeading>:<section className="hero"><div className="hero-content">
+      <h1>Help shape what’s next.</h1><p>Share an idea, vote for what matters, and see what we’re building.</p>
       </div></section>}
     <div className={staffView?'workspace-list':'board-layout'}>
       <BoardList boards={boards} selected={filter.board} choose={choose}/>
       <section className="content-panel">
-        <header className="section-head"><div>{staffView?<h1>Feedback inbox</h1>:<h2>{selected?.name??'All feedback'}</h2>}<p>{staffView?'Review and organize what customers are asking for.':selected?.description??'Explore ideas from the community.'}</p></div>
-          <div className="inline">{staffView&&['admin','manager'].includes(viewer?.role??'')&&<Button asChild variant="outline"><a href={base+'/export?'+csv}><Download size={16}/> CSV</a></Button>}
-            <Button disabled={!boards.length} onClick={()=>viewer?setCreating(true):signIn()}><Plus size={18}/> New post</Button></div></header>
+        {!staffView&&<header className="section-head"><div><h2>{selected?.name??'All feedback'}</h2><p>{selected?.description??'Explore ideas from the community.'}</p></div>{create}</header>}
         <form className="filter-bar" aria-label="Feedback filters" onSubmit={apply}>
           <Label className="searchbox"><Search size={17}/><span className="sr-only">Search feedback</span><Input type="search" value={draft.q} maxLength={120} placeholder="Search feedback" onChange={e=>setDraft({...draft,q:e.target.value})}/></Label>
           <Button variant="outline" type="button" aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}><Filter size={16}/> Filters</Button>
@@ -101,6 +116,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,sig
             <Choice label="Sort" value={draft.sort} onValueChange={next=>setDraft({...draft,sort:next})}><ChoiceItem value="trending">Trending</ChoiceItem><ChoiceItem value="top">Top voted</ChoiceItem><ChoiceItem value="newest">Newest</ChoiceItem></Choice>
             <Choice label="Status" value={draft.status} onValueChange={next=>setDraft({...draft,status:next})}><ChoiceItem value="">All statuses</ChoiceItem>{statuses.map(s=><ChoiceItem key={s} value={s}>{statusNames[s]}</ChoiceItem>)}</Choice>
             <Choice label="Category" value={draft.category} onValueChange={next=>setDraft({...draft,category:next})}><ChoiceItem value="">All categories</ChoiceItem>{(board?[board]:boards).map(b=><ChoiceGroup key={b.id} label={b.name}>{b.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</ChoiceGroup>)}</Choice>
+            {staffView&&<Choice label="Show" value={draft.show} onValueChange={next=>setDraft({...draft,show:next})}><ChoiceItem value="">All feedback</ChoiceItem>{feedbackViews.map(view=><ChoiceItem key={view} value={view}>{viewNames[view]}</ChoiceItem>)}</Choice>}
             {staffView&&<Choice label="Visibility" value={draft.archived} onValueChange={next=>setDraft({...draft,archived:next})}><ChoiceItem value="0">Active</ChoiceItem><ChoiceItem value="1">Archived</ChoiceItem></Choice>}
             <Button type="button" variant="ghost" onClick={clear}>Clear filters</Button>
           </div>}
@@ -112,34 +128,34 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,sig
           : <Empty title="No feedback yet" description={emptyDescription}/>)
           :<div className="post-list">
           {data.posts.map(p=><article key={p.id} className="post-row">
-            <Vote post={p} base={base} viewer={viewer} signIn={signIn} refresh={refresh}/>
+            <Vote post={p} base={base} viewer={viewer} identify={identify} refresh={refresh}/>
             <div className="post-summary"><PostHeading staff={staffView}><Link href={href+(staffView?'/staff/post/':'/post/')+p.id}>{p.title}</Link></PostHeading>
               <p>{p.body}</p><div className="post-meta"><span>{p.board}</span>{p.category&&<span>{p.category}</span>}<span><MessageCircle size={13}/> {p.comments}</span>{staffView&&p.owner&&<span>{p.owner}</span>}</div></div>
             <div className="post-status"><StatusPill status={p.status}/>{staffView&&p.archived&&<small>Archived</small>}</div>
           </article>)}
         </div>}
-        {data&&<PageNav page={page} total={data.total} size={data.pageSize} change={setPage}/>}
+        {data&&<PageNav page={page} total={data.total} size={data.pageSize} change={next=>show(filter,next)}/>}
       </section>
     </div>
-    {creating&&<CreatePost base={base} href={href} boards={boards} board={filter.board} refresh={refresh} close={()=>setCreating(false)} onOpen={id=>openPost(id,staffView)}/>}
+    {creating&&<CreatePost viewer={viewer} identify={identify} base={base} href={href} boards={boards} board={filter.board} refresh={refresh} close={()=>setCreating(false)} onOpen={openPost}/>}
   </>;
 }
 
-export function Roadmap({base,href,boards,viewer,revision,refresh,signIn}:{base:string;href:string;boards:Board[];viewer:Viewer|null;revision:number;refresh:()=>void;signIn:()=>void}){
+export function Roadmap({base,href,boards,viewer,revision,refresh,identify}:{base:string;href:string;boards:Board[];viewer:Viewer|null;revision:number;refresh:()=>void;identify?:Identify}){
   const [board,setBoard]=useState('');
   const [page,setPage]=useState(1);
   const params=new URLSearchParams({page:String(page)});
   if(board)params.set('board',board);
   const {data,error}=useData<RoadmapPage>(base+'/roadmap?'+params,revision)??{};
   const largestColumn=Math.max(...roadmapStatuses.map(status=>data?.statusTotals[status]??0));
-  return <><section className="hero"><div className="hero-content"><p className="eyebrow">Product roadmap</p><h1>From idea to shipped.</h1><p>Follow the ideas moving through the product team.</p></div></section>
-  <div className="section-head roadmap-head"><div><h2>What we’re working on</h2><p>Updates appear as each idea moves forward.</p></div><Choice label="Board" value={board} onValueChange={next=>{setBoard(next);setPage(1);}}><ChoiceItem value="">All accessible boards</ChoiceItem>{boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}</ChoiceItem>)}</Choice></div>
+  return <><section className="hero"><div className="hero-content"><h1>From idea to shipped.</h1><p>Follow the ideas moving through the product team.</p></div></section>
+  <div className="section-head roadmap-head"><div><h2>What we’re working on</h2><p>Updates appear as each idea moves forward.</p></div><Choice label="Board" value={board} onValueChange={next=>{setBoard(next);setPage(1);}}><ChoiceItem value="">All boards</ChoiceItem>{boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}</ChoiceItem>)}</Choice></div>
   <NoticeBox error={error}/>
   {!data&&!error?<Loading/>:<div className="roadmap-grid">{roadmapStatuses.map(s=>{
     const posts=data?.posts.filter(p=>p.status===s)??[];
     const total=data?.statusTotals[s]??0;
     return <section key={s} className="roadmap-column"><header><StatusPill status={s} variant="outline"/><span>{total}</span></header>
-    {posts.length?posts.map(p=><article className="roadmap-card" key={p.id}><Vote post={p} base={base} viewer={viewer} refresh={refresh} signIn={signIn}/>
+    {posts.length?posts.map(p=><article className="roadmap-card" key={p.id}><Vote post={p} base={base} viewer={viewer} refresh={refresh} identify={identify}/>
       <div><Link href={href+'/post/'+p.id}>{p.title}</Link><p>{p.board}</p></div></article>):<p className="column-empty">{total?'No feedback on this page.':'No feedback here yet.'}</p>}
     </section>;
   })}</div>}

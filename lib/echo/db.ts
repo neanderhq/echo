@@ -14,7 +14,11 @@ export class Problem extends Error {
     this.status = status;
   }
 }
-export type Context = { db: PoolClient; workspace: { id: string; slug: string; name: string }; viewer: Viewer | null };
+export type Context = {
+  db: PoolClient; workspace: { id: string; slug: string; name: string }; viewer: Viewer | null;
+  /** Set on the public page, where a team role never applies. */
+  access?: 'public' | 'granted';
+};
 export async function transaction<T>(write: boolean, work: (db: PoolClient) => Promise<T>) {
   const db = await pool().connect();
   try {

@@ -45,7 +45,8 @@ test('manager delivery status reads the schedule and a same-origin POST reconcil
   const hooks=registerHooks({
     resolve(specifier,context,next) {
       const fromRoute=context.parentURL?.startsWith('file:') && fileURLToPath(context.parentURL)===routePath;
-      if(fromRoute && specifier==='next/server') {
+      const fromResponder=context.parentURL===libURL+'respond.ts';
+      if((fromRoute || fromResponder) && specifier==='next/server') {
         return next('data:text/javascript,export function after() { throw new Error("Unexpected background task"); }',context);
       }
       if((fromRoute || context.parentURL?.startsWith(libURL)) && specifier.startsWith('.') && !extname(specifier)) {

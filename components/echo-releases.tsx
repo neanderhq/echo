@@ -5,6 +5,7 @@ import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
 import { Choice, ChoiceItem } from './echo-choice';
+import { PageHeading } from './app-shell';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -28,7 +29,7 @@ export function PublicReleases({base,href,id,revision}:{base:string;href:string;
   const list=Array.isArray(data)?data.filter(entry=>[entry.title,entry.body,...entry.labels].join(' ').toLowerCase().includes(q.trim().toLowerCase())):[];
   return id?<div className="release-layout"><Link className="back-link" href={href+'/changelog'}><ArrowLeft size={17}/> Back to changelog</Link>
     {error?<NoticeBox error={error}/>:!data?<Loading/>:!Array.isArray(data)&&<ReleaseCard entry={data} href={href} detail/>}</div>:
-  <><section className="hero release-hero"><div className="hero-content"><p className="eyebrow">Changelog</p><h1>Good things shipped.</h1><p>The latest improvements, fixes and new features.</p></div></section>
+  <><section className="hero release-hero"><div className="hero-content"><h1>Good things shipped.</h1><p>The latest improvements, fixes and new features.</p></div></section>
   <div className="release-layout"><Label className="release-search">Search updates<Input type="search" value={q} onChange={e=>setQ(e.target.value)} placeholder="Find a release"/></Label>
     {error?<NoticeBox error={error}/>:!data?<Loading/>:list.length?list.map(entry=><ReleaseCard key={entry.id} entry={entry} href={href}/>):<Empty title={q?'No matching updates':'No updates yet'} description={q?'Try another search.':'Published updates will appear here.'}/>}</div></>;
 }
@@ -79,13 +80,15 @@ export function StaffReleases({base,href,revision,refresh}:{base:string;href:str
   const [editor,setEditor]=useState<Release|'new'>();
   const [publication,setPublication]=useState<Release>();
   const action=useAction();
-  return <section className="content-panel"><header className="section-head"><div><h1>Releases</h1><p>Write and publish updates for your customers.</p></div><Button onClick={()=>setEditor('new')}><Plus size={17}/> New release</Button></header>
+  return <><PageHeading title="Releases" description="Write and publish updates for your customers."><Button onClick={()=>setEditor('new')}><Plus size={16}/> New release</Button></PageHeading>
+  <section className="content-panel">
   {error?<NoticeBox error={error}/>:!data?<Loading/>:!data.length?<Empty title="No release notes yet"/>:<div className="settings-list">{data.map(entry=><article key={entry.id} className="setting-row">
     <span className="setting-icon"><FileText size={19}/></span><div className="grow"><h2>{entry.title}</h2><p>{entry.published_at?day(entry.published_at):'Draft'} · <span className="capitalize">{entry.kind}</span></p></div>
-    <div className="inline">{entry.published_at&&<Button asChild variant="outline"><Link href={href+'/changelog/'+entry.id}>View</Link></Button>}
+    <div className="inline">{entry.published_at&&<Button asChild variant="outline"><Link href={href+'/changelog/'+entry.id} target="_blank">View</Link></Button>}
     <Button variant="outline" aria-label={'Edit '+entry.title} onClick={()=>setEditor(entry)}><Pencil size={15}/> Edit</Button>
     <Button variant="outline" aria-label={(entry.published_at?'Unpublish ':'Publish ')+entry.title} onClick={()=>setPublication(entry)}>{entry.published_at?'Unpublish':'Publish'}</Button></div>
   </article>)}</div>}
+  </section>
   {!publication&&<NoticeBox message={action.message}/>}
   {editor&&<ReleaseEditor entry={editor==='new'?undefined:editor} base={base} href={href} close={()=>setEditor(undefined)} refresh={refresh}/>}
   {publication&&<Modal title={publication.published_at?'Unpublish release':'Publish release'} description={publication.title} close={()=>setPublication(undefined)}><div className="form-stack">
@@ -93,5 +96,5 @@ export function StaffReleases({base,href,revision,refresh}:{base:string;href:str
     <NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={()=>setPublication(undefined)}>Cancel</Button>
       <Button disabled={action.pending} onClick={async()=>{const result=await action.run(()=>send(base+'/releases/'+publication.id+'/publication',{version:publication.version,published:!publication.published_at}),publication.published_at?'Release returned to draft.':'Release published.');if(result){refresh();setPublication(undefined);}}}><Rocket size={16}/> {publication.published_at?'Confirm unpublish':'Publish now'}</Button></div>
   </div></Modal>}
-  </section>;
+  </>;
 }

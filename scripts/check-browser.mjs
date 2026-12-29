@@ -13,21 +13,27 @@ async function checkWidth(page){
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'page exceeds the viewport');
   if(await dialog(page).count())assert(await dialog(page).evaluate(el=>el.scrollWidth<=el.clientWidth+1),'dialog content exceeds its width');
 }
+// The team's sign-in form shows at the address that needs it.
 async function signIn(page,email){
-  await page.getByRole('button',{name:'Sign in',exact:true}).first().click();
-  const modal=dialog(page);
-  await expect(modal.locator('[data-ui=brand-mark]')).toHaveCSS('width','44px');
-  await expect(modal.locator('[data-ui=brand-mark] svg')).toHaveCSS('width','24px');
-  await expect(modal.locator('[data-ui=brand-name]')).toHaveCSS('font-size','28px');
-  await modal.getByLabel('Email').fill(email);
-  await modal.getByLabel('Password').fill(demoPassword);
-  await modal.getByRole('button',{name:'Sign in',exact:true}).click();
-  const account=page.getByRole('button',{name:/Account menu for/});
-  await account.click();
-  const menu=page.getByRole('menu');
-  await expect(menu.getByRole('menuitem',{name:'Sign out'})).toBeVisible();
-  await menu.press('Escape');
-  await expect(menu).toBeHidden();
+  await expect(page.locator('[data-ui=brand-mark]')).toHaveCSS('width','44px');
+  await expect(page.locator('[data-ui=brand-mark] svg')).toHaveCSS('width','24px');
+  await expect(page.locator('[data-ui=brand-name]')).toHaveCSS('font-size','28px');
+  await page.getByLabel('Email address').fill(email);
+  await page.getByLabel('Password',{exact:true}).fill(demoPassword);
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  await expect(page.locator('[data-app-shell]')).toBeVisible();
+}
+// A customer who already has a password, recognized on the public page.
+async function identify(page,origin,email){
+  const response=await page.request.post(origin+'/api/portal/lumen/auth/login',{headers:{Origin:origin},data:{email,password:demoPassword}});
+  await expect(response).toBeOK();
+  await page.reload();
+  await expect(page.getByRole('button',{name:/^Your menu/})).toBeVisible();
+}
+async function assertNoTeamControls(page){
+  await expect(page.getByRole('button',{name:/^(Sign in|Edit triage|Archive post)$/})).toHaveCount(0);
+  await expect(page.locator('a[href*="/staff"]')).toHaveCount(0);
+  await expect(page.getByText('Neander Customer Feedback')).toHaveCount(0);
 }
 async function capture(page,name) {
   await checkWidth(page);
@@ -91,8 +97,9 @@ export async function checkBrowser(origin) {
     await expect(portal.getByRole('heading',{name:'Help shape what’s next.'})).toBeVisible();
     await expect(portal.getByRole('link',{name:'A calmer notifications inbox'})).toBeVisible();
     await capture(portal,'portal-desktop');
+    await assertNoTeamControls(portal);
     await portal.getByRole('button',{name:'New post'}).click();
-    await expect(dialog(portal).getByRole('heading',{name:'Welcome back'})).toBeVisible();
+    await expect(dialog(portal).getByRole('heading',{name:'Share feedback'})).toBeVisible();
     await portal.keyboard.press('Escape');
     await expect(portal.getByRole('button',{name:'New post'})).toBeFocused();
     await portal.getByRole('link',{name:'Roadmap',exact:true}).click();
@@ -108,7 +115,7 @@ export async function checkBrowser(origin) {
     const customer=await customerContext.newPage();
     track(customer);
     await goto(customer,origin);
-    await signIn(customer,'alex@customer.example');
+    await identify(customer,origin,'alex@customer.example');
     const title='Phone feedback '+nonce();
     await customer.getByRole('button',{name:'New post'}).click();
     let modal=dialog(customer);
@@ -139,7 +146,7 @@ export async function checkBrowser(origin) {
     const keyboard=await kbPublic.newPage();
     track(keyboard);
     await goto(keyboard,origin);
-    await signIn(keyboard,'alex@customer.example');
+    await identify(keyboard,origin,'alex@customer.example');
     const keyboardTitle='Keyboard feedback '+nonce();
     await activate(keyboard,keyboard.getByRole('button',{name:'New post'}));
     modal=dialog(keyboard);
@@ -157,7 +164,7 @@ export async function checkBrowser(origin) {
     await expect(keyboard.getByText('1 result for')).toBeVisible();
     await expect(keyboard.getByRole('link',{name:keyboardTitle})).toBeVisible();
     await focusWithin(keyboard,keyboard.getByRole('link',{name:keyboardTitle}));
-    assert(await keyboard.getByRole('link',{name:keyboardTitle}).evaluate(el=>getComputedStyle(el).outlineStyle==='solid'));
+    assert(await keyboard.getByRole('link',{name:keyboardTitle}).evaluate(el=>getComputedStyle(el).textDecorationLine==='underline'));
     await capture(keyboard,'keyboard-focus');
     await focusWithin(keyboard,search);
     await keyboard.keyboard.press('End');
@@ -172,12 +179,20 @@ export async function checkBrowser(origin) {
     const staff=await adminContext.newPage();
     track(staff);
     await goto(staff,origin,'/staff');
-    await expect(staff.getByRole('heading',{name:'Staff access required'})).toBeVisible();
+    await expect(staff.getByRole('heading',{name:'Welcome back'})).toBeVisible();
     await signIn(staff,'admin@lumen.example');
-    await expect(staff.getByRole('heading',{name:'Feedback inbox'})).toBeVisible();
+    await expect(staff.getByRole('heading',{name:'Dashboard'})).toBeVisible();
+    await expect(staff.getByRole('heading',{name:'Top-voted ideas'})).toBeVisible();
+    // A signed-in team member sees the same public page as everyone else.
+    await goto(staff,origin);
+    await expect(staff.getByRole('link',{name:'A calmer notifications inbox'})).toBeVisible();
+    await assertNoTeamControls(staff);
+    await expect(staff.getByText('Team ideas')).toHaveCount(0);
+    await staff.goto(origin+'/');
+    await expect(staff).toHaveURL(origin+'/w/lumen/staff');
     await checkWidth(staff);
     const postId=phonePostURL.split('/').at(-1);
-    const noticesURL=origin+'/api/echo/lumen/notices';
+    const noticesURL=origin+'/api/portal/lumen/notices';
     const commentOnPhonePost=async body=>{
       const response=await staff.request.post(origin+`/api/echo/lumen/posts/${postId}/comments`,{
         headers:{Origin:origin},data:{body,parent:null,internal:false},
@@ -244,7 +259,7 @@ export async function checkBrowser(origin) {
     await dialog(staff).getByRole('button',{name:'Confirm unmerge'}).click();
     await expect(staff.getByRole('button',{name:'Unmerge '+title})).toHaveCount(0);
     await expect(staff.getByText('Duplicate restored.')).toBeVisible();
-    await staff.getByRole('button',{name:'Open staff navigation'}).click();
+    await staff.getByRole('button',{name:'Open menu'}).click();
     await expect(dialog(staff)).toBeVisible();
     await staff.getByRole('link',{name:'Releases',exact:true}).click();
     const releaseTitle='Phone release '+nonce();
@@ -267,33 +282,21 @@ export async function checkBrowser(origin) {
     track(operator);
     await goto(operator,origin,'/staff');
     await signIn(operator,'admin@lumen.example');
-    await expect(operator.getByRole('link',{name:'A calmer notifications inbox'})).toBeVisible();
-    const header=operator.locator('.site-header');
-    const originalTop=(await header.boundingBox()).y;
+    const sidebar=operator.locator('[data-app-shell] > [data-app-sidebar]');
+    const header=operator.locator('[data-ui=shell-header]');
     await expect(header).toHaveCSS('height','56px');
-    await expect(header.locator('[data-ui=brand-name]')).toHaveCSS('font-size','14px');
-    await expect(header.locator('[data-ui=brand-mark]')).toHaveCSS('width','28px');
-    await expect(header.locator('[data-ui=brand-mark] svg')).toHaveCSS('width','16px');
-    await expect(header.locator('[data-ui=avatar]')).toHaveCSS('width','32px');
-    await expect(header.locator('[data-ui=account] svg')).toHaveCSS('width','16px');
-    await expect(operator.locator('aside.staff-side')).toHaveCSS('width','256px');
+    await expect(sidebar).toHaveCSS('width','256px');
     await operator.getByRole('button',{name:'Collapse sidebar'}).click();
-    await expect(header).toHaveCount(1);
-    assert.equal((await header.boundingBox()).y,originalTop);
+    await expect(sidebar).toHaveCSS('width','76px');
     const expand=operator.getByRole('button',{name:'Expand sidebar'});
-    await expect(operator.locator('aside.staff-side')).toHaveCSS('width','48px');
-    await expect(header).toHaveCSS('height','56px');
-    await expand.hover();
-    await expect(expand.locator('svg').last()).toBeVisible();
-    const staffNav=operator.getByRole('navigation',{name:'Staff navigation'});
-    await staffNav.getByRole('link',{name:'Releases'}).click();
+    await sidebar.getByRole('link',{name:'Releases'}).click();
     await expect(operator.getByRole('button',{name:'New release'})).toBeVisible();
     await expect(expand).toBeVisible();
-    await staffNav.getByRole('link',{name:'Feedback'}).click();
-    await expect(operator.getByRole('heading',{name:'Feedback inbox'})).toBeVisible();
+    await sidebar.getByRole('link',{name:'Feedback',exact:true}).click();
+    await expect(operator.getByRole('heading',{name:'Feedback',exact:true})).toBeVisible();
     await expand.focus();
     await operator.keyboard.press('Enter');
-    await expect(operator.getByRole('button',{name:'Collapse sidebar'})).toBeVisible();
+    await expect(sidebar).toHaveCSS('width','256px');
     const boards=operator.getByRole('navigation',{name:'Feedback boards'});
     assert(await boards.evaluate(nav=>[...nav.querySelectorAll('button')].every(button=>
       button.scrollWidth<=button.clientWidth+1 && button.getBoundingClientRect().right<=nav.getBoundingClientRect().right+1)),

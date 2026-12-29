@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, legacyAccountKey, protectedWriteContext, revokeWorkspaceSignIn, startSession } from './auth';
+import { demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, legacyAccountKey, portalCookie, protectedWriteContext, revokeWorkspaceSignIn, startSession } from './auth';
 import { absent, audit, insist, one, Problem, requireFeedbackDeliveryLock, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
 import { deliverLink, mailConfig } from './mail';
 import { hashPassword, verifyPassword } from './password.mjs';
@@ -17,6 +17,8 @@ type Link = {
 type Account = { id: string; name: string; password_hash: string | null; verified: boolean };
 const emailInput = z.object({email: emailAddress}).strict();
 const workspaceEmailInput = emailInput.extend({workspace: slug, board: slug.optional()}).strict();
+// The team's sign-in screen does not know the workspace yet.
+const accountEmailInput = workspaceEmailInput.extend({workspace: slug.optional()});
 const tokenInput = z.string().regex(/^[\w-]{43}$/);
 const signInTokenInput = z.string().regex(/^[\w-]{43}\.[0-9]{10}\.[\w-]{43}$/);
 const linkProof = z.object({token: z.union([tokenInput,signInTokenInput])}).strict();
@@ -47,7 +49,7 @@ const signupQuota = {
 const usedLink = () => new Problem(410, 'This link has expired or has already been used. Request a new link from Neander Customer Feedback.');
 const newPassword = z.string().min(12, 'Use at least 12 characters.').max(128);
 
-async function budgetTransaction<T>(work: (db: PoolClient) => Promise<T>) {
+export async function budgetTransaction<T>(work: (db: PoolClient) => Promise<T>) {
   return transaction(true, async db => {
     const result = await work(db);
     // All quota checks have finished. Skip rows another transaction has locked.
@@ -109,15 +111,16 @@ async function eligibleBoard(db: PoolClient, workspaceId: string, board?: string
   if (!found) throw new Problem(403, 'This board is not accepting public registrations. Ask the workspace team for access.');
 }
 
-async function requestReset(input: z.infer<typeof workspaceEmailInput>) {
+async function requestReset(input: z.infer<typeof accountEmailInput>) {
   try {
     const link = await budgetTransaction(async db => {
       const workspace = await one<{id:string}>(db, `
         SELECT w.id FROM workspaces w JOIN memberships m ON m.workspace_id=w.id
         JOIN accounts a ON a.id=m.account_id
-        WHERE w.slug=$1 AND a.email=$2 AND a.email_verified_at IS NOT NULL
+        WHERE ($1::text IS NULL OR w.slug=$1) AND a.email=$2 AND a.email_verified_at IS NOT NULL
           AND (m.active OR m.pending_signin)
-      `, [input.workspace, input.email]);
+        ORDER BY (m.role<>'customer') DESC,w.id LIMIT 1
+      `, [input.workspace??null, input.email]);
       if (!workspace) {
         // Use a single counter to bound rejection accounting across all inputs.
         await limit(db, 'reset-rejected', 300);
@@ -179,7 +182,18 @@ async function verifySignInToken(token: string) {
   throw usedLink();
 }
 
-async function requestSignIn({workspace,email}: z.infer<typeof workspaceEmailInput>) {
+async function requestSignIn({workspace,email}: z.infer<typeof accountEmailInput>) {
+  if (workspace) return sendSignInLink(workspace,email);
+  // Each link opens one workspace, and its email names it.
+  const {rows} = await transaction(false,db => db.query<{slug:string}>(`
+    SELECT w.slug FROM workspaces w JOIN memberships m ON m.workspace_id=w.id JOIN accounts a ON a.id=m.account_id
+    WHERE a.email=$1 AND a.email_verified_at IS NOT NULL AND m.active AND m.role<>'customer' ORDER BY w.name,w.id LIMIT 5
+  `,[email]));
+  for (const row of rows) await sendSignInLink(row.slug,email);
+  return {accepted:true};
+}
+
+async function sendSignInLink(workspace: string, email: string) {
   try {
     const token = await newSignInToken();
     const link = await budgetTransaction(async db => {
@@ -214,9 +228,9 @@ export async function requestLink(operation: 'company'|'customer'|'reset'|'sign-
     await send(link, 'Verify this email address to create your company’s Neander Customer Feedback workspace. This link is valid for 30 minutes.');
     return {sent: true};
   }
+  if (operation === 'reset') return requestReset(validate(accountEmailInput, value));
+  if (operation === 'sign-in') return requestSignIn(validate(accountEmailInput, value));
   const input = validate(workspaceEmailInput, value);
-  if (operation === 'reset') return requestReset(input);
-  if (operation === 'sign-in') return requestSignIn(input);
   const outcome = await budgetTransaction(async db => {
     const workspace = await one<{id:string;name:string}>(db, 'SELECT id,name FROM workspaces WHERE slug=$1', [input.workspace]);
     if (!workspace) throw absent();
@@ -331,7 +345,9 @@ export async function completeSignIn(req: Request, value: unknown) {
     const viewer = await activeVerifiedMember(db,workspaceId,initial.email);
     if (!viewer) throw usedLink();
     await db.query('UPDATE onboarding_links SET used_at=now() WHERE id=$1',[link.id]);
-    return startSession(db,workspaceId,req,viewer,{path:'/w/'+link.workspace_slug});
+    const portal = '/w/'+link.workspace_slug;
+    return viewer.role === 'customer' ? startSession(db,workspaceId,req,viewer,{path:portal},portalCookie) :
+      startSession(db,workspaceId,req,viewer,{path:portal+'/staff'});
   });
 }
 
@@ -520,16 +536,16 @@ export async function completeLink(req: Request, value: unknown) {
         }
       }
       const pass = await hashPassword(next);
-      const updated = await one<{id:string}>(db, `
+      const updated = await one<{id:string;role:Role}>(db, `
         UPDATE accounts a SET password_hash=$2 WHERE a.email=$1 AND a.email_verified_at IS NOT NULL
         AND EXISTS (SELECT 1 FROM memberships m WHERE m.account_id=a.id AND m.workspace_id=$3 AND (m.active OR m.pending_signin))
-        RETURNING a.id
+        RETURNING a.id,(SELECT m.role FROM memberships m WHERE m.account_id=a.id AND m.workspace_id=$3) AS role
       `,[link.email,pass,link.workspace_id]);
       if (!updated) throw usedLink();
       await used();
       await db.query("UPDATE onboarding_links SET revoked_at=now() WHERE email=$1 AND kind IN ('reset','sign-in') AND used_at IS NULL AND revoked_at IS NULL",[link.email]);
       await db.query('DELETE FROM sessions WHERE account_id=$1',[updated.id]);
-      return {path:portal,reset:true};
+      return {path:updated.role==='customer'?portal:portal+'/staff',reset:true};
     }
     if (link.kind === 'company') {
       const title = validate(word('Company name',80,2),input.workspaceName);
@@ -561,7 +577,7 @@ export async function completeLink(req: Request, value: unknown) {
     if (link.kind==='customer' && input.workspacePassword) {
       const viewer = await linkGrantedWorkspaceCustomer(db,link.workspace_id!,link.email,input.password,input.workspacePassword);
       await used();
-      return startSession(db,link.workspace_id!,req,viewer,{path:portal+(link.board_slug?'/board/'+link.board_slug:'')});
+      return startSession(db,link.workspace_id!,req,viewer,{path:portal+(link.board_slug?'/board/'+link.board_slug:'')},portalCookie);
     }
     const {id,name} = await accountFor(db,link.email,input.password,input.name,link.workspace_id,link.kind==='staff');
     const member = await one<{role:Role;active:boolean}>(db,
@@ -582,6 +598,6 @@ export async function completeLink(req: Request, value: unknown) {
     if (!member) await db.query("INSERT INTO memberships(workspace_id,account_id,role) VALUES ($1,$2,'customer')",[link.workspace_id,id]);
     await retireDemoMembership(db,link.workspace_id!,link.email);
     await used();
-    return startSession(db,link.workspace_id!,req,{id,name,role:member?.role??'customer'},{path:portal+(link.board_slug?'/board/'+link.board_slug:'')});
+    return startSession(db,link.workspace_id!,req,{id,name,role:member?.role??'customer'},{path:portal+(link.board_slug?'/board/'+link.board_slug:'')},portalCookie);
   });
 }

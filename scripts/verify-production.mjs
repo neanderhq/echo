@@ -8,6 +8,7 @@ import { setTimeout } from 'node:timers/promises';
 import { checkCandidateReviewLocally } from './check-candidate-review.mjs';
 import { checkFeedback, demoPassword } from './check-feedback.mjs';
 import { checkBrowser } from './check-browser.mjs';
+import { checkPortal } from './check-portal.mjs';
 import { checkPreviewEmail } from './check-preview-email.mjs';
 import { checkEmail } from './check-email.mjs';
 import { checkLegacyReplyBudget, checkReplyBudget, prepareLegacyReplyBudget } from './check-reply-budget.mjs';
@@ -238,6 +239,7 @@ SchedulerClient.prototype.send = function (command, ...options) {
   await waitReady(previewOrigin);
   await checkPreviewEmail(previewOrigin,'http://'+mailboxHost,awsFixture,check,statement=>databaseSql(previewDb,statement));
 
+  await checkPortal(origin,check);
   await checkCandidateReviewLocally(origin);
   check('candidate evidence and ranking through the staff browser, with role and workspace boundaries');
 

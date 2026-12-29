@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { absent, one, Problem, validate, uuid, type Context } from './db';
-import { manager, pageSize, roadmapStatuses, staff, statuses, type Board, type Post, type Comment, type Attachment, type RoadmapCard, type RoadmapPage, type Status } from './model';
+import { feedbackViews, manager, pageSize, roadmapStatuses, staff, statuses, type Board, type Post, type Comment, type Attachment, type FeedbackView, type RoadmapCard, type RoadmapPage, type Status } from './model';
 
-export const boardAccess = `(b.audience='public' OR $3::boolean OR
-  (b.audience='custom' AND EXISTS(SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=$2)))`;
-export const visibility = (ctx: Context) => [ctx.workspace.id,ctx.viewer?.id ?? null,staff(ctx.viewer?.role)];
+// $3 is what this request may read: every board, public boards plus individual grants, or public boards only.
+export const boardAccess = `(b.audience='public' OR $3='staff' OR
+  ($3='granted' AND b.audience='custom' AND EXISTS(SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=$2)))`;
+export const visibility = (ctx: Context) => [ctx.workspace.id,ctx.viewer?.id ?? null,ctx.access ?? (staff(ctx.viewer?.role)?'staff':'granted')];
 
 export async function getBoard(ctx: Context, id: string) {
   const b = await one<Board>(ctx.db, `
@@ -34,7 +35,23 @@ const search = z.object({
   sort: z.enum(['newest','top','trending']).default('trending'),
   page: z.coerce.number().int().min(1).max(10000).default(1),
   archived: z.enum(['0','1']).default('0'),
+  show: z.enum(feedbackViews).optional(),
 });
+// Views of the team inbox. A post waits for a reply while its newest public message is a customer's.
+const active = "p.status NOT IN ('complete','closed')";
+const showing = {
+  new: " AND p.created_at>now()-interval '7 days'",
+  active: ` AND ${active}`,
+  reply: ` AND ${active} AND (
+    SELECT latest.role FROM (
+      SELECT m.role,p.created_at,p.id FROM memberships m WHERE m.workspace_id=p.workspace_id AND m.account_id=p.author_id
+      UNION ALL
+      SELECT m.role,co.created_at,co.id FROM comments co JOIN posts related ON related.id=co.post_id
+        JOIN memberships m ON m.workspace_id=p.workspace_id AND m.account_id=co.author_id
+      WHERE (related.id=p.id OR related.merged_into=p.id) AND NOT co.internal
+    ) latest ORDER BY latest.created_at DESC,latest.id LIMIT 1
+  )='customer'`,
+};
 export const effectiveVotes = `
       SELECT DISTINCT v.account_id FROM votes v JOIN posts related ON related.id=v.post_id
       WHERE (related.id=p.id OR related.merged_into=p.id)
@@ -70,6 +87,7 @@ export async function listPosts(ctx: Context, params: URLSearchParams, mode: Pos
   const staffView = mode === 'staff' || mode === 'export';
   if (staffView && !staff(ctx.viewer?.role)) throw new Problem(403,'Staff access is required.');
   if (input.archived === '1' && !staffView) throw new Problem(400,'Archive filtering is available in the staff workspace.');
+  if (input.show && !staffView) throw new Problem(400,'This view is available in the team app.');
   if (input.board) await getBoard(ctx,input.board);
   if (input.category) {
     const category = await one<{ board_id: string }>(ctx.db, `
@@ -82,7 +100,7 @@ export async function listPosts(ctx: Context, params: URLSearchParams, mode: Pos
     AND ($5::uuid IS NULL OR p.board_id=$5) AND ($6::uuid IS NULL OR p.category_id=$6)
     AND ($7::text IS NULL OR p.status=$7)
     AND ($8='' OR strpos(lower(p.title),lower($8))>0 OR strpos(lower(p.body),lower($8))>0)` +
-    (mode === 'release-options' ? " AND b.audience='public'" : '');
+    (mode === 'release-options' ? " AND b.audience='public'" : '') + (input.show ? showing[input.show] : '');
   const args = [...visibility(ctx),input.archived==='1',input.board??null,input.category??null,input.status??null,input.q];
   if (mode === 'roadmap') {
     const roadmapArgs = [...args,roadmapStatuses];
@@ -113,6 +131,15 @@ export async function listPosts(ctx: Context, params: URLSearchParams, mode: Pos
     (page?' LIMIT $9 OFFSET $10':''),
     page?[...args,pageSize,(input.page-1)*pageSize]:args)).rows;
   return { posts:rows,total:total?.total??0,page:input.page,pageSize };
+}
+
+export async function dashboard(ctx: Context) {
+  if (!staff(ctx.viewer?.role)) throw new Problem(403,'Staff access is required.');
+  const view = async (show: FeedbackView, sort: string) => {
+    const {posts,total} = await listPosts(ctx,new URLSearchParams({show,sort}),'staff');
+    return {posts:posts.slice(0,5),total};
+  };
+  return {reply:await view('reply','newest'),recent:await view('new','newest'),top:await view('active','top')};
 }
 
 export type PostRecord = {

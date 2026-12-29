@@ -11,14 +11,14 @@ import Link from 'next/link';
 import { useRef, useState, type FormEvent } from 'react';
 import { Archive, ArrowLeft, Bell, BellOff, FileText, GitMerge, MessageCircle, Pencil, Plus, Undo2 } from 'lucide-react';
 import { manager, priorities,statuses,statusNames, type Attachment, type Board, type Comment, type Post, type Priority, type Status, type StatusEmailOutcome, type Viewer } from '../lib/echo/model';
-import { api,day,initials,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,StatusPill,useAction,useData } from './echo-ui';
+import { InitialsAvatar } from './initials-avatar';
+import { api,day,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,type Saved,StatusPill,useAction,useData,useParticipation,type Identify } from './echo-ui';
 import { Vote } from './echo-lists';
 
 type DetailPages={discussion:Comment[];attachments:Attachment[];discussionAfter:string|null;attachmentsAfter:string|null};
 export type Detail=DetailPages&{post:Post;merged:{id:string;title:string;version:number}[];canArchive:boolean;canManage:boolean};
-type Shared={base:string;href:string;boards:Board[];viewer:Viewer|null;revision:number;refresh:()=>void;signIn:()=>void};
+type Shared={base:string;href:string;boards:Board[];viewer:Viewer|null;revision:number;refresh:()=>void;identify?:Identify};
 
-type EmailResult = {id:string;emailQueued?:number};
 type TriageResult = {id:string;emailQueued:number;emailOutcome?:StatusEmailOutcome};
 const queuedMessage=(count:number)=>count===1?'1 feedback email queued.':count+' feedback emails queued.';
 
@@ -122,22 +122,25 @@ function MergeDialog({post,base,close,refresh,openTarget}:{post:Post;base:string
   </Modal>;
 }
 
-function CommentForm({base,post,refresh,comment,parent,internal=false,done}:{base:string;post:Post;refresh:()=>void;comment?:Comment;parent?:string;internal?:boolean;done?:()=>void}){
+function CommentForm({base,post,viewer,identify,refresh,comment,parent,internal=false,done}:{viewer:Viewer|null;identify?:Identify;base:string;post:Post;refresh:()=>void;comment?:Comment;parent?:string;internal?:boolean;done?:()=>void}){
   const [body,setBody]=useState(comment?.body??'');
   const request=useRef<{body:string;key:string}>(null);
-  const action=useAction();
-  const [message,saved]=useState('');
+  const action=useParticipation(base,viewer,identify);
+  const [message,setMessage]=useState('');
   const label=comment?'Edit comment':parent?'Reply':internal?'Internal note':'Your comment';
   return <form className="form-stack comment-form" onSubmit={async e=>{
     e.preventDefault();
-    const url=base+'/posts/'+post.id+'/comments'+(comment?'/'+comment.id:'');
-    if(request.current?.body!==body) request.current={body,key:crypto.randomUUID()};
-    const result=await action.run(()=>send<EmailResult>(url,comment?{body,version:comment.version}:{body,parent:parent??null,internal,key:request.current?.key}));
-    if(result){
-      saved(result.emailQueued?queuedMessage(result.emailQueued):comment?'Comment updated.':'Comment saved.');
+    const saved=({emailQueued,sent}:Saved)=>{
+      setMessage(sent?'Your comment is waiting for you to confirm your email.':emailQueued?queuedMessage(emailQueued):comment?'Comment updated.':'Comment saved.');
       request.current=null;
       setBody('');refresh();done?.();
-    }
+    };
+    if(request.current?.body!==body) request.current={body,key:crypto.randomUUID()};
+    const {key}=request.current;
+    if(!comment&&!internal) return action.submit({kind:'comment',post:post.id,body,parent:parent??null,key},saved);
+    const result=await action.run(()=>send<Saved>(base+'/posts/'+post.id+'/comments'+(comment?'/'+comment.id:''),
+      comment?{body,version:comment.version}:{body,parent:parent??null,internal,key}));
+    if(result)saved(result);
   }}>
     <Label>{label}<Textarea value={body} onChange={e=>setBody(e.target.value)} rows={parent||comment?2:3} required maxLength={3000} placeholder={internal?'Visible to workspace staff only':'Add to the discussion'}/></Label>
     <NoticeBox error={action.error} message={message}/>
@@ -165,8 +168,8 @@ function useDetailPage<K extends 'discussion'|'attachments'>(data:Detail, url:st
   }
   return {...page,more,pending:action.pending,error:action.error};
 }
-function Discussion({data,base,url,refresh,viewer,staffView,signIn}:{
- data:Detail;base:string;url:string;refresh:()=>void;viewer:Viewer|null;staffView:boolean;signIn:()=>void;
+function Discussion({data,base,url,refresh,viewer,staffView,identify}:{
+ data:Detail;base:string;url:string;refresh:()=>void;viewer:Viewer|null;staffView:boolean;identify?:Identify;
 }){
   const [editing,setEditing]=useState('');
   const [reply,setReply]=useState('');
@@ -182,12 +185,12 @@ function Discussion({data,base,url,refresh,viewer,staffView,signIn}:{
   }
   const ids=new Set(rows.map(c=>c.id));
   const row=(c:Comment,child=false)=><article className={`comment ${child?'reply':''} ${c.internal?'internal':''}`} key={c.id}>
-    <span className="avatar" aria-hidden>{initials(c.author)}</span>
+    <InitialsAvatar id={c.author_id} name={c.author} size="small"/>
     <div className="comment-content"><header><strong>{c.author}</strong><time dateTime={c.created_at}>{day(c.created_at)}</time>{c.internal&&<Badge variant="secondary">Internal</Badge>}{c.edited_at&&<small>Edited</small>}</header>
-      {editing===c.id?<CommentForm base={base} post={data.post} refresh={refresh} comment={c} done={()=>setEditing('')}/>:<p className="pre-wrap">{c.body}</p>}
-      {viewer&&!data.post.archived&&editing!==c.id&&<div className="inline">{!child&&!c.parent_id&&<Button variant="link" className="inline-action" onClick={()=>setReply(reply===c.id?'':c.id)}>Reply</Button>}
-        {(viewer.id===c.author_id||manager(viewer.role))&&<Button variant="link" className="inline-action" aria-label={'Edit comment by '+c.author} onClick={()=>setEditing(c.id)}>Edit</Button>}</div>}
-      {reply===c.id&&<CommentForm base={base} post={data.post} refresh={refresh} parent={c.id} internal={Boolean(c.internal)} done={()=>setReply('')}/>}
+      {editing===c.id?<CommentForm viewer={viewer} identify={identify} base={base} post={data.post} refresh={refresh} comment={c} done={()=>setEditing('')}/>:<p className="pre-wrap">{c.body}</p>}
+      {!data.post.archived&&editing!==c.id&&<div className="inline">{!child&&!c.parent_id&&<Button variant="link" className="inline-action" onClick={()=>setReply(reply===c.id?'':c.id)}>Reply</Button>}
+        {viewer&&(viewer.id===c.author_id||manager(viewer.role))&&<Button variant="link" className="inline-action" aria-label={'Edit comment by '+c.author} onClick={()=>setEditing(c.id)}>Edit</Button>}</div>}
+      {reply===c.id&&<CommentForm viewer={viewer} identify={identify} base={base} post={data.post} refresh={refresh} parent={c.id} internal={Boolean(c.internal)} done={()=>setReply('')}/>}
     </div>
   </article>;
   return <section className="discussion content-panel"><div className="section-head"><div><h2>Discussion</h2><p>{data.post.comments} public {data.post.comments===1?'comment':'comments'}</p></div></div>
@@ -195,10 +198,10 @@ function Discussion({data,base,url,refresh,viewer,staffView,signIn}:{
       :<p className="panel-padded muted">Be the first to add context.</p>}
     {page.after&&<Button variant="outline" disabled={page.pending} onClick={page.more}>Load more comments</Button>}
     <NoticeBox error={page.error}/>
-    {!data.post.archived&&<div className="comment-compose">{viewer?<>
+    {!data.post.archived&&<div className="comment-compose">
       {staffView&&<Label className="check-label"><Checkbox checked={internal} onCheckedChange={checked=>setInternal(checked===true)}/> Staff-only note</Label>}
-      <CommentForm key={String(internal)} base={base} post={data.post} refresh={refresh} internal={internal}/>
-    </>:<Button variant="outline" onClick={signIn}>Sign in to comment</Button>}</div>}
+      <CommentForm key={String(internal)} viewer={viewer} identify={identify} base={base} post={data.post} refresh={refresh} internal={internal}/>
+    </div>}
   </section>;
 }
 function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:string;url:string;refresh:()=>void;viewer:Viewer|null;staffView:boolean}){
@@ -231,36 +234,37 @@ function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:
     <NoticeBox error={action.error} message={action.message}/>
   </section>;
 }
-export function PostDetail({id,staffView,base,href,boards,viewer,detail,refresh,signIn,openPost}:Shared&{detail?:{data?:Detail;error?:string};id:string;staffView:boolean;openPost:(id:string)=>void}){
+export function PostDetail({id,staffView,base,href,boards,viewer,detail,refresh,identify,openPost}:Shared&{detail?:{data?:Detail;error?:string};id:string;staffView:boolean;openPost:(id:string)=>void}){
   const url=base+'/posts/'+id;
   const {data,error}=detail??{};
   const [dialog,setDialog]=useState<'triage'|'merge'|'archive'|null>(null);
   const [undo,setUndo]=useState<{id:string;title:string;version:number}>();
   const [triageMessage,setTriageMessage]=useState('');
   const action=useAction();
-  if(error)return <><Link className="back-link" href={href+(staffView?'/staff':'')}><ArrowLeft size={17}/> Back to feedback</Link><NoticeBox error={error}/></>;
+  const following=useParticipation(base,viewer,identify);
+  if(error)return <><Link className="back-link" href={href+(staffView?'/staff/feedback':'')}><ArrowLeft size={17}/> Back to feedback</Link><NoticeBox error={error}/></>;
   if(!data)return <Loading/>;
   const p=data.post;
   const close=()=>{setDialog(null);setUndo(undefined);};
   return <>
-    <Link className="back-link" href={href+(staffView?'/staff':'')}><ArrowLeft size={17}/> Back to feedback</Link>
+    <Link className="back-link" href={href+(staffView?'/staff/feedback':'')}><ArrowLeft size={17}/> Back to feedback</Link>
     {id!==p.id&&<p className="plain-note" role="status">This duplicate now points to the original post. <Link href={href+(staffView?'/staff/post/':'/post/')+p.id}>Open the original link</Link></p>}
     <div className="detail-grid">
       <div className="detail-main">
         <section className="content-panel post-cover">
           <div className="post-kicker"><span>{p.board}</span>{p.category&&<span>{p.category}</span>}</div>
           <div className="post-title"><h1>{p.title}</h1><StatusPill status={p.status}/></div>
-          <div className="author-line"><span className="avatar" aria-hidden>{initials(p.author)}</span><span><strong>{p.author}</strong> <time dateTime={p.created_at}>{day(p.created_at)}</time></span></div>
+          <div className="author-line"><InitialsAvatar id={p.author_id} name={p.author} size="small"/><span><strong>{p.author}</strong> <time dateTime={p.created_at}>{day(p.created_at)}</time></span></div>
           <p className="pre-wrap post-body">{p.body}</p>
           <div className="post-actions">{p.archived?<Badge variant="secondary">Archived</Badge>:<>
-            <Vote post={p} base={base} viewer={viewer} signIn={signIn} refresh={refresh}/>
-            <Button variant="outline" aria-pressed={p.following} onClick={async()=>{if(!viewer){signIn();return;}const saved=await action.run(()=>send(base+'/posts/'+p.id+'/follow',{active:!p.following}));if(saved)refresh();}}>{p.following?<BellOff size={17}/>:<Bell size={17}/>} {p.following?'Following':'Follow updates'}</Button></>}
+            <Vote post={p} base={base} viewer={viewer} identify={identify} refresh={refresh}/>
+            <Button variant="outline" aria-pressed={p.following} onClick={()=>void following.submit({kind:'follow',post:p.id},refresh,!p.following)}>{p.following?<BellOff size={17}/>:<Bell size={17}/>} {p.following?'Following':'Follow updates'}</Button></>}
             {(data.canArchive||staffView&&data.canManage)&&<Button variant="ghost" onClick={()=>setDialog('archive')}><Archive size={16}/> {p.archived?'Restore post':'Archive post'}</Button>}
           </div>
-          {!dialog&&!undo&&<NoticeBox error={action.error} message={action.message||triageMessage}/>}
+          {!dialog&&!undo&&<NoticeBox error={action.error||following.error} message={action.message||triageMessage}/>}
         </section>
         {staffView&&<CandidateEvidence key={p.id} post={p} base={base} href={href} canWrite={data.canManage&&!p.archived}/>}
-        <Discussion data={data} base={base} url={url} refresh={refresh} viewer={viewer} staffView={staffView} signIn={signIn}/>
+        <Discussion data={data} base={base} url={url} refresh={refresh} viewer={viewer} staffView={staffView} identify={identify}/>
       </div>
       <aside className="detail-aside">
       {staffView&&<section className="content-panel detail-side"><h2>Triage</h2>

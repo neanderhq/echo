@@ -1,14 +1,11 @@
 'use client';
 
-import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { Mail } from 'lucide-react';
 import { Button } from './ui/button';
-import { Card } from './ui/card';
 import { Label } from './ui/label';
 import { Switch } from './ui/switch';
-import { Loading, NoticeBox, send, useAction, useData } from './echo-ui';
-import { SetupFrame } from './echo-onboarding';
+import { AuthFrame, AuthMessage } from './auth';
+import { authTagline, Loading, NoticeBox, send, useAction, useData } from './echo-ui';
 
 type Preference = { enabled:boolean; verified:boolean; available:boolean };
 
@@ -99,22 +96,16 @@ export function UnsubscribeFeedback() {
       window.removeEventListener('hashchange',readLink);
     };
   },[]);
-  return <SetupFrame><Card className="setup-card setup-complete">
-    <div className="setting-icon"><Mail size={21}/></div>
-    <h1 className="text-2xl font-semibold tracking-tight">{result?.changed?'You’re unsubscribed':'Unsubscribe from feedback emails'}</h1>
-    {result ? <>
-      <p role="status">{result.changed?'Feedback emails are off for this workspace. Sign-in emails and in-app notices still work.':'This link has already been used or your email settings have changed.'}</p>
-      <Button asChild variant="outline"><Link href="/">Back to Neander Customer Feedback</Link></Button>
-    </> : ready && !token ? <>
-      <NoticeBox error="Open the unsubscribe link from a feedback email."/>
-      <Button asChild variant="outline"><Link href="/">Back to Neander Customer Feedback</Link></Button>
-    </> : <>
-      <p>Turn off feedback emails for the workspace that sent this message. You can turn them back on in Notifications.</p>
-      <NoticeBox error={action.error}/>
-      <Button disabled={!token||action.pending} onClick={async()=>{
+  const title=result?.changed?'You’re unsubscribed':'Unsubscribe from feedback emails';
+  const description=result?.changed?'Feedback emails are off. Sign-in emails and in-app notices still work.':
+    result?'This link has already been used or your email settings have changed.':
+    'Stop emails about replies and status updates. You can turn them back on in Notifications.';
+  return <AuthFrame title={title} description={description} footer={authTagline}>
+    {result?null:ready&&!token?<AuthMessage>Open the unsubscribe link from a feedback email.</AuthMessage>:<>
+      {action.error&&<AuthMessage>{action.error}</AuthMessage>}
+      <button type="button" data-action="primary" disabled={!token||action.pending} onClick={async()=>{
         const value=await action.run(()=>send<{changed:boolean}>('/api/email/unsubscribe',{token}));
         if(value)setResult(value);
-      }}>Unsubscribe</Button>
-    </>}
-  </Card></SetupFrame>;
+      }}>Unsubscribe</button></>}
+  </AuthFrame>;
 }
