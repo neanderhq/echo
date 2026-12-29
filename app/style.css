@@ -184,6 +184,7 @@ dd { font-weight: 500; }
   .section-head { padding: 16px; align-items: start; }
   .filter-bar { padding: 12px 16px; }
   .filter-bar .searchbox { flex: 1 1 140px; }
+  .filter-bar:has(> .choice-field) .searchbox { flex-basis: 100%; }
   .filter-extra { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .result-meta { padding: 8px 16px; }
   .post-row { grid-template-columns: 44px minmax(0,1fr); gap: 4px 12px; padding: 12px 16px; }

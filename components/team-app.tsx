@@ -83,7 +83,7 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
 
   if (!state) return <AppLoader mark={<ProductIcon className="size-5 text-[var(--product-mark)]" />} label="Loading workspace" />;
   if (state.error) return <main className="grid min-h-dvh place-items-center">
-    <Empty title="Workspace unavailable" description={state.error} action={<Button variant="outline" onClick={refresh}>Try again</Button>} /></main>;
+    <Empty title="Workspace unavailable" description={state.error} action={<div className="inline justify-center"><Button variant="outline" onClick={refresh}>Try again</Button><Button asChild variant="outline"><Link href="/">Go to sign in</Link></Button></div>} /></main>;
   if (!team || !staff(viewer?.role)) {
     return <TeamSignIn workspace={slug} workspaceName={state.data?.workspace.name} email={Boolean(state.data?.verifiedSignup)} onSignedIn={refresh} />;
   }
