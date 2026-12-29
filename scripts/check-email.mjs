@@ -175,6 +175,8 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.equal(schedule.State,'ENABLED');
     assert.equal((await api(admin,'/email-delivery')).scheduled,true);
 
+    // This check follows email to customers. Alerts to the team have their own check.
+    sql("UPDATE memberships SET feedback_email_enabled=false WHERE role<>'customer'");
     const post=(await addPost(author,board,'Export a monthly activity summary')).id;
     await interact(author,post,'vote',false);
     await interact(voter,post,'vote');

@@ -14,7 +14,7 @@ import { archive,authorizeUpload,comment,createPost,editPost,feedbackPreference,
 import { candidateEvidence,captureSupport,linkEvidence,supportObservations } from '../../../../../lib/echo/evidence';
 import { candidateRanking,saveCandidateScore,savePrioritizationSettings } from '../../../../../lib/echo/prioritization';
 import { mailEnabled } from '../../../../../lib/echo/mail';
-import { logoAddress, saveLogo } from '../../../../../lib/echo/logo';
+import { logoAddress, saveCompany, saveLogo } from '../../../../../lib/echo/logo';
 import { cancelInvitation, invite, pendingInvitations } from '../../../../../lib/echo/onboarding';
 import { manager,staff } from '../../../../../lib/echo/model';
 import { customerContent,deletePost,eraseCustomer } from '../../../../../lib/echo/removal';
@@ -90,6 +90,7 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
     }
   }
   if(resource==='account' && !id && req.method==='POST') return saveName(ctx,value);
+  if(resource==='company' && !id && req.method==='POST') return saveCompany(ctx,value);
   if(resource==='logo' && !id && req.method==='POST') return saveLogo(ctx,value);
   if(resource==='embed-sites' && !id && req.method==='POST') return saveEmbedSite(ctx,value);
   if(resource==='customer-signin' && req.method==='POST' && !child) {

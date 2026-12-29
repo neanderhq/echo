@@ -94,6 +94,8 @@ function setup(t) {
               captureRolloverCommit();
               captureRolloverCommit = undefined;
             }
+          } else if (statement.startsWith('SELECT name,')) {
+            return { rows: [{ name: parameters[0], logo: null }] };
           } else if (statement.startsWith('SELECT id,slug,name FROM workspaces')) {
             return { rows: [{ id: args[0], slug: args[0], name: 'Fixture workspace' }] };
           } else if (/^SELECT id,name(,slug)? FROM workspaces/.test(statement)) {

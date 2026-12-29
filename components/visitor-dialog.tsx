@@ -69,6 +69,7 @@ export function VisitorDialog({ base, company, email: mail, action: pending, emb
     description={!pending ? `Continue with the password you chose for ${company.name} feedback.`
       : mode === 'email' ? `${company.name} asks for your email once. No password needed.` : `Tell ${company.name} who you are. You only do this once on this browser.`} close={close}>
     <form className="form-stack" method="post" onSubmit={submit}>
+      {company.logo && <p className="popup-company"><img className="company-logo" src={company.logo} alt="" />{company.name}</p>}
       {mode === 'register' && <Label>Your name<Input autoComplete="name" value={name} onChange={e => setName(e.target.value)} maxLength={80} required /></Label>}
       <Label>Email address<Input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} required maxLength={254} placeholder="you@example.com" /></Label>
       {mode !== 'email' && <div className="grid gap-1.5"><Label htmlFor="visitor-password">Password</Label>

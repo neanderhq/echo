@@ -297,10 +297,7 @@ export async function checkBrowser(origin) {
     await expand.focus();
     await operator.keyboard.press('Enter');
     await expect(sidebar).toHaveCSS('width','256px');
-    const boards=operator.getByRole('navigation',{name:'Feedback boards'});
-    assert(await boards.evaluate(nav=>[...nav.querySelectorAll('button')].every(button=>
-      button.scrollWidth<=button.clientWidth+1 && button.getBoundingClientRect().right<=nav.getBoundingClientRect().right+1)),
-      'board name or count overflows the staff navigation');
+    await expect(operator.getByRole('combobox',{name:'Board'})).toContainText('All boards');
     await capture(operator,'staff-desktop');
     await type(operator,operator.getByRole('searchbox',{name:'Search feedback'}),title);
     await operator.keyboard.press('Enter');

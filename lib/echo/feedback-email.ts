@@ -2,7 +2,8 @@ import { z } from 'zod';
 import type { PoolClient } from 'pg';
 import { absent, insist, lockFeedbackDelivery, one, Problem, requireFeedbackDeliveryLock, requireUser, transaction, uuid, validate, type Context } from './db';
 import { mailConfig, sendEmail } from './mail';
-import { emailHtml } from './email-content';
+import { emailHtml, type EmailBrand } from './email-content';
+import { emailBrand } from './logo';
 import { manager, statusNames, type Status, type StatusEmailOutcome } from './model';
 import { effectiveVotes } from './feedback-read';
 
@@ -179,11 +180,11 @@ function definitiveRejection(error: unknown) {
   return code && code>=400 && code<500 && code!==408 ? code : null;
 }
 
-function emailContent(workspace:string, action:string, title:string, url:string, unsubscribe:string) {
+function emailContent(brand:EmailBrand, action:string, title:string, url:string, unsubscribe:string) {
   const heading=title||'An update on your feedback';
-  const text=workspace+' · Feedback\n\n'+action+(title?'\n\n'+title:'')+'\n\nView feedback\n'+url+
+  const text=brand.name+' · Feedback\n\n'+action+(title?'\n\n'+title:'')+'\n\nView feedback\n'+url+
     '\n\nUnsubscribe from feedback emails\n'+unsubscribe;
-  const html=emailHtml({brand:workspace,heading,message:action,
+  const html=emailHtml({brand,heading,message:action,
     action:{label:'View feedback',url},footer:{label:'Unsubscribe from feedback emails',url:unsubscribe}});
   return {text,html};
 }
@@ -209,7 +210,7 @@ async function deliver(job:Job, origin:string) {
       job.status ? 'The request moved to '+statusNames[job.status]+'.' :
       job.event==='reply' ? 'Someone replied to your comment.' : 'The team posted an update.';
     const title = person.audience==='public' ? person.title : '';
-    const content = emailContent(workspace.name,action,title,url.href,unsubscribe.href);
+    const content = emailContent(await emailBrand(db,workspace.slug),action,title,url.href,unsubscribe.href);
     let receipt: string;
     try { receipt = await sendEmail(person.email,subject,content,job.id); }
     catch (error) {

@@ -10,7 +10,7 @@ import { Choice, ChoiceItem } from './echo-choice';
 import { PageHeading } from './app-shell';
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Archive, ArrowDown, ArrowUp, Ban, ImageIcon, MoreHorizontal, Plus, Search, Tags, Trash2, Undo2 } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, Ban, MoreHorizontal, Plus, Search, Tags, Trash2, Undo2 } from 'lucide-react';
 import { boardIcon } from './echo-lists';
 import { audiences, roles, raisesRole, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
 import { InitialsAvatar } from './initials-avatar';
@@ -128,29 +128,7 @@ function ShareBoard({href,close}:{href:string;close:()=>void}){
   </Modal>;
 }
 
-function CompanyLogo({base,logo:shown,refresh}:{base:string;logo:string|null;refresh:()=>void}){
-  const action=useAction();
-  async function save(file:File|null){
-    const saved=await action.run(async()=>{
-      let logo=null;
-      if(file){
-        if(file.size>200*1024)throw new Error('Choose a PNG or JPEG image up to 200 KB.');
-        const data=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]??'');reader.onerror=()=>reject(new Error('The image could not be read.'));reader.readAsDataURL(file);});
-        logo={mime:file.type,data};
-      }
-      return send(base+'/logo',{logo});
-    },file?'Logo saved.':'Logo removed. Your initials are shown instead.');
-    if(saved)refresh();
-  }
-  return <section className="content-panel"><article className="setting-row">
-    {shown?<img className="company-logo" src={shown} alt="Current logo"/>:<div className="setting-icon"><ImageIcon size={20}/></div>}
-    <div className="grow"><h2>Company logo</h2><p>Shown at the top of your public page. PNG or JPEG, up to 200 KB.</p><NoticeBox error={action.error} message={action.message}/></div>
-    <div className="inline"><Button asChild variant="outline"><label className="cursor-pointer">{action.pending?'Saving…':shown?'Replace':'Upload'}
-      <input className="sr-only" type="file" accept="image/png,image/jpeg" disabled={action.pending} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void save(file);}}/></label></Button>
-      {shown&&<Button variant="outline" disabled={action.pending} onClick={()=>void save(null)}>Remove logo</Button>}</div>
-  </article></section>;
-}
-export function BoardsSettings({base,href,logo,boards,revision,refresh}:{base:string;href:string;logo:string|null;boards:Board[];revision:number;refresh:()=>void}){
+export function BoardsSettings({base,href,boards,revision,refresh}:{base:string;href:string;boards:Board[];revision:number;refresh:()=>void}){
   const [mode,setMode]=useState<{kind:'edit'|'categories'|'grants'|'share'|'archive';id?:string}>();
   const board=boards.find(b=>b.id===mode?.id);
   const [creating,setCreating]=useOpenForm('new-board');
@@ -184,7 +162,6 @@ export function BoardsSettings({base,href,logo,boards,revision,refresh}:{base:st
       <div className="setting-icon"><Archive size={20}/></div><div className="grow"><h2>{b.name}</h2><p>Archived · {b.total} {b.total===1?'post':'posts'}, hidden from customers</p></div>
       <Button variant="outline" aria-label={'Restore '+b.name} disabled={action.pending} onClick={()=>void putAway(b,false)}>Restore</Button>
     </article>)}</div></section>}
-    <CompanyLogo base={base} logo={logo} refresh={refresh}/>
     <Closing>{(creating||mode?.kind==='edit'&&board)&&<BoardEditor board={creating?undefined:board} base={base} close={close} refresh={refresh}/>}</Closing>
     <Closing>{mode?.kind==='categories'&&board&&<Categories board={board} base={base} close={close} refresh={refresh}/>}</Closing>
     <Closing>{mode?.kind==='archive'&&board&&!board.archived&&<Modal title={'Archive '+board.name+'?'} description={`Customers can no longer open this board${board.total?` or its ${board.total} ${board.total===1?'post':'posts'}`:''}, and links to them stop working.`} close={close}>

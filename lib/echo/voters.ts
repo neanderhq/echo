@@ -5,6 +5,7 @@ import { absent, audit, insist, one, Problem, requireUser, uuid, validate, word,
 import { canonical, csvCell, effectiveVotes } from './feedback-read';
 import { manager, staff } from './model';
 import { accountEmail } from './email-content';
+import { emailBrand } from './logo';
 import { mailConfig, sendEmail } from './mail';
 import { budgetTransaction, limitCustomerMail, reserveAccountAttempt } from './onboarding';
 import { findVisitor } from './visitor';
@@ -76,13 +77,13 @@ export async function addVoter(workspace: string, req: Request, id: string, valu
     await db.query('INSERT INTO customer_votes(post_id,account_id,added_by,note,notify) VALUES($1,$2,$3,$4,$5)', [post.id, person.id, actor.id, input.note, input.notify]);
     await audit(ctx, 'Added a vote for a customer', post.id);
     const { title } = (await one<{ title: string }>(db, 'SELECT title FROM posts WHERE id=$1', [post.id]))!;
-    return { post: post.id, title, company: ctx.workspace.name, name: person.name };
+    return { post: post.id, title, brand: input.notify ? await emailBrand(db, ctx.workspace.slug) : undefined, company: ctx.workspace.name, name: person.name };
   });
   if (!input.notify) return { name: saved.name };
   const subject = `${saved.company} added your vote`;
   const url = new URL(`/w/${workspace}/post/${saved.post}`, mailConfig().origin).href;
   try {
-    await sendEmail(input.email, subject, accountEmail(subject, `The ${saved.company} team added your vote for “${saved.title}”. You can follow it on their feedback page.`, { label: 'See the idea', url }, saved.company));
+    await sendEmail(input.email, subject, accountEmail(subject, `The ${saved.company} team added your vote for “${saved.title}”. You can follow it on their feedback page.`, { label: 'See the idea', url }, saved.brand));
     return { name: saved.name, emailed: true };
   } catch {
     console.error('Echo could not confirm acceptance of a vote email.');

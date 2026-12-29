@@ -2,9 +2,10 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
-import { Activity, ArrowDownWideNarrow, ArrowUpRight, Bell, BookOpen, LayoutDashboard, LayoutGrid, MessageCircle, Share2, Users } from 'lucide-react';
+import { Activity, ArrowDownWideNarrow, ArrowUpRight, Bell, BookOpen, Building2, LayoutDashboard, LayoutGrid, MessageCircle, Share2, Users } from 'lucide-react';
 import { manager, staff, type Board, type Viewer } from '../lib/echo/model';
 import { AppShell, type Destination } from './app-shell';
+import { CompanySettings } from './team-company';
 import { Dashboard } from './team-dashboard';
 import { firstFeedback, PostList } from './echo-lists';
 import { Inbox } from './echo-inbox';
@@ -33,7 +34,7 @@ function pagesFor(home: string, viewer: Viewer) {
   ];
   const manage: Destination[] = [];
   if (manager(viewer.role)) workspace.push({ label: 'Releases', href: home + '/releases', icon: BookOpen });
-  if (viewer.role === 'admin') manage.push({ label: 'Boards', href: home + '/boards', icon: LayoutGrid }, { label: 'People', href: home + '/people', icon: Users }, { label: 'Share', href: home + '/share', icon: Share2 });
+  if (viewer.role === 'admin') manage.push({ label: 'Company', href: home + '/company', icon: Building2 }, { label: 'Boards', href: home + '/boards', icon: LayoutGrid }, { label: 'People', href: home + '/people', icon: Users }, { label: 'Share', href: home + '/share', icon: Share2 });
   if (manager(viewer.role)) manage.push({ label: 'Activity', href: home + '/activity', icon: Activity });
   return { workspace, manage };
 }
@@ -139,6 +140,7 @@ export function TeamPage({ view }: { view: string[] }) {
     if (area === 'prioritization') return <Prioritization base={base} href={href} canWrite={manager(viewer.role)} />;
     if (area === 'releases' && manager(viewer.role)) return <StaffReleases {...team} />;
     if (area === 'boards' && viewer.role === 'admin') return <BoardsSettings {...team} boards={team.allBoards} />;
+    if (area === 'company' && viewer.role === 'admin') return <CompanySettings {...team} />;
     if (area === 'people' && viewer.role === 'admin') return <PeopleSettings {...team} invitationsEnabled={team.email} />;
     if (area === 'share' && viewer.role === 'admin') return <SharePage {...team} />;
     if (area === 'activity' && manager(viewer.role)) return <ActivityPage {...team} />;

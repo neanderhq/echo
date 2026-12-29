@@ -5,7 +5,6 @@ import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
 import { Choice, ChoiceGroup, ChoiceItem } from './echo-choice';
 import { PageHeading } from './app-shell';
-import { SlideMark } from './motion';
 import Link from 'next/link';
 import { usePathname,useRouter,useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -22,17 +21,10 @@ export function boardIcon(board:Board,size=15){return board.audience==='public'?
 /** The first request of the feedback list, so it can be loaded ahead. */
 export const firstFeedback=(base:string,staffView:boolean)=>base+'/posts?sort=trending&archived=0&page=1'+(staffView?'&staff=1':'');
 export function BoardList({boards,selected,choose}:{boards:Board[];selected:string;choose:(id:string)=>void}){
-  const track=useRef<HTMLElement>(null);
-  // On a phone the tabs scroll sideways, so the chosen one is brought into view.
-  useEffect(()=>{
-    const nav=track.current, on=nav?.querySelector<HTMLElement>('[aria-pressed=true]');
-    if(nav&&on&&nav.scrollWidth>nav.clientWidth)nav.scrollLeft=on.offsetLeft-(nav.clientWidth-on.offsetWidth)/2;
-  },[selected]);
-  return <nav ref={track} className="board-tabs" data-slide-track="" aria-label="Feedback boards"><SlideMark className="rounded-md bg-background shadow-sm"/>
-    <Button variant="ghost" onClick={()=>choose('')} aria-pressed={!selected}><span>All feedback</span><small>{boards.reduce((n,b)=>n+b.total,0)}</small></Button>
-    {boards.map(b=><Button variant="ghost" key={b.id} onClick={()=>choose(b.id)} aria-pressed={selected===b.id}>
-      {b.audience!=='public'&&boardIcon(b)}<span>{b.name}</span><small>{b.total}</small></Button>)}
-  </nav>;
+  return <Choice quiet label="Board" value={selected} onValueChange={choose}>
+    <ChoiceItem value="">All boards ({boards.reduce((n,b)=>n+b.total,0)})</ChoiceItem>
+    {boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.audience!=='public'&&boardIcon(b)}{b.name} ({b.total})</ChoiceItem>)}
+  </Choice>;
 }
 export function CreatePost({base,href,boards,board,viewer,identify,close,refresh,onOpen}:{viewer:Viewer|null;identify?:Identify;base:string;href:string;boards:Board[];board:string;close:()=>void;refresh:()=>void;onOpen:(id:string)=>void}){
   const [selected,setSelected]=useState(board||boards.find(b=>b.audience==='public')?.id||boards[0]?.id||'');
@@ -145,14 +137,14 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
       {manager(viewer?.role)&&<Button asChild variant="outline"><a href={base+'/export?'+csv}><Download size={16}/> CSV</a></Button>}{create}
     </PageHeading>:<section className="hero"><div className="hero-content">
       <h1>Help shape what’s next.</h1><p>Share an idea, vote for what matters, and see what we’re building.</p>
-      </div></section>}
+      </div>{create}</section>}
     <div className="feedback-list">
-      <div className="list-tools"><BoardList boards={boards} selected={filter.board} choose={choose}/>{!staffView&&create}</div>
       {!staffView&&<h2 className="sr-only">{selected?.name??'All feedback'}</h2>}
       {selected?.description&&<p className="muted">{selected.description}</p>}
       <section className="content-panel" aria-busy={!data&&!error}>
         <form className="filter-bar" aria-label="Feedback filters" onSubmit={apply}>
           <Label className="searchbox"><Search size={17}/><span className="sr-only">Search feedback</span><Input type="search" value={text} maxLength={120} placeholder="Search feedback" onChange={e=>search(e.target.value)}/></Label>
+          {boards.length>1&&<BoardList boards={boards} selected={filter.board} choose={choose}/>}
           <Button variant="outline" type="button" aria-expanded={filterOpen} onClick={()=>setFilterOpen(!filterOpen)}><ListFilter size={16}/> Filters{inUse>0&&<span className="filter-count">{inUse}</span>}</Button>
           {filterOpen&&<div className="filter-extra">
             <Choice label="Sort" value={filter.sort} onValueChange={next=>set({sort:next})}><ChoiceItem value="trending">Trending</ChoiceItem><ChoiceItem value="top">Top voted</ChoiceItem><ChoiceItem value="newest">Newest</ChoiceItem></Choice>

@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, legacyAccountKey, portalCookie, protectedWriteContext, revokeWorkspaceSignIn, startSession } from './auth';
 import { absent, audit, insist, one, Problem, requireFeedbackDeliveryLock, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
+import { emailBrand } from './logo';
 import { deliverCode, deliverLink, mailConfig } from './mail';
 import { hashPassword, verifyPassword } from './password.mjs';
 import type { Role, Viewer, VisitorAction } from './model';
@@ -107,9 +108,10 @@ export async function issue(db: PoolClient, kind: Kind, email: string, workspace
 export async function send(link: Awaited<ReturnType<typeof issue>>, introduction: string, from?: Sender, code?: string) {
   try {
     const {subject,label} = messages[link.kind](productFor(from));
-    if (code) return await deliverCode(link.email, `${code} is your code for ${productFor(from)}`, introduction, code, from?.name);
+    const brand = from && await transaction(false, db => emailBrand(db, from.slug));
+    if (code) return await deliverCode(link.email, `${code} is your code for ${productFor(from)}`, introduction, code, brand);
     await deliverLink(link.email, subject, introduction, label, link.token,
-      {brand:from?.name,path:from&&link.kind==='visitor'?'/w/'+from.slug+'/confirm':'/join'});
+      {brand,path:from&&link.kind==='visitor'?'/w/'+from.slug+'/confirm':'/join'});
   } catch (error) {
     await transaction(true, db => db.query('UPDATE onboarding_links SET revoked_at=now() WHERE id=$1 AND used_at IS NULL', [link.id]));
     throw error;
