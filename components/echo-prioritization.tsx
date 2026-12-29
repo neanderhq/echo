@@ -143,7 +143,7 @@ export function Prioritization({ base, href, canWrite }: { base: string; href: s
         <p className="text-sm text-muted-foreground">Compare impact and effort, then rank candidates by RICE.</p></div>
       {canWrite && data && <Button variant="outline" onClick={() => setEditingSettings(true)}><Settings2 size={16}/> Scoring settings</Button>}
     </div>
-    <NoticeBox error={state?.error} message={message}/>
+    <NoticeBox error={state?.error} message={message} retry={state?.retry}/>
     {data && <div className="content-panel px-4 py-3 text-sm">
       <p><strong>RICE</strong> = Reach × Impact × Confidence ÷ Effort</p>
       <dl className="mt-2 grid gap-2 sm:grid-cols-3">

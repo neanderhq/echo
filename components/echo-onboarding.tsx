@@ -118,7 +118,7 @@ export function CompleteSetup() {
       </>}
       {newAccount&&<div data-auth-field=""><label htmlFor="name">Full name</label>
         <input id="name" value={name} onChange={e=>setName(e.target.value)} required maxLength={80} autoComplete="name"/></div>}
-      {!emailSignIn&&<PasswordField label={reset?'New password':'Password'} value={password} onChange={e=>setPassword(e.target.value)} maxLength={128}
+      {!emailSignIn&&<PasswordField label={reset?'New password':details.requiresWorkspacePassword?'Your Neander Customer Feedback password':'Password'} value={password} onChange={e=>setPassword(e.target.value)} maxLength={128}
         minLength={newAccount||reset?12:undefined} autoComplete={newAccount||reset?'new-password':'current-password'}>
         {(newAccount||reset)&&<p data-auth-hint="">Use at least 12 characters.</p>}</PasswordField>}
       {details.requiresWorkspacePassword&&<PasswordField id="workspace-password" label="Your existing workspace password" value={workspacePassword}

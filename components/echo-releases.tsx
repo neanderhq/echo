@@ -11,7 +11,7 @@ import { useState, type FormEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { ArrowLeft, ArrowUpRight, FileText, Pencil, Plus, Rocket } from 'lucide-react';
 import {releaseKinds,type Post,type Release,type ReleaseKind} from '../lib/echo/model';
-import { Closing,day,Empty,Loading,Modal,NoticeBox,send,splitWords,useAction,useData} from './echo-ui';
+import { Closing,useLeave,day,Empty,Loading,Modal,NoticeBox,send,splitWords,useAction,useData} from './echo-ui';
 
 function ReleaseCard({entry,href,detail=false}:{entry:Release;href:string;detail?:boolean}){
   return <article className="release-card content-panel"><header className="inline">
@@ -24,14 +24,14 @@ function ReleaseCard({entry,href,detail=false}:{entry:Release;href:string;detail
   </article>;
 }
 export function PublicReleases({base,href,id,revision}:{base:string;href:string;id?:string;revision:number}){
-  const {data,error}=useData<Release|Release[]>(base+'/releases'+(id?'/'+id:''),revision)??{};
+  const {data,error,retry}=useData<Release|Release[]>(base+'/releases'+(id?'/'+id:''),revision)??{};
   const [q,setQ]=useState('');
   const list=Array.isArray(data)?data.filter(entry=>[entry.title,entry.body,...entry.labels].join(' ').toLowerCase().includes(q.trim().toLowerCase())):[];
   return id?<div className="release-layout"><Link className="back-link" href={href+'/changelog'}><ArrowLeft size={17}/> Back to changelog</Link>
-    {error?<NoticeBox error={error}/>:!data?<Loading/>:!Array.isArray(data)&&<ReleaseCard entry={data} href={href} detail/>}</div>:
+    {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:!Array.isArray(data)&&<ReleaseCard entry={data} href={href} detail/>}</div>:
   <><section className="hero release-hero"><div className="hero-content"><h1>Good things shipped.</h1><p>The latest improvements, fixes and new features.</p></div></section>
   <div className="release-layout"><Label className="release-search">Search updates<Input type="search" value={q} onChange={e=>setQ(e.target.value)} placeholder="Find a release"/></Label>
-    {error?<NoticeBox error={error}/>:!data?<Loading/>:list.length?list.map(entry=><ReleaseCard key={entry.id} entry={entry} href={href}/>):<Empty title={q?'No matching updates':'No updates yet'} description={q?'Try another search.':'Published updates will appear here.'}/>}</div></>;
+    {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:list.length?list.map(entry=><ReleaseCard key={entry.id} entry={entry} href={href}/>):<Empty title={q?'No matching updates':'No updates yet'} description={q?'Try another search.':'Published updates will appear here.'}/>}</div></>;
 }
 function ReleaseEditor({entry,base,href,close,refresh}:{entry?:Release;base:string;href:string;close:()=>void;refresh:()=>void}){
   const [title,setTitle]=useState(entry?.title??'');
@@ -44,6 +44,8 @@ function ReleaseEditor({entry,base,href,close,refresh}:{entry?:Release;base:stri
   const [search,setSearch]=useState('');
   const [preview,setPreview]=useState(false);
   const action=useAction();
+  const changed=title!==(entry?.title??'')||body!==(entry?.body??'')||labels!==(entry?.labels.join(', ')??'')||kind!==(entry?.kind??'new')||links.map(l=>l.id).join()!==(entry?.links??[]).map(l=>l.id).join();
+  const {leave,question}=useLeave(changed,close);
   const choices=useData<{posts:Post[]}>(open&&search.trim()?base+'/release-options?'+new URLSearchParams({q:search}):null);
   async function save(e:FormEvent){
     e.preventDefault();
@@ -51,7 +53,7 @@ function ReleaseEditor({entry,base,href,close,refresh}:{entry?:Release;base:stri
     const result=await action.run(()=>send(base+'/releases'+(entry?'/'+entry.id:''),entry?{...value,version:entry.version}:value));
     if(result){refresh();close();}
   }
-  return <Modal title={entry?'Edit release':'New release'} description="Review the entry as customers will see it before publishing." close={close}>
+  return <Modal title={entry?'Edit release':'New release'} description="Review the entry as customers will see it before publishing." close={leave}>{question}
     <form className="form-stack" onSubmit={save}>
       <div className="inline"><Button type="button" variant="outline" aria-pressed={!preview} onClick={()=>setPreview(false)}>Edit</Button><Button type="button" variant="outline" aria-pressed={preview} onClick={()=>setPreview(true)}>Preview</Button></div>
       {preview?<ReleaseCard entry={{id:entry?.id??'',title:title||'Untitled release',body,kind,labels:splitWords(labels),published_at:entry?.published_at??null,version:entry?.version??0,links}} href={href} detail/>:<>
@@ -70,19 +72,19 @@ function ReleaseEditor({entry,base,href,close,refresh}:{entry?:Release;base:stri
         </div>
       </>}
       <NoticeBox error={action.error}/>
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button>
+      <div className="form-actions"><Button type="button" variant="outline" onClick={leave}>Cancel</Button>
       <Button disabled={action.pending||preview}>{entry?.published_at?'Save update':'Save draft'}</Button></div>
     </form>
   </Modal>;
 }
 export function StaffReleases({base,href,revision,refresh}:{base:string;href:string;revision:number;refresh:()=>void}){
-  const {data,error}=useData<Release[]>(base+'/releases?staff=1',revision)??{};
+  const {data,error,retry}=useData<Release[]>(base+'/releases?staff=1',revision)??{};
   const [editor,setEditor]=useState<Release|'new'>();
   const [publication,setPublication]=useState<Release>();
   const action=useAction();
   return <><PageHeading title="Releases" description="Write and publish updates for your customers."><Button onClick={()=>setEditor('new')}><Plus size={16}/> New release</Button></PageHeading>
   <section className="content-panel">
-  {error?<NoticeBox error={error}/>:!data?<Loading/>:!data.length?<Empty title="No release notes yet"/>:<div className="settings-list">{data.map(entry=><article key={entry.id} className="setting-row">
+  {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:!data.length?<Empty title="No release notes yet"/>:<div className="settings-list">{data.map(entry=><article key={entry.id} className="setting-row">
     <span className="setting-icon"><FileText size={19}/></span><div className="grow"><h2>{entry.title}</h2><p>{entry.published_at?day(entry.published_at):'Draft'} · <span className="capitalize">{entry.kind}</span></p></div>
     <div className="inline">{entry.published_at&&<Button asChild variant="outline"><Link href={href+'/changelog/'+entry.id} target="_blank">View</Link></Button>}
     <Button variant="outline" aria-label={'Edit '+entry.title} onClick={()=>setEditor(entry)}><Pencil size={15}/> Edit</Button>

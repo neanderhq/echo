@@ -295,7 +295,7 @@ export async function invite(workspace: string, req: Request, value: unknown) {
     await limit(db, 'invite-workspace:' + ctx.workspace.id, 20);
     await limit(db, 'invite-account:' + requireUser(ctx).id, 40);
     const link = await issue(db,'staff',input.email,ctx.workspace.id,{role:input.role});
-    await audit(ctx,'invitation.create',link.id);
+    await audit(ctx,'Invited a teammate',link.id);
     return {name:ctx.workspace.name,link};
   });
   await send(outcome.link,'You’ve been invited to join ' + outcome.name + ' in Neander Customer Feedback as ' + input.role + '. The invitation is valid for 48 hours.');
@@ -310,7 +310,7 @@ export async function cancelInvitation(ctx: Context, value: string) {
     AND kind='staff' AND used_at IS NULL AND revoked_at IS NULL RETURNING id
   `,[id,ctx.workspace.id]);
   if (!removed) throw absent();
-  await audit(ctx,'invitation.cancel',id);
+  await audit(ctx,'Cancelled an invitation',id);
   return {cancelled:true};
 }
 

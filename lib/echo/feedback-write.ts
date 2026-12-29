@@ -255,7 +255,7 @@ export async function archive(ctx:Context,id:string,value:unknown) {
 const maxBytes=2*1024*1024;
 const maxUploaderBytes=16*1024*1024;
 const maxWorkspaceBytes=128*1024*1024;
-const attachment=z.object({name:word('Filename',120).refine(v=>!/[/\\\r\n]/.test(v),'Choose a filename without slashes.'),mime:z.enum(['image/png','image/jpeg','application/pdf','text/plain']),data:z.string().max(Math.ceil(maxBytes/3)*4).regex(/^[A-Za-z0-9+/]+={0,2}$/)}).strict();
+const attachment=z.object({name:word('Filename',120).refine(v=>!/[/\\\r\n]/.test(v),'Choose a filename without slashes.'),mime:z.enum(['image/png','image/jpeg','application/pdf','text/plain'],'Choose a PNG, JPEG, PDF or text file.'),data:z.string().max(Math.ceil(maxBytes/3)*4).regex(/^[A-Za-z0-9+/]+={0,2}$/)}).strict();
 function matchesFile(bytes:Buffer,mime:string) {
   if(mime==='image/png') return bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
   if(mime==='image/jpeg') return bytes.subarray(0,3).equals(Buffer.from([255,216,255]));

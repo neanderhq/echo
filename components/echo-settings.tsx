@@ -194,14 +194,14 @@ export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:
   const [selected,setSelected]=useState<Member>();
   const [inviting,setInviting]=useState(false);
   const [inviteSent,setInviteSent]=useState(false);
-  const {data,error}=useData<MemberList>(base+'/members?'+new URLSearchParams({q,page:String(page),kind}),revision)??{};
+  const {data,error,retry}=useData<MemberList>(base+'/members?'+new URLSearchParams({q,page:String(page),kind}),revision)??{};
   return <><PageHeading title="People" description="Review members and manage workspace access.">{invitationsEnabled&&<Button onClick={()=>{setInviteSent(false);setInviting(true);}}><Plus size={16}/> Invite teammate</Button>}</PageHeading>
     <section className="content-panel">
     <form className="filter-bar" onSubmit={e=>{e.preventDefault();setQ(draft);setPage(1);}}>
       <Label className="searchbox"><Search size={16}/><span className="sr-only">Search people</span><Input type="search" value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Name or email" maxLength={100}/></Label>
       <Choice label="Group" value={kind} onValueChange={next=>{setKind(next);setPage(1);}}><ChoiceItem value="staff">Staff</ChoiceItem><ChoiceItem value="customer">Customers</ChoiceItem><ChoiceItem value="all">Everyone</ChoiceItem></Choice><Button variant="outline">Search</Button>
     </form>
-    {error?<NoticeBox error={error}/>:!data?<Loading/>:<>
+    {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:<>
      <p className="result-meta" aria-live="polite">{data.total} {data.total===1?'member':'members'}</p>
      {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><InitialsAvatar id={m.id} name={m.name}/><div className="grow"><h2>{m.name}</h2><p className="max-sm:truncate" title={m.email}>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:m.pendingSignIn?'Pending sign-in':'Inactive'}</Badge>
       <Button variant="outline" aria-label={'Edit '+m.name} onClick={()=>setSelected(m)}>Edit</Button></article>)}</div>:<Empty title="No matching members"/>}
@@ -214,12 +214,14 @@ export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:
     <Closing>{selected&&<MemberEditor m={selected} base={base} refresh={refresh} close={()=>setSelected(undefined)}/>}</Closing>
   </>;
 }
+// Records written before these actions had readable names.
+const earlierNames:Record<string,string>={'invitation.create':'Invited a teammate','invitation.cancel':'Cancelled an invitation'};
 export function ActivityPage({base,revision}:{base:string;revision:number}){
   const [page,setPage]=useState(1);
-  const {data,error}=useData<{activity:Activity[];total:number;page:number;pageSize:number}>(base+'/activity?page='+page,revision)??{};
+  const {data,error,retry}=useData<{activity:Activity[];total:number;page:number;pageSize:number}>(base+'/activity?page='+page,revision)??{};
   return <><PageHeading title="Activity" description="Changes made by the product team."/><section className="content-panel">
-  {error?<NoticeBox error={error}/>:!data?<Loading/>:data.activity.length?<><div className="settings-list">{data.activity.map(entry=><article className="setting-row" key={entry.id}><InitialsAvatar name={entry.actor}/>
-   <div className="grow"><h2>{entry.action}</h2><p>{entry.actor}</p></div><time dateTime={entry.at}>{day(entry.at)}</time></article>)}</div>
+  {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:data.activity.length?<><div className="settings-list">{data.activity.map(entry=><article className="setting-row" key={entry.id}><InitialsAvatar name={entry.actor}/>
+   <div className="grow"><h2>{earlierNames[entry.action]??entry.action}</h2><p>{entry.actor}</p></div><time dateTime={entry.at}>{day(entry.at)}</time></article>)}</div>
    <PageNav page={page} size={data.pageSize} total={data.total} change={setPage}/></>:<Empty title="No team activity yet"/>}
   </section></>;
 }

@@ -11,7 +11,7 @@ type Preference = { enabled:boolean; verified:boolean; available:boolean };
 
 export function FeedbackEmailPreference({base}:{base:string}) {
   const state=useData<Preference>(base+'/email-preference');
-  if (state?.error) return <NoticeBox error={state.error}/>;
+  if (state?.error) return <NoticeBox error={state.error} retry={state.retry}/>;
   if (!state?.data) return <Loading/>;
   return <PreferenceForm base={base} initial={state.data}/>;
 }
@@ -50,7 +50,7 @@ export function FeedbackEmailDelivery({base}:{base:string}) {
   const [revision,setRevision]=useState(0);
   const state=useData<Delivery>(base+'/email-delivery',revision);
   const action=useAction();
-  if(state?.error) return <NoticeBox error={state.error}/>;
+  if(state?.error) return <NoticeBox error={state.error} retry={state.retry}/>;
   if(!state?.data) return <Loading/>;
   const {counts,scheduled,preview}=state.data;
   const hasFailed=counts.some(item=>item.state==='failed'&&item.count>0);

@@ -6,30 +6,25 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, Di
 import { PageSkeleton, Shimmer } from './motion';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, X } from 'lucide-react';
+import { api, RequestProblem } from '../lib/echo/request';
 import { statusNames, type Status, type Viewer, type VisitorAction } from '../lib/echo/model';
 
-export class RequestProblem extends Error {
-  constructor(public status:number,message:string){super(message);}
-}
-export async function api<T>(url:string,options?:RequestInit):Promise<T> {
-  const response=await fetch(url,{cache:'no-store',...options});
-  const result=await response.json().catch(()=>({error:'The workspace did not return a response. Try again.'}));
-  if(!response.ok) throw new RequestProblem(response.status,result.error || 'The workspace could not complete this request.');
-  return result as T;
-}
+export { api, RequestProblem };
 export function send<T=unknown>(url:string,data?:unknown,method='POST'){
   return api<T>(url,{method,headers:{'Content-Type':'application/json'},body:method==='DELETE'?undefined:JSON.stringify(data??{})});
 }
 export function useData<T>(url:string|null,revision=0){
-  const [state,set]=useState<{url:string;data?:T;error?:string;status?:number}>();
+  const [state,set]=useState<{url:string;data?:T;error?:string;status?:number;retry?:()=>void}>();
+  const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     if(!url)return;
     const controller=new AbortController();
-    api<T>(url,{signal:controller.signal}).then(data=>set({url,data}),error=>{
-      if(!controller.signal.aborted)set({url,error:error.message,status:error.status});
+    // A newer request replaces this one, so a cancelled answer is never shown.
+    api<T>(url,{signal:controller.signal}).then(data=>{if(!controller.signal.aborted)set({url,data});},error=>{
+      if(!controller.signal.aborted)set({url,error:error.message,status:error.status,retry:()=>setAttempt(n=>n+1)});
     });
     return ()=>controller.abort();
-  },[url,revision]);
+  },[url,revision,attempt]);
   return state?.url===url?state:undefined;
 }
 export function useAction(){
@@ -83,11 +78,11 @@ export function useParticipation(base: string, viewer: Viewer | null, identify?:
   }
   return { ...action, submit };
 }
-export function NoticeBox({error,message}:{error?:string;message?:string}){
+export function NoticeBox({error,message,retry}:{error?:string;message?:string;retry?:()=>void}){
   if(!error&&!message)return null;
   return <Alert role={error?'alert':'status'} variant={error?'destructive':'default'} className={error?'notice *:data-[slot=alert-description]:text-destructive':'notice'}>
     {error?<CircleAlert/>:<CircleCheck/>}
-    <AlertDescription>{error||message}</AlertDescription>
+    <AlertDescription>{error||message}{error&&retry&&<Button type="button" variant="outline" size="sm" className="mt-2" onClick={retry}>Try again</Button>}</AlertDescription>
   </Alert>;
 }
 export function Loading(){
@@ -151,3 +146,13 @@ export function day(value:string){
   return new Intl.DateTimeFormat('en',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).format(new Date(value));
 }
 export function splitWords(text:string){return text.split(',').map(x=>x.trim()).filter(Boolean);}
+
+/** Asks before a form with typed text is closed. Use `leave` wherever the form can be closed. */
+export function useLeave(changed:boolean,close:()=>void){
+  const [asking,setAsking]=useState(false);
+  const leave=()=>{if(changed)setAsking(true);else close();};
+  const question=<Closing>{asking&&<Modal title="Discard what you typed?" description="Your text is not saved yet." close={()=>setAsking(false)}>
+    <div className="form-actions"><Button type="button" variant="outline" onClick={()=>setAsking(false)}>Keep editing</Button>
+      <Button type="button" variant="destructive" onClick={close}>Discard</Button></div></Modal>}</Closing>;
+  return {leave,question};
+}

@@ -36,7 +36,15 @@ const search = z.object({
   page: z.coerce.number().int().min(1).max(10000).default(1),
   archived: z.enum(['0','1']).default('0'),
   show: z.enum(feedbackViews).optional(),
+  similar: z.literal('1').optional(),
 });
+// Words that say nothing about what an idea is about.
+const commonWords = new Set(['about','able','added','adding','also','allow','could','from','have','into','like','make','more','need','needs','other','please','should','some','support','that','their','them','there','this','want','when','where','which','will','with','would','your']);
+export function topicWords(title: string) {
+  const words = title.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+  return [...new Set(words)].filter(word => !commonWords.has(word) && !['add','and','can','for','the','you','are','not'].includes(word)).slice(0,12);
+}
+const sharedWords = "(SELECT count(*) FROM unnest(string_to_array($8,' ')) word WHERE strpos(lower(p.title),word)>0)";
 // Views of the team inbox. A post waits for a reply while its newest public message is a customer's.
 const active = "p.status NOT IN ('complete','closed')";
 const showing = {
@@ -96,12 +104,13 @@ export async function listPosts(ctx: Context, params: URLSearchParams, mode: Pos
     `, [...visibility(ctx),input.category]);
     if (!category || input.board && input.board !== category.board_id) throw new Problem(400,'Select a category on an accessible board.');
   }
+  const similar = input.similar && topicWords(input.q).join(' ');
   const where = ` WHERE b.workspace_id=$1 AND ${boardAccess} AND p.archived=$4 AND p.merged_into IS NULL
     AND ($5::uuid IS NULL OR p.board_id=$5) AND ($6::uuid IS NULL OR p.category_id=$6)
     AND ($7::text IS NULL OR p.status=$7)
-    AND ($8='' OR strpos(lower(p.title),lower($8))>0 OR strpos(lower(p.body),lower($8))>0)` +
+    AND ` + (similar ? sharedWords+'>0' : "($8='' OR strpos(lower(p.title),lower($8))>0 OR strpos(lower(p.body),lower($8))>0)") +
     (mode === 'release-options' ? " AND b.audience='public'" : '') + (input.show ? showing[input.show] : '');
-  const args = [...visibility(ctx),input.archived==='1',input.board??null,input.category??null,input.status??null,input.q];
+  const args = [...visibility(ctx),input.archived==='1',input.board??null,input.category??null,input.status??null,similar||input.q];
   if (mode === 'roadmap') {
     const roadmapArgs = [...args,roadmapStatuses];
     const totals = (await ctx.db.query<{status:Status;total:number}>(`
@@ -127,7 +136,7 @@ export async function listPosts(ctx: Context, params: URLSearchParams, mode: Pos
   `, args);
   if (mode === 'export' && (total?.total ?? 0) > 25000) throw new Problem(422,'Narrow your filters to 25,000 rows or fewer before exporting.');
   const page = mode !== 'export';
-  const rows = (await ctx.db.query<Post>(projection+(staffView?privateFields:'')+joins+where+` ORDER BY ${orderBy[input.sort]}`+
+  const rows = (await ctx.db.query<Post>(projection+(staffView?privateFields:'')+joins+where+` ORDER BY ${similar?sharedWords+' DESC,':''}${orderBy[input.sort]}`+
     (page?' LIMIT $9 OFFSET $10':''),
     page?[...args,pageSize,(input.page-1)*pageSize]:args)).rows;
   return { posts:rows,total:total?.total??0,page:input.page,pageSize };

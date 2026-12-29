@@ -412,11 +412,12 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
     await page.getByLabel('Your Neander Customer Feedback password',{exact:true}).fill(replacementPassword);
     await page.getByLabel('Your existing workspace password',{exact:true}).fill(password);
     const pending=page.waitForResponse(response=>response.url().endsWith('/api/onboarding/complete'));
-    await page.getByRole('button',{name:'Join feedback portal',exact:true}).click();
+    await page.getByRole('button',{name:'Continue',exact:true}).click();
     const response=await pending;
     assert.equal(response.status(),200);
     await page.waitForURL(origin+'/w/'+slug+'/board/feedback');
-    const workspaceView=await page.request.get(origin+api);
+    const visitorApi='/api/portal/'+slug;
+    const workspaceView=await page.request.get(origin+visitorApi);
     assert.equal(workspaceView.status(),200);
     attached=await workspaceView.json();
     assert.ok(attached.boards.some(board=>board.id===privateBoard));
@@ -425,7 +426,7 @@ export async function checkOnboardingRetirement(origin, sql, mailbox) {
     const currentBoardVersion=Number(sql(`SELECT version FROM boards WHERE id='${privateBoard}'`));
     assert.equal(currentBoardVersion,oldBoardVersion+1);
     await post(grantRoute,{account:linkedAccount.viewer.id,active:false,version:currentBoardVersion},200,ownerSession);
-    const revoked=await page.request.get(origin+api);
+    const revoked=await page.request.get(origin+visitorApi);
     assert.ok(!(await revoked.json()).boards.some(board=>board.id===privateBoard));
   } finally {
     await linkingBrowser.close();

@@ -33,7 +33,7 @@ function EvidencePicker({ base, post, kind, linked, close, changed }: {
       <Label className="form-stack small">{kind === 'submission' ? 'Search submissions' : 'Search support observations'}
         <Input type="search" value={q} maxLength={120} onChange={e => { setQ(e.target.value); setPage(1); }}/>
       </Label>
-      <NoticeBox error={state?.error || action.error} message={action.message}/>
+      <NoticeBox error={state?.error || action.error} retry={state?.retry} message={action.message}/>
       {!state ? <Loading/> : sources?.length ? <ul className="max-h-64 divide-y overflow-auto rounded-md border">
         {sources.map(source => {
           const already = linked.some(item => item.kind === kind && item.id === source.id);
@@ -98,7 +98,7 @@ export function CandidateEvidence({ base, href, post, canWrite }: { base: string
     <h2 className="font-semibold">Linked evidence</h2>
     {state?.data && <p className="mt-1 text-sm text-muted-foreground">{sources.length} distinct {sources.length === 1 ? 'source' : 'sources'} · Staff only</p>}
     <div className="mt-3 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
-      <NoticeBox error={state?.error || action.error} message={message || action.message}/>
+      <NoticeBox error={state?.error || action.error} retry={state?.retry} message={message || action.message}/>
       {!state ? <Loading/> : sources.length > 0 ? <ul className="divide-y">
         {sources.map(source => <li key={source.kind + source.id} className="flex items-start justify-between gap-3 py-3">
           <div className="min-w-0 break-words">

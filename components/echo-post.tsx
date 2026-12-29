@@ -8,6 +8,7 @@ import { Label } from './ui/label';
 import { Checkbox } from './ui/checkbox';
 import { Choice, ChoiceItem } from './echo-choice';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useRef, useState, type FormEvent } from 'react';
 import { Archive, ArrowLeft, Bell, BellOff, FileText, GitMerge, MessageCircle, Pencil, Plus, Undo2 } from 'lucide-react';
 import { manager, priorities,statuses,statusNames, type Attachment, type Board, type Comment, type Post, type Priority, type Status, type StatusEmailOutcome, type Viewer } from '../lib/echo/model';
@@ -98,7 +99,7 @@ function MergeDialog({post,base,close,refresh,openTarget}:{post:Post;base:string
   const [q,setQ]=useState('');
   const [page,setPage]=useState(1);
   const [target,setTarget]=useState<Post>();
-  const {data,error}=useData<{posts:Post[];total:number;pageSize:number}>(base+'/posts?'+new URLSearchParams({staff:'1',board:post.board_id,q,page:String(page)}))??{};
+  const {data,error,retry}=useData<{posts:Post[];total:number;pageSize:number}>(base+'/posts?'+new URLSearchParams({staff:'1',board:post.board_id,q,page:String(page)}))??{};
   const action=useAction();
   async function merge(){
     if(!target)return;
@@ -110,7 +111,7 @@ function MergeDialog({post,base,close,refresh,openTarget}:{post:Post;base:string
       <form className="inline" onSubmit={e=>{e.preventDefault();setQ(draft);setPage(1);setTarget(undefined);}}>
         <Label className="grow">Find a post<Input value={draft} onChange={e=>setDraft(e.target.value)} maxLength={120}/></Label><Button variant="outline">Search</Button>
       </form>
-      {error?<NoticeBox error={error}/>:!data?<Loading/>:<>
+      {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:<>
         <Choice label="Keep this post" value={target?.id??''} onValueChange={next=>setTarget(data.posts.find(p=>p.id===next))}><ChoiceItem value="">Select a post</ChoiceItem>
           {data.posts.filter(p=>p.id!==post.id).map(p=><ChoiceItem key={p.id} value={p.id}>{p.title}</ChoiceItem>)}</Choice>
         {data.total>data.pageSize&&<div className="inline"><Button variant="outline" disabled={page===1} onClick={()=>{setPage(page-1);setTarget(undefined);}}>Previous</Button><Button variant="outline" disabled={page*data.pageSize>=data.total} onClick={()=>{setPage(page+1);setTarget(undefined);}}>Next</Button></div>}
@@ -218,9 +219,11 @@ function Discussion({data,base,url,refresh,viewer,staffView,identify}:{
     </div>}
   </section>;
 }
+const fileTypes='image/png,image/jpeg,application/pdf,text/plain';
 function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:string;url:string;refresh:()=>void;viewer:Viewer|null;staffView:boolean}){
   const [file,setFile]=useState<File>();
   const [fieldKey,setFieldKey]=useState(0);
+  const [removing,setRemoving]=useState<{id:string;name:string}>();
   const action=useAction();
   const page=useDetailPage(data,url,staffView,'attachments',refresh);
   async function uploadFile(e:FormEvent){
@@ -228,6 +231,7 @@ function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:
     if(!file)return;
     const result=await action.run(async()=>{
       if(file.size>2097152)throw new Error('Choose a file up to 2 MiB.');
+      if(!fileTypes.split(',').includes(file.type))throw new Error('Choose a PNG, JPEG, PDF or text file.');
       const bytes=new Uint8Array(await file.arrayBuffer());
       const chunks:string[]=[];
       for(let i=0;i<bytes.length;i+=8192)chunks.push(String.fromCharCode(...bytes.subarray(i,i+8192)));
@@ -237,26 +241,31 @@ function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:
   }
   return <section className="content-panel detail-side"><h2>Attachments</h2>
     {page.rows.length?<ul className="file-list">{page.rows.map(a=><li key={a.id}><a href={base+'/files/'+a.id}><FileText size={16}/><span>{a.name}</span></a><span>{Math.ceil(a.size/1024)} KB</span>
-      {!data.post.archived&&viewer&&(viewer.id===a.author_id||manager(viewer.role))&&<Button variant="link" className="inline-action" aria-label={'Remove '+a.name} onClick={async()=>{const result=await action.run(()=>send(base+'/files/'+a.id,undefined,'DELETE'),'Attachment removed.');if(result)refresh();}}>Remove</Button>}</li>)}</ul>:<p className="muted">No attachments yet.</p>}
+      {!data.post.archived&&viewer&&(viewer.id===a.author_id||manager(viewer.role))&&<Button variant="link" className="inline-action" aria-label={'Remove '+a.name} onClick={()=>setRemoving(a)}>Remove</Button>}</li>)}</ul>:<p className="muted">No attachments yet.</p>}
     {page.after&&<Button variant="outline" disabled={page.pending} onClick={page.more}>Load more attachments</Button>}
     <NoticeBox error={page.error}/>
     {viewer&&!data.post.archived&&(viewer.id===data.post.author_id||staffView)&&<form className="form-stack small" onSubmit={uploadFile}>
-      <Label>Choose attachment<Input key={fieldKey} type="file" accept="image/png,image/jpeg,application/pdf,text/plain" onChange={e=>setFile(e.target.files?.[0])}/></Label>
+      <Label>Choose attachment<Input key={fieldKey} type="file" accept={fileTypes} onChange={e=>setFile(e.target.files?.[0])}/></Label>
       <small>PNG, JPEG, PDF or text · up to 2 MiB</small>
       <Button variant="outline" disabled={!file||action.pending}><Plus size={16}/> Add attachment</Button>
     </form>}
-    <NoticeBox error={action.error} message={action.message}/>
+    {!removing&&<NoticeBox error={action.error} message={action.message}/>}
+    <Closing>{removing&&<Modal title="Remove this attachment?" description={removing.name+' is deleted and cannot be restored.'} close={()=>setRemoving(undefined)}>
+      <div className="form-stack"><NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={()=>setRemoving(undefined)}>Cancel</Button>
+        <Button variant="destructive" disabled={action.pending} onClick={async()=>{const result=await action.run(()=>send(base+'/files/'+removing.id,undefined,'DELETE'),'Attachment removed.');if(result){setRemoving(undefined);refresh();}}}>Remove attachment</Button></div></div>
+    </Modal>}</Closing>
   </section>;
 }
-export function PostDetail({id,staffView,base,href,boards,viewer,detail,refresh,identify,openPost}:Shared&{detail?:{data?:Detail;error?:string};id:string;staffView:boolean;openPost:(id:string)=>void}){
+export function PostDetail({id,staffView,base,href,boards,viewer,detail,refresh,identify,openPost}:Shared&{detail?:{data?:Detail;error?:string;retry?:()=>void};id:string;staffView:boolean;openPost:(id:string)=>void}){
   const url=base+'/posts/'+id;
-  const {data,error}=detail??{};
+  const {data,error,retry}=detail??{};
+  const router=useRouter();
   const [dialog,setDialog]=useState<'triage'|'merge'|'archive'|null>(null);
   const [undo,setUndo]=useState<{id:string;title:string;version:number}>();
   const [triageMessage,setTriageMessage]=useState('');
   const action=useAction();
   const following=useParticipation(base,viewer,identify);
-  if(error)return <><Link className="back-link" href={href+(staffView?'/staff/feedback':'')}><ArrowLeft size={17}/> Back to feedback</Link><NoticeBox error={error}/></>;
+  if(error)return <><Link className="back-link" href={href+(staffView?'/staff/feedback':'')}><ArrowLeft size={17}/> Back to feedback</Link><NoticeBox error={error} retry={retry}/></>;
   if(!data)return <Loading/>;
   const p=data.post;
   const close=()=>{setDialog(null);setUndo(undefined);};
@@ -300,7 +309,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,refresh,
        <div className="form-actions"><Button variant="outline" onClick={close}>Cancel</Button>
         <Button disabled={action.pending} onClick={async()=>{
           const result=await action.run(()=>undo?send(base+'/posts/'+undo.id+'/unmerge',{version:undo.version,target:p.id,targetVersion:p.version}):send(base+'/posts/'+p.id+'/archive',{version:p.version,archived:!p.archived}),undo?'Duplicate restored.':p.archived?'Post restored.':'Post archived.');
-          if(result){close();refresh();if(!staffView&&!undo)location.assign(href);}
+          if(result){close();refresh();if(!staffView&&!undo)router.push(href);}
         }}>{undo?'Confirm unmerge':p.archived?'Restore feedback':'Archive feedback'}</Button></div>
       </div>
     </Modal>}</Closing>

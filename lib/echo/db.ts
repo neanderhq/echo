@@ -75,7 +75,9 @@ export function validate<T>(schema: z.ZodType<T>, value: unknown): T {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const field = issue.path.join('.');
-    throw new Problem(400, field ? `${field}: ${issue.message}` : issue.message);
+    // Our own rules are written for people. The library's default wording is not.
+    if (/^(Invalid|Too |Unrecognized|Expected)/.test(issue.message)) throw new Problem(400, field ? `Check the ${field.replace(/[._]/g,' ')} and try again.` : 'Check what you entered and try again.');
+    throw new Problem(400, issue.message);
   }
   return parsed.data;
 }

@@ -10,7 +10,7 @@ import { usePathname,useRouter,useSearchParams } from 'next/navigation';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUpRight, Check, ChevronUp, Download, Filter, Globe, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck } from 'lucide-react';
 import { feedbackViews,manager,roadmapStatuses,statuses,statusNames, type Board, type Post, type PostPage, type RoadmapPage, type Viewer } from '../lib/echo/model';
-import { Closing, day,Empty,Loading,Modal,NoticeBox,PageNav,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
+import { Closing, useLeave, day,Empty,Loading,Modal,NoticeBox,PageNav,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
 
 type Filters={q:string;board:string;category:string;status:string;sort:string;archived:string;show:string};
 const defaults:Filters={q:'',board:'',category:'',status:'',sort:'trending',archived:'0',show:''};
@@ -33,13 +33,14 @@ export function CreatePost({base,href,boards,board,viewer,identify,close,refresh
   const [category,setCategory]=useState('');
   const [key]=useState(()=>crypto.randomUUID());
   const current=boards.find(b=>b.id===selected);
-  const suggestions=useData<PostPage>(title.trim().length>=4 && selected?base+'/posts?'+new URLSearchParams({q:title.trim().slice(0,100), board:selected}):null);
+  const suggestions=useData<PostPage>(title.trim().length>=4 && selected?base+'/posts?'+new URLSearchParams({q:title.trim().slice(0,100), board:selected, similar:'1'}):null);
   const action=useParticipation(base,viewer,identify);
+  const {leave,question}=useLeave(Boolean(title.trim()||body.trim()),close);
   function submit(event:FormEvent){
     event.preventDefault();
     void action.submit({kind:'post',board:selected,title,body,category:category||null,key},saved=>{refresh();close();if(saved.id)onOpen(saved.id);});
   }
-  return <Modal title="Share feedback" description="Tell us what you want to do and what’s getting in the way." close={close}>
+  return <Modal title="Share feedback" description="Tell us what you want to do and what’s getting in the way." close={leave}>{question}
     <form className="form-stack" onSubmit={submit}>
       <Choice label="Board" required value={selected} onValueChange={next=>{setSelected(next);setCategory('');}}>
         {boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}{b.audience==='public'?'':' · restricted'}</ChoiceItem>)}</Choice>
@@ -48,7 +49,7 @@ export function CreatePost({base,href,boards,board,viewer,identify,close,refresh
       <Label>Details<Textarea rows={5} minLength={10} maxLength={6000} required placeholder="What would help, and why?" value={body} onChange={e=>setBody(e.target.value)}/></Label>
       <Choice label="Category" value={category} onValueChange={next=>setCategory(next)}><ChoiceItem value="">Uncategorized</ChoiceItem>{current?.categories.map(c=><ChoiceItem value={c.id} key={c.id}>{c.name}</ChoiceItem>)}</Choice>
       <NoticeBox error={action.error}/>
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button>
+      <div className="form-actions"><Button type="button" variant="outline" onClick={leave}>Cancel</Button>
       <Button disabled={action.pending||!selected}>{action.pending?'Posting…':'Create post'}</Button></div>
     </form>
   </Modal>;
