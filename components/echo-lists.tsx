@@ -108,7 +108,8 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
   const selected=boards.find(b=>b.id===filter.board);
   const narrowed=Boolean(filter.q.trim() || filter.status || filter.category || filter.archived==='1' || filter.show || filter.owner || filter.tag || filter.priority || page>1);
   const emptyDescription=staffView
-    ? 'Customer requests will appear here as they arrive.'
+    ? boards.length ? 'Customer requests will appear here as they arrive.' : 'There is no board yet. An administrator can create one under Boards.'
+    : !boards.length ? 'Nothing is open for feedback yet. Please come back soon.'
     : selected ? 'Use New post to share the first request on this board.' : 'Use New post to share the first request.';
   const set=(change:Partial<Filters>)=>show({...filter,q:text,...change});
   const title=(value:string)=>value[0].toUpperCase()+value.slice(1);
@@ -137,7 +138,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
       {manager(viewer?.role)&&<Button asChild variant="outline"><a href={base+'/export?'+csv}><Download size={16}/> CSV</a></Button>}{create}
     </PageHeading>:<section className="hero"><div className="hero-content">
       <h1>Help shape what’s next.</h1><p>Share an idea, vote for what matters, and see what we’re building.</p>
-      </div>{create}</section>}
+      </div>{boards.length>0&&create}</section>}
     <div className="feedback-list">
       {!staffView&&<h2 className="sr-only">{selected?.name??'All feedback'}</h2>}
       {selected?.description&&<p className="muted">{selected.description}</p>}
