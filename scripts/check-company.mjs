@@ -25,7 +25,7 @@ export async function checkCompany(origin, latestMail, done = name => console.lo
     const page = await (await fetch(origin + '/w/lumen')).text();
     assert(page.includes('Lumen &lt;Studio&gt; &amp; Co') && !page.includes('Lumen <Studio>'));
     const post = (await call(origin, portal + '/posts')).result.posts[0].id, address = 'brand-' + randomUUID().slice(0, 8) + '@example.invalid';
-    await call(origin, portal + '/auth/identify', { value: { email: address, action: { kind: 'vote', post } } });
+    await call(origin, portal + '/auth/identify', { value: { email: address, action: { kind: 'vote', post } }, status: 202 });
     let mail;
     for (let i = 0; i < 40 && !mail; i++) { mail = await latestMail(address); if (!mail) await new Promise(resolve => setTimeout(resolve, 250)); }
     assert(mail.subject.includes(name));
