@@ -16,12 +16,16 @@ function deliverAfterwards() {
   });
 }
 
+export function deliverQueued(result: { emailQueued?: unknown; staffEmailCapped?: unknown }) {
+  if (Number(result.emailQueued) > 0 || result.staffEmailCapped === true) deliverAfterwards();
+}
+
 /** Sends a result, and starts delivery when it queued feedback email. */
 export function answer(result: object | undefined) {
   if (result instanceof Response) return result;
   if (result && 'emailQueued' in result && 'staffEmailCapped' in result) {
-    const { staffEmailCapped, ...response } = result;
-    if (Number(response.emailQueued) > 0 || staffEmailCapped === true) deliverAfterwards();
+    const response = { ...result, staffEmailCapped: undefined };
+    deliverQueued(result);
     return Response.json(response, { headers: resultHeaders });
   }
   return Response.json(result, { headers: resultHeaders });

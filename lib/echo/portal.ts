@@ -6,11 +6,12 @@ import { archive, comment, createPost, feedbackPreference, file } from './feedba
 import { mailEnabled } from './mail';
 import { notices, releases } from './workspace';
 
-export type Company = { slug: string; name: string };
+export type Company = { slug: string; name: string; /** Address of its image, if one is set. */ logo?: string | null };
 
 /** The company a public page belongs to, for its header and browser title. */
 export const company = cache(async (workspace: string) =>
-  await transaction(false, db => one<Company>(db, 'SELECT slug,name FROM workspaces WHERE slug=$1', [workspace])) ?? null);
+  await transaction(false, db => one<Company>(db, `
+    SELECT slug,name,'/api/portal/' || slug || '/logo?v=' || left(md5(logo),12) AS logo FROM workspaces WHERE slug=$1`, [workspace])) ?? null);
 
 // Everything the public page can ask for. Team resources have no route here.
 export async function readPortal(ctx: Context, parts: string[], query: URLSearchParams): Promise<object> {

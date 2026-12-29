@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { absent,audit,current,insist,one,Problem,requireUser,uuid,validate,version,word,type Context } from './db';
 import { canonical,getBoard,postRecord,type PostRecord } from './feedback-read';
 import { countStatusEmailRecipients,enqueueFeedbackEmail } from './feedback-email';
-import { priorities,staff,manager,statuses } from './model';
+import { priorities,staff,manager,statuses,type VisitorAction } from './model';
 
 async function categoryOn(ctx: Context, board: string, category: string | null) {
   if (category && !await one(ctx.db,'SELECT 1 FROM categories WHERE board_id=$1 AND id=$2',[board,category])) {
@@ -42,6 +42,20 @@ async function notify(ctx: Context, post: string, event: Event, recipient: strin
     FROM recipients
   `,params);
 }
+// Generous for a person and tight for a script. The team is not limited.
+async function withinShare(ctx: Context, kind: 'posts'|'comments') {
+  const user=requireUser(ctx);
+  if (user.role!=='customer') return;
+  const used=kind==='posts' ?
+    await one<{total:number}>(ctx.db,"SELECT count(*)::int total FROM posts WHERE workspace_id=$1 AND author_id=$2 AND created_at>now()-interval '1 day'",[ctx.workspace.id,user.id]) :
+    await one<{total:number}>(ctx.db,`SELECT count(*)::int total FROM comments c JOIN posts p ON p.id=c.post_id
+      WHERE p.workspace_id=$1 AND c.author_id=$2 AND c.created_at>now()-interval '1 hour'`,[ctx.workspace.id,user.id]);
+  if ((used?.total??0)<shares[kind]) return;
+  throw new Problem(429,kind==='posts' ?
+    `Thank you! You have shared ${shares.posts} ideas today. Come back tomorrow to share more.` :
+    'You have added a lot of comments in the last hour. Take a short break and try again.');
+}
+const shares = {posts:20,comments:30};
 const createPostInput = z.object({
   board:uuid, title:word('Title',120,4), body:word('Details',6000,10),
   category:uuid.nullable(), key:uuid,
@@ -56,6 +70,7 @@ export async function createPost(ctx: Context, value: unknown) {
     if (prior.fingerprint!==fingerprint) throw new Problem(409,'This submission key was already used for different feedback.');
     return {id:prior.post_id,replayed:true};
   }
+  await withinShare(ctx,'posts');
   await categoryOn(ctx,input.board,input.category);
   const post=await one<{id:string}>(ctx.db,`
     INSERT INTO posts(workspace_id,board_id,author_id,category_id,title,body) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id
@@ -81,6 +96,11 @@ export async function feedbackPreference(ctx: Context,id:string,kind:'vote'|'fol
   return {active:input.active};
 }
 const addComment = z.object({body:word('Comment',3000),parent:uuid.nullable(),internal:z.boolean(),key:uuid.optional()}).strict();
+export const visitorActionInput: z.ZodType<VisitorAction> = z.discriminatedUnion('kind',[
+  z.object({kind:z.enum(['vote','follow']),post:uuid}).strict(),
+  createPostInput.extend({kind:z.literal('post')}),
+  z.object({kind:z.literal('comment'),post:uuid,body:word('Comment',3000),parent:uuid.nullable(),key:uuid}).strict(),
+]);
 const editComment = z.object({body:word('Comment',3000),version}).strict();
 export async function comment(ctx:Context,id:string,commentId:string|undefined,value:unknown) {
   const user=requireUser(ctx), post=await canonical(ctx,id);
@@ -88,7 +108,7 @@ export async function comment(ctx:Context,id:string,commentId:string|undefined,v
     const input=validate(editComment,value);
     const existing=await one<{id:string;author_id:string;internal:boolean;version:number}>(ctx.db,`
       SELECT c.id,c.author_id,c.internal,c.version FROM comments c JOIN posts p ON p.id=c.post_id
-      WHERE c.id=$1 AND (p.id=$2 OR p.merged_into=$2)
+      WHERE c.id=$1 AND (p.id=$2 OR p.merged_into=$2) AND c.removed_at IS NULL
     `,[validate(uuid,commentId),post.id]);
     if (!existing || existing.internal && !staff(user.role)) throw absent();
     insist(existing.author_id===user.id || manager(user.role));
@@ -110,11 +130,12 @@ export async function comment(ctx:Context,id:string,commentId:string|undefined,v
       return {id:prior.id,emailQueued:0};
     }
   }
+  await withinShare(ctx,'comments');
   let discussionPost = post.id;
   if (input.parent) {
     const parent=await one<{internal:boolean;parent_id:string|null;post_id:string}>(ctx.db,`
       SELECT c.internal,c.parent_id,c.post_id FROM comments c JOIN posts p ON p.id=c.post_id
-      WHERE c.id=$1 AND (p.id=$2 OR p.merged_into=$2)
+      WHERE c.id=$1 AND (p.id=$2 OR p.merged_into=$2) AND c.removed_at IS NULL
     `,[input.parent,post.id]);
     if(!parent || parent.internal!==input.internal || parent.parent_id) throw new Problem(400,'Reply to an available top-level comment with the same visibility.');
     discussionPost = parent.post_id;
@@ -130,6 +151,18 @@ export async function comment(ctx:Context,id:string,commentId:string|undefined,v
   if(!input.internal) await notify(ctx,discussionPost,'comment');
   if(staff(user.role)) await audit(ctx,input.internal?'Added internal note':'Added public comment',post.id);
   return {...saved,...email};
+}
+/** Takes a comment off the page for good. Replies to it stay, and the activity log says who removed it. */
+export async function removeComment(ctx:Context,id:string,commentId:string) {
+  insist(manager(requireUser(ctx).role));
+  const post=await canonical(ctx,id,true);
+  const removed=await one<{id:string;internal:boolean}>(ctx.db,`
+    UPDATE comments c SET body='',removed_at=now(),version=c.version+1 FROM posts p
+    WHERE p.id=c.post_id AND c.id=$1 AND (p.id=$2 OR p.merged_into=$2) AND c.removed_at IS NULL RETURNING c.id,c.internal
+  `,[validate(uuid,commentId),post.id]);
+  if(!removed) throw absent();
+  await audit(ctx,removed.internal?'Removed internal note':'Removed public comment',post.id);
+  return {id:removed.id};
 }
 const triageInput=z.object({
   version,status:z.enum(statuses),priority:z.enum(priorities),owner:uuid.nullable(),category:uuid.nullable(),
@@ -199,7 +232,7 @@ const archiveInput=z.object({version,archived:z.boolean()}).strict();
 async function hasEngagement(ctx:Context,post:PostRecord) {
   const engagement=await one<{exists:boolean}>(ctx.db,`
     SELECT EXISTS(SELECT 1 FROM votes WHERE post_id=$1 AND account_id<>$2)
-      OR EXISTS(SELECT 1 FROM comments WHERE post_id=$1 AND author_id<>$2 AND NOT internal)
+      OR EXISTS(SELECT 1 FROM comments WHERE post_id=$1 AND author_id<>$2 AND NOT internal AND removed_at IS NULL)
       OR EXISTS(SELECT 1 FROM follows WHERE post_id=$1 AND account_id<>$2)
       OR EXISTS(SELECT 1 FROM posts WHERE merged_into=$1) AS exists
   `,[post.id,post.author_id]);

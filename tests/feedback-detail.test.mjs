@@ -29,7 +29,7 @@ test('anonymous merged feedback is paged in thread order with current board acce
     CREATE TABLE board_grants(board_id, account_id);
     CREATE TABLE posts(id, board_id, author_id, category_id, archived, merged_into, version, status, owner_id);
     CREATE TABLE accounts(id, name);
-    CREATE TABLE comments(id, post_id, author_id, body, parent_id, created_at, edited_at, version, internal);
+    CREATE TABLE comments(id, post_id, author_id, body, parent_id, created_at, edited_at, version, internal, removed_at);
     CREATE TABLE attachments(id, post_id, name, mime, author_id, bytes);
   `);
   const workspace=randomUUID(), board=randomUUID(), author=randomUUID();
@@ -39,7 +39,7 @@ test('anonymous merged feedback is paged in thread order with current board acce
   db.prepare("INSERT INTO accounts VALUES (?,'Casey')").run(author);
   for(const id of posts) db.prepare("INSERT INTO posts VALUES (?,?,?,NULL,0,?,1,'open',NULL)")
     .run(id,board,author,id===canonical?null:canonical);
-  const comment=db.prepare('INSERT INTO comments VALUES (?,?,?,?,?,?,NULL,1,?)');
+  const comment=db.prepare('INSERT INTO comments VALUES (?,?,?,?,?,?,NULL,1,?,NULL)');
   const addComment=(post,body,parent,created,internal=0)=>{
     const id=randomUUID();
     comment.run(id,post,author,body,parent,created,internal);

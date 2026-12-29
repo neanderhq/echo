@@ -3,8 +3,8 @@ import { Alert, AlertDescription } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
-import { Skeleton } from './ui/skeleton';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { PageSkeleton, Shimmer } from './motion';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, X } from 'lucide-react';
 import { statusNames, type Status, type Viewer, type VisitorAction } from '../lib/echo/model';
 
@@ -47,7 +47,7 @@ export function useAction(){
   };
   return {pending,error,message,run,setError};
 }
-export type Saved = { id?: string; emailQueued?: number; /** Waiting for a confirmed email address. */ sent?: boolean };
+export type Saved = { id?: string; emailQueued?: number; };
 /** Asks a visitor who they are, then finishes what they started. */
 export type Identify = (action: VisitorAction, done: (saved: Saved) => void) => void;
 const visitorRequest = ({ kind, ...input }: VisitorAction, active: boolean): [string, unknown] => {
@@ -55,9 +55,17 @@ const visitorRequest = ({ kind, ...input }: VisitorAction, active: boolean): [st
   const { post, ...body } = input as Exclude<VisitorAction, { kind: 'post' }>;
   return kind === 'comment' ? ['/posts/' + post + '/comments', { ...body, internal: false }] : ['/posts/' + post + '/' + kind, { active }];
 };
-export function saveAction(base: string, action: VisitorAction, active = true) {
+export async function saveAction(base: string, action: VisitorAction, active = true) {
   const [path, body] = visitorRequest(action, active);
-  return send<Saved>(base + path, body);
+  const repeatable = action.kind === 'vote' || action.kind === 'follow';
+  for (let attempt = 0; ; attempt++) {
+    try { return await send<Saved>(base + path, body); }
+    catch (error) {
+      // The workspace is busy sending an email for a moment. Setting a vote twice changes nothing.
+      if (!repeatable || attempt === 4 || !(error instanceof RequestProblem) || error.status !== 503) throw error;
+      await new Promise(resolve => setTimeout(resolve, 600));
+    }
+  }
 }
 /** Voting, following, posting and commenting. `identify` exists on the public page only. */
 export function useParticipation(base: string, viewer: Viewer | null, identify?: Identify) {
@@ -83,22 +91,39 @@ export function NoticeBox({error,message}:{error?:string;message?:string}){
   </Alert>;
 }
 export function Loading(){
-  return <div role="status" className="loading"><span className="sr-only">Loading workspace…</span>
-    <Skeleton className="h-3 w-32"/><Skeleton className="h-3 w-3/4"/>
-  </div>;
+  return <PageSkeleton label="Loading"><div className="loading">
+    <Shimmer className="h-3 w-32 rounded"/><Shimmer className="h-3 w-3/4 rounded"/>
+  </div></PageSkeleton>;
 }
 export function Empty({title,description,action}:{title:string;description?:string;action?:ReactNode}){
   return <div className="empty"><span className="empty-mark" aria-hidden>◇</span><h2>{title}</h2>{description&&<p>{description}</p>}{action}</div>;
 }
 export const authTagline='Give customer feedback a home.';
+const ClosingContext=createContext(false);
+/** Holds a dialog in place while it closes, so it leaves with its motion. Put `{open&&<SomeDialog/>}` inside. */
+export function Closing({children}:{children:ReactNode}){
+  const [held,setHeld]=useState({children,closing:!children,turn:0});
+  if(children?held.children!==children:!held.closing){
+    setHeld(children?{children,closing:false,turn:held.turn+(held.closing?1:0)}:{...held,closing:true});
+  }
+  useEffect(()=>{
+    if(!held.closing||!held.children)return;
+    const timer=setTimeout(()=>setHeld(now=>now.closing?{...now,children:null}:now),240);
+    return ()=>clearTimeout(timer);
+  },[held]);
+  return held.children?<ClosingContext key={held.turn} value={held.closing}>{held.children}</ClosingContext>:null;
+}
 export function Modal({title,description,children,close}:{title:string;description?:string;children:ReactNode;close:()=>void}){
   const origin=useRef<HTMLElement|null>(null);
-  return <Dialog open onOpenChange={open=>{if(!open)close();}}>
+  const closing=useContext(ClosingContext);
+  return <Dialog open={!closing} onOpenChange={open=>{if(!open)close();}}>
     <DialogContent showCloseButton={false} className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl"
       {...(!description?{'aria-describedby':undefined}:{})}
       onOpenAutoFocus={()=>{if(document.activeElement instanceof HTMLElement)origin.current=document.activeElement;}}
       onCloseAutoFocus={e=>{e.preventDefault();if(origin.current?.isConnected)origin.current.focus();}}
-      onPointerDownOutside={e=>e.preventDefault()}>
+      onPointerDownOutside={e=>e.preventDefault()} data-motion="dialog"
+      onClickCapture={e=>{if(closing){e.preventDefault();e.stopPropagation();}}}
+      onSubmitCapture={e=>{if(closing){e.preventDefault();e.stopPropagation();}}}>
       <DialogHeader className="dialog-head"><div><DialogTitle>{title}</DialogTitle>
         {description&&<DialogDescription>{description}</DialogDescription>}</div>
         <DialogClose asChild><Button variant="ghost" size="icon" aria-label="Close dialog"><X/></Button></DialogClose>

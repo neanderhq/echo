@@ -32,7 +32,7 @@ hr { border: 0; border-top: 1px solid var(--border); }
 .site-nav { display: flex; align-self: stretch; gap: 6px; }
 .site-nav a { display: flex; gap: 8px; align-items: center; padding: 0 13px; text-decoration: none; color: var(--muted-foreground); border-bottom: 2px solid transparent; font-weight: 500; font-size: .875rem; }
 .site-nav a:hover, .site-nav a[aria-current] { color: var(--foreground); background: var(--accent); }
-.site-nav a[aria-current] { border-color: var(--primary); }
+.site-nav:not([data-slide-ready]) a[aria-current] { border-color: var(--primary); }
 .account-actions { display: flex; gap: 7px; align-items: center; margin-left: auto; flex: none; }
 .public-main { width: 100%; max-width: 1260px; margin: 0 auto; padding: 24px 24px 48px; }
 .hero { padding: 0; margin-bottom: 24px; }
@@ -93,6 +93,7 @@ hr { border: 0; border-top: 1px solid var(--border); }
 .panel-padded { padding: 16px 24px; }
 .notice { overflow-wrap: anywhere; }
 .settings-list + .notice { margin-top: 12px; }
+.content-panel + .content-panel { margin-top: 16px; }
 .muted { color: var(--muted-foreground); }
 .capitalize { text-transform: capitalize; }
 .pre-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -233,6 +234,7 @@ dd { font-weight: 500; }
 /* The company's header on its public page. */
 .company { display: flex; align-items: center; gap: 10px; min-width: 0; text-decoration: none; }
 .company strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; font-weight: 600; }
+.company-logo { flex: none; width: 32px; height: 32px; border-radius: 8px; object-fit: contain; }
 .company-mark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; overflow: hidden; border-radius: 8px; background: var(--foreground); color: var(--background); font-size: 13px; line-height: 1; font-weight: 600; }
 .visitor-menu { display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 2px 4px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer; }
 .visitor-menu:is(:hover, [data-state=open]) { background: var(--secondary); }
@@ -262,3 +264,10 @@ dd { font-weight: 500; }
   .visitor-menu { min-height: 44px; min-width: 44px; }
   .row-title::before { content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2)); }
 }
+
+/* What a visitor is about to confirm, on the page their email opens. */
+.confirm-panel { display: grid; gap: 16px; width: 100%; max-width: 480px; margin: 32px auto; padding: 24px; }
+.confirm-panel h1 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; }
+.confirm-quote { display: grid; gap: 4px; max-height: 240px; margin: 0; padding: 12px 16px; overflow-y: auto; border-radius: 8px; background: var(--muted); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.confirm-quote strong { font-weight: 600; }
+.confirm-quote p { margin: 0; }

@@ -11,7 +11,7 @@ import { useState, type FormEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { ArrowLeft, ArrowUpRight, FileText, Pencil, Plus, Rocket } from 'lucide-react';
 import {releaseKinds,type Post,type Release,type ReleaseKind} from '../lib/echo/model';
-import {day,Empty,Loading,Modal,NoticeBox,send,splitWords,useAction,useData} from './echo-ui';
+import { Closing,day,Empty,Loading,Modal,NoticeBox,send,splitWords,useAction,useData} from './echo-ui';
 
 function ReleaseCard({entry,href,detail=false}:{entry:Release;href:string;detail?:boolean}){
   return <article className="release-card content-panel"><header className="inline">
@@ -90,11 +90,11 @@ export function StaffReleases({base,href,revision,refresh}:{base:string;href:str
   </article>)}</div>}
   </section>
   {!publication&&<NoticeBox message={action.message}/>}
-  {editor&&<ReleaseEditor entry={editor==='new'?undefined:editor} base={base} href={href} close={()=>setEditor(undefined)} refresh={refresh}/>}
-  {publication&&<Modal title={publication.published_at?'Unpublish release':'Publish release'} description={publication.title} close={()=>setPublication(undefined)}><div className="form-stack">
+  <Closing>{editor&&<ReleaseEditor entry={editor==='new'?undefined:editor} base={base} href={href} close={()=>setEditor(undefined)} refresh={refresh}/>}</Closing>
+  <Closing>{publication&&<Modal title={publication.published_at?'Unpublish release':'Publish release'} description={publication.title} close={()=>setPublication(undefined)}><div className="form-stack">
     <p>{publication.published_at?'This entry will disappear from the public changelog. It will still be available as a draft.':'The entry will appear on the public changelog with today’s publication date.'}</p>
     <NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={()=>setPublication(undefined)}>Cancel</Button>
       <Button disabled={action.pending} onClick={async()=>{const result=await action.run(()=>send(base+'/releases/'+publication.id+'/publication',{version:publication.version,published:!publication.published_at}),publication.published_at?'Release returned to draft.':'Release published.');if(result){refresh();setPublication(undefined);}}}><Rocket size={16}/> {publication.published_at?'Confirm unpublish':'Publish now'}</Button></div>
-  </div></Modal>}
+  </div></Modal>}</Closing>
   </>;
 }

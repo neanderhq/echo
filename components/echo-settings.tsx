@@ -9,11 +9,11 @@ import { Choice, ChoiceItem } from './echo-choice';
 import { PageHeading } from './app-shell';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
-import { Plus, Search, Shield } from 'lucide-react';
+import { ImageIcon, Plus, Search, Shield } from 'lucide-react';
 import { audiences, roles, raisesRole, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
 import { InitialsAvatar } from './initials-avatar';
 import { InviteTeammate, PendingInvitations } from './echo-invitations';
-import { day,Empty,Loading,Modal,NoticeBox,PageNav,RequestProblem,send,useAction,useData } from './echo-ui';
+import { Closing, day,Empty,Loading,Modal,NoticeBox,PageNav,RequestProblem,send,useAction,useData } from './echo-ui';
 
 type MemberList={members:Member[];total:number;page:number;pageSize:number};
 const audienceNames:Record<Audience,string>={public:'Public',staff:'Staff only',custom:'By invitation'};
@@ -100,24 +100,47 @@ function ShareBoard({href,close}:{href:string;close:()=>void}){
   </Modal>;
 }
 
-export function BoardsSettings({base,href,boards,revision,refresh}:{base:string;href:string;boards:Board[];revision:number;refresh:()=>void}){
+function CompanyLogo({base,logo:shown,refresh}:{base:string;logo:string|null;refresh:()=>void}){
+  const action=useAction();
+  async function save(file:File|null){
+    const saved=await action.run(async()=>{
+      let logo=null;
+      if(file){
+        if(file.size>200*1024)throw new Error('Choose a PNG or JPEG image up to 200 KB.');
+        const data=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]??'');reader.onerror=()=>reject(new Error('The image could not be read.'));reader.readAsDataURL(file);});
+        logo={mime:file.type,data};
+      }
+      return send(base+'/logo',{logo});
+    },file?'Logo saved.':'Logo removed. Your initials are shown instead.');
+    if(saved)refresh();
+  }
+  return <section className="content-panel"><article className="setting-row">
+    {shown?<img className="company-logo" src={shown} alt="Current logo"/>:<div className="setting-icon"><ImageIcon size={20}/></div>}
+    <div className="grow"><h2>Company logo</h2><p>Shown at the top of your public page. PNG or JPEG, up to 200 KB.</p><NoticeBox error={action.error} message={action.message}/></div>
+    <div className="inline"><Button asChild variant="outline"><label className="cursor-pointer">{action.pending?'Saving…':shown?'Replace':'Upload'}
+      <input className="sr-only" type="file" accept="image/png,image/jpeg" disabled={action.pending} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void save(file);}}/></label></Button>
+      {shown&&<Button variant="outline" disabled={action.pending} onClick={()=>void save(null)}>Remove logo</Button>}</div>
+  </article></section>;
+}
+export function BoardsSettings({base,href,logo,boards,revision,refresh}:{base:string;href:string;logo:string|null;boards:Board[];revision:number;refresh:()=>void}){
   const [mode,setMode]=useState<{kind:'new'|'edit'|'categories'|'grants'|'share';id?:string}>();
   const board=boards.find(b=>b.id===mode?.id);
   const close=()=>setMode(undefined);
   return <><PageHeading title="Boards" description="Manage where feedback goes and who can see it."><Button onClick={()=>setMode({kind:'new'})}><Plus size={16}/> New board</Button></PageHeading>
     <section className="content-panel">
     {boards.length?<div className="settings-list">{boards.map(b=><article className="setting-row" key={b.id}>
-      <div className="setting-icon"><Shield size={20}/></div><div className="grow"><h2>{b.name}</h2><p>{b.description||'No description'} · {b.total} posts</p><Badge variant="secondary">{audienceNames[b.audience]}</Badge></div>
+      <div className="setting-icon"><Shield size={20}/></div><div className="grow"><h2>{b.name}</h2><p>{b.description||'No description'} · {b.total} {b.total===1?'post':'posts'}</p><Badge variant="secondary">{audienceNames[b.audience]}</Badge></div>
       <div className="inline"><Button variant="outline" onClick={()=>setMode({kind:'edit',id:b.id})} aria-label={'Edit '+b.name}>Edit</Button>
        {b.audience==='public'&&<Button variant="outline" aria-label={'Share '+b.name} onClick={()=>setMode({kind:'share',id:b.id})}>Share</Button>}
        <Button variant="outline" onClick={()=>setMode({kind:'categories',id:b.id})} aria-label={'Categories for '+b.name}>Categories</Button>
        {b.audience==='custom'&&<Button variant="outline" onClick={()=>setMode({kind:'grants',id:b.id})} aria-label={'Access for '+b.name}>Access</Button>}</div>
     </article>)}</div>:<Empty title="No boards yet" description="Create a board to start receiving feedback."/>}
     </section>
-    {(mode?.kind==='new'||mode?.kind==='edit'&&board)&&<BoardEditor board={board} base={base} close={close} refresh={refresh}/>}
-    {mode?.kind==='categories'&&board&&<Categories board={board} base={base} close={close} refresh={refresh}/>}
-    {mode?.kind==='share'&&board&&<ShareBoard href={href+'/board/'+board.slug} close={close}/>}
-    {mode?.kind==='grants'&&board&&<Grants board={board} base={base} revision={revision} close={close} refresh={refresh}/>}
+    <CompanyLogo base={base} logo={logo} refresh={refresh}/>
+    <Closing>{(mode?.kind==='new'||mode?.kind==='edit'&&board)&&<BoardEditor board={board} base={base} close={close} refresh={refresh}/>}</Closing>
+    <Closing>{mode?.kind==='categories'&&board&&<Categories board={board} base={base} close={close} refresh={refresh}/>}</Closing>
+    <Closing>{mode?.kind==='share'&&board&&<ShareBoard href={href+'/board/'+board.slug} close={close}/>}</Closing>
+    <Closing>{mode?.kind==='grants'&&board&&<Grants board={board} base={base} revision={revision} close={close} refresh={refresh}/>}</Closing>
   </>;
 }
 function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>void;close:()=>void}){
@@ -180,15 +203,15 @@ export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:
     </form>
     {error?<NoticeBox error={error}/>:!data?<Loading/>:<>
      <p className="result-meta" aria-live="polite">{data.total} {data.total===1?'member':'members'}</p>
-     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><InitialsAvatar id={m.id} name={m.name}/><div className="grow"><h2>{m.name}</h2><p>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:m.pendingSignIn?'Pending sign-in':'Inactive'}</Badge>
+     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><InitialsAvatar id={m.id} name={m.name}/><div className="grow"><h2>{m.name}</h2><p className="max-sm:truncate" title={m.email}>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:m.pendingSignIn?'Pending sign-in':'Inactive'}</Badge>
       <Button variant="outline" aria-label={'Edit '+m.name} onClick={()=>setSelected(m)}>Edit</Button></article>)}</div>:<Empty title="No matching members"/>}
      <PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage}/>
     </>}
     <NoticeBox message={inviteSent?'Invitation sent.':undefined}/>
     {invitationsEnabled&&<PendingInvitations base={base} revision={revision} refresh={refresh}/>}
     </section>
-    {inviting&&<InviteTeammate base={base} close={()=>setInviting(false)} sent={()=>{setInviting(false);setInviteSent(true);refresh();}}/>}
-    {selected&&<MemberEditor m={selected} base={base} refresh={refresh} close={()=>setSelected(undefined)}/>}
+    <Closing>{inviting&&<InviteTeammate base={base} close={()=>setInviting(false)} sent={()=>{setInviting(false);setInviteSent(true);refresh();}}/>}</Closing>
+    <Closing>{selected&&<MemberEditor m={selected} base={base} refresh={refresh} close={()=>setSelected(undefined)}/>}</Closing>
   </>;
 }
 export function ActivityPage({base,revision}:{base:string;revision:number}){

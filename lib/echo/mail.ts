@@ -46,11 +46,12 @@ export async function sendEmail(to: string, subject: string, {text, html}: {text
   return receipt.MessageId;
 }
 
-export async function deliverLink(to: string, subject: string, introduction: string, label: string, token: string) {
-  const url = new URL('/join', mailConfig().origin);
+export async function deliverLink(to: string, subject: string, introduction: string, label: string, token: string,
+  {path = '/join', brand}: {path?:string;brand?:string} = {}) {
+  const url = new URL(path, mailConfig().origin);
   url.hash = 'token=' + token;
   try {
-    await sendEmail(to, subject, accountEmail(subject, introduction, {label,url:url.href}));
+    await sendEmail(to, subject, accountEmail(subject, introduction, {label,url:url.href}, brand));
   } catch {
     console.error('Echo could not confirm acceptance of an account email.');
     throw new Problem(503, 'The email could not be sent. Try again.');

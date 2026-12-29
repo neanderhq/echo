@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Pencil, Settings2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { CandidateRanking, CandidateScore, PrioritizationSettings, RankedCandidate } from '../lib/echo/candidate-model';
-import { Empty, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
+import { Closing, Empty, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -184,7 +184,7 @@ export function Prioritization({ base, href, canWrite }: { base: string; href: s
       </ol>
       <PageNav page={page} size={data.pageSize} total={data.total} change={setPage}/>
     </> : data && <Empty title={q ? 'No matching candidates' : 'No feature candidates'} description={q ? 'Try a different title.' : 'Ideas from your feedback boards will appear here.'}/>}
-    {editing && data && <ScoreEditor base={base} candidate={editing} settings={data.settings} close={() => setEditing(undefined)} saved={() => saved('RICE score saved.')}/>}
-    {editingSettings && data && <SettingsEditor base={base} settings={data.settings} close={() => setEditingSettings(false)} saved={() => saved('Scoring settings saved.')}/>}
+    <Closing>{editing && data && <ScoreEditor base={base} candidate={editing} settings={data.settings} close={() => setEditing(undefined)} saved={() => saved('RICE score saved.')}/>}</Closing>
+    <Closing>{editingSettings && data && <SettingsEditor base={base} settings={data.settings} close={() => setEditingSettings(false)} saved={() => saved('Scoring settings saved.')}/>}</Closing>
   </section>;
 }

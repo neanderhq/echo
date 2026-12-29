@@ -12,14 +12,14 @@ import { PostDetail, type Detail } from './echo-post';
 import { Prioritization } from './echo-prioritization';
 import { StaffReleases } from './echo-releases';
 import { ActivityPage, BoardsSettings, PeopleSettings } from './echo-settings';
-import { Empty, NoticeBox, send, useAction, useData } from './echo-ui';
+import { Closing, Empty, NoticeBox, send, useAction, useData } from './echo-ui';
 import { AppLoader, PageEnter } from './motion';
 import { ProductIcon, productName } from './shell';
 import { TeamSignIn } from './team-sign-in';
 import { Button } from './ui/button';
 
-type Bootstrap = { workspace: { slug: string; name: string }; viewer: Viewer | null; boards: Board[]; verifiedSignup: boolean };
-type Team = { base: string; href: string; workspace: string; viewer: Viewer; boards: Board[]; email: boolean; revision: number; refresh: () => void; nameRecord: (title: string) => void };
+type Bootstrap = { workspace: { slug: string; name: string }; viewer: Viewer | null; boards: Board[]; verifiedSignup: boolean; logo: string | null };
+type Team = { base: string; href: string; workspace: string; logo: string | null; viewer: Viewer; boards: Board[]; email: boolean; revision: number; refresh: () => void; nameRecord: (title: string) => void };
 const TeamContext = createContext<Team | null>(null);
 const roleNames = { admin: 'Admin', manager: 'Manager', contributor: 'Contributor', customer: 'Customer' };
 
@@ -50,7 +50,7 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
   const nameRecord = useCallback((title: string) => setRecord({ path, title }), [path]);
   const viewer = state?.data?.viewer;
   const team = useMemo(() => state?.data && viewer ? {
-    base, href, workspace: state.data.workspace.name, viewer, boards: state.data.boards, email: state.data.verifiedSignup, revision, refresh, nameRecord,
+    base, href, workspace: state.data.workspace.name, logo: state.data.logo, viewer, boards: state.data.boards, email: state.data.verifiedSignup, revision, refresh, nameRecord,
   } : null, [base, href, state, viewer, revision, refresh, nameRecord]);
 
   if (!state) return <AppLoader mark={<ProductIcon className="size-5 text-[var(--product-mark)]" />} label="Loading workspace" />;
@@ -67,7 +67,7 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
   return (
     <TeamContext.Provider value={team}>
       <AppShell link={Link} brand={{ name: productName, href: home, mark: <ProductIcon aria-hidden="true" /> }}
-        workspace={{ name: team.workspace }}
+        workspace={{ name: team.workspace, logo: team.logo }}
         groups={[{ caption: 'Workspace', items: pages.workspace }]} manage={pages.manage.length ? pages.manage : undefined}
         account={{
           id: team.viewer.id, name: team.viewer.name, role: roleNames[team.viewer.role], email: team.viewer.email ?? '', signingOut: action.pending,
@@ -81,7 +81,7 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
         </div>}>
         <PageEnter page={path}><NoticeBox error={action.error} />{children}</PageEnter>
       </AppShell>
-      {inbox && <Inbox base={base} href={home} viewer={team.viewer} close={() => setInbox(false)} revision={revision} refresh={refresh} />}
+      <Closing>{inbox && <Inbox base={base} href={home} viewer={team.viewer} close={() => setInbox(false)} revision={revision} refresh={refresh} />}</Closing>
     </TeamContext.Provider>
   );
 }

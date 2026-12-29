@@ -10,7 +10,7 @@ import { usePathname,useRouter,useSearchParams } from 'next/navigation';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUpRight, Check, ChevronUp, Download, Filter, Globe, LockKeyhole, MessageCircle, Plus, Search, ShieldCheck } from 'lucide-react';
 import { feedbackViews,manager,roadmapStatuses,statuses,statusNames, type Board, type Post, type PostPage, type RoadmapPage, type Viewer } from '../lib/echo/model';
-import { day,Empty,Loading,Modal,NoticeBox,PageNav,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
+import { Closing, day,Empty,Loading,Modal,NoticeBox,PageNav,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
 
 type Filters={q:string;board:string;category:string;status:string;sort:string;archived:string;show:string};
 const defaults:Filters={q:'',board:'',category:'',status:'',sort:'trending',archived:'0',show:''};
@@ -137,7 +137,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
         {data&&<PageNav page={page} total={data.total} size={data.pageSize} change={next=>show(filter,next)}/>}
       </section>
     </div>
-    {creating&&<CreatePost viewer={viewer} identify={identify} base={base} href={href} boards={boards} board={filter.board} refresh={refresh} close={()=>setCreating(false)} onOpen={openPost}/>}
+    <Closing>{creating&&<CreatePost viewer={viewer} identify={identify} base={base} href={href} boards={boards} board={filter.board} refresh={refresh} close={()=>setCreating(false)} onOpen={openPost}/>}</Closing>
   </>;
 }
 

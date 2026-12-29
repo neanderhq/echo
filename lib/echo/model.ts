@@ -46,6 +46,8 @@ export type RoadmapPage = {
 export type Comment = {
   id: string; post_id: string; author_id: string; author: string; body: string; parent_id: string | null;
   internal?: boolean; created_at: string; edited_at: string | null; version: number;
+  /** Kept without its text while people have replied to it. */
+  removed?: boolean;
 };
 export type Attachment = { id: string; name: string; mime: string; author_id: string; size: number };
 export type Release = {

@@ -9,21 +9,23 @@ import { Inbox } from './echo-inbox';
 import { PostList, Roadmap } from './echo-lists';
 import { PostDetail, type Detail } from './echo-post';
 import { PublicReleases } from './echo-releases';
-import { Empty, Loading, NoticeBox, send, useAction, useData, type Identify, type Saved } from './echo-ui';
+import { Closing, Empty, Loading, NoticeBox, send, useAction, useData, type Identify, type Saved } from './echo-ui';
 import { avatarInitials, InitialsAvatar } from './initials-avatar';
-import { PageEnter } from './motion';
+import { PageEnter, SlideMark } from './motion';
 import { Button } from './ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
+import { VisitorConfirm } from './visitor-confirm';
 import { VisitorDialog } from './visitor-dialog';
 
 type Bootstrap = { workspace: Company; viewer: Viewer | null; boards: Board[]; email: boolean };
-type Portal = { base: string; href: string; viewer: Viewer | null; boards: Board[]; revision: number; refresh: () => void; identify: Identify; openAccount: () => void };
+type Portal = { base: string; href: string; viewer: Viewer | null; boards: Board[]; revision: number; refresh: () => void; identify: Identify; openAccount: () => void; confirmed: (path: string, message: string) => void };
 const PortalContext = createContext<Portal | null>(null);
 
 /** The company's public page. It carries their name and nothing of the team app. */
 export function PortalShell({ company, children }: { company: Company; children: ReactNode }) {
   const base = '/api/portal/' + company.slug, href = '/w/' + company.slug;
-  const path = usePathname();
+  const path = usePathname(), router = useRouter();
+  const [notice, setNotice] = useState<{ path: string; message: string }>();
   const [revision, setRevision] = useState(0);
   const [asking, setAsking] = useState<{ action?: VisitorAction; done?: (saved: Saved) => void }>();
   const [inbox, setInbox] = useState(false);
@@ -35,7 +37,9 @@ export function PortalShell({ company, children }: { company: Company; children:
     base, href, viewer, boards: state.data.boards, revision, refresh,
     identify: (action: VisitorAction, done: (saved: Saved) => void) => setAsking({ action, done }),
     openAccount: () => setAsking({}),
-  } : null, [base, href, viewer, state, revision, refresh]);
+    confirmed: (to: string, message: string) => { setNotice({ path: to, message }); refresh(); router.replace(to); },
+  } : null, [base, href, viewer, state, revision, refresh, router]);
+  const finished = useCallback((result: Saved) => { setAsking(undefined); refresh(); asking?.done?.(result); }, [asking, refresh]);
   const tabs = [
     { name: 'Feedback', to: href, active: path === href || path.startsWith(href + '/post/') || path.startsWith(href + '/board/'), icon: MessageCircle },
     { name: 'Roadmap', to: href + '/roadmap', active: path === href + '/roadmap', icon: Compass },
@@ -45,9 +49,9 @@ export function PortalShell({ company, children }: { company: Company; children:
     <a className="skip-link" href="#main-content">Skip to content</a>
     <header className="site-header"><div className="header-inner">
       <Link className="company" href={href} aria-label={company.name + ' feedback'}>
-        <span className="company-mark" aria-hidden="true">{avatarInitials(company.name)}</span><strong>{company.name}</strong>
+        {company.logo ? <img className="company-logo" src={company.logo} alt="" /> : <span className="company-mark" aria-hidden="true">{avatarInitials(company.name)}</span>}<strong>{company.name}</strong>
       </Link>
-      <nav className="site-nav" aria-label="Main navigation">{tabs.map(tab => <Link href={tab.to} key={tab.name} aria-current={tab.active ? 'page' : undefined}><tab.icon size={16} />{tab.name}</Link>)}</nav>
+      <nav className="site-nav" data-slide-track="" aria-label="Main navigation"><SlideMark className="border-b-2 border-primary bg-accent" />{tabs.map(tab => <Link href={tab.to} key={tab.name} aria-current={tab.active ? 'page' : undefined}><tab.icon size={16} />{tab.name}</Link>)}</nav>
       <div className="account-actions">{viewer && <>
         <Button variant="ghost" size="icon" type="button" onClick={() => setInbox(true)} aria-label="Notifications"><Bell size={18} /></Button>
         <DropdownMenu modal={false}>
@@ -63,13 +67,12 @@ export function PortalShell({ company, children }: { company: Company; children:
       </>}</div>
     </div></header>
     <main id="main-content" tabIndex={-1} className="public-main">
-      <NoticeBox error={leaving.error} />
+      <NoticeBox error={leaving.error} message={notice?.path === path ? notice.message : undefined} />
       {!state ? <Loading /> : state.error ? <Empty title="This page is unavailable" description={state.error} action={<Button variant="outline" onClick={refresh}>Try again</Button>} />
         : <PortalContext.Provider value={portal}><PageEnter page={path}>{children}</PageEnter></PortalContext.Provider>}
     </main>
-    {asking && state?.data && <VisitorDialog base={base} company={company} email={state.data.email} action={asking.action} close={() => setAsking(undefined)}
-      saved={result => { setAsking(undefined); refresh(); asking.done?.(result); }} />}
-    {inbox && viewer && <Inbox base={base} href={href} viewer={viewer} close={() => setInbox(false)} revision={revision} refresh={refresh} />}
+    <Closing>{asking && state?.data && <VisitorDialog base={base} company={company} email={state.data.email} action={asking.action} close={() => setAsking(undefined)} saved={finished} />}</Closing>
+    <Closing>{inbox && viewer && <Inbox base={base} href={href} viewer={viewer} close={() => setInbox(false)} revision={revision} refresh={refresh} />}</Closing>
   </div>;
 }
 
@@ -90,6 +93,7 @@ export function PortalPage({ view }: { view: string[] }) {
     openPost={next => router.push(href + '/post/' + next)}
     navigateBoard={next => { const chosen = boards.find(item => item.id === next); router.push(chosen ? href + '/board/' + chosen.slug : href); }} />;
   if (area === 'post' && id) return <PortalPost key={id} id={id} portal={portal} />;
+  if (area === 'confirm' && !id) return <VisitorConfirm base={portal.base} href={href} confirmed={portal.confirmed} />;
   if (area === 'roadmap' && !id) return <Roadmap {...portal} />;
   if (area === 'changelog') return <PublicReleases key={id ?? 'changelog'} {...portal} id={id} />;
   const back = <Button asChild variant="outline"><Link href={href}>See all feedback</Link></Button>;

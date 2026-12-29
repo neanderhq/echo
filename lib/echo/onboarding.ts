@@ -5,11 +5,11 @@ import { demoAccountKey, digest, emailAddress, hasIndependentAdminPassword, lega
 import { absent, audit, insist, one, Problem, requireFeedbackDeliveryLock, requireUser, slug, transaction, uuid, validate, word, type Context } from './db';
 import { deliverLink, mailConfig } from './mail';
 import { hashPassword, verifyPassword } from './password.mjs';
-import type { Role, Viewer } from './model';
+import type { Role, Viewer, VisitorAction } from './model';
 
 const staffRoles = z.enum(['admin', 'manager', 'contributor']);
 type StaffRole = z.infer<typeof staffRoles>;
-type Kind = 'company' | 'customer' | 'staff' | 'reset' | 'sign-in';
+type Kind = 'company' | 'customer' | 'staff' | 'reset' | 'sign-in' | 'visitor';
 type Link = {
   id: string; kind: Kind; email: string; workspace_id: string | null; board_slug: string | null;
   staff_role: StaffRole | null; workspace_slug: string | null; workspace_name: string | null;
@@ -19,7 +19,7 @@ const emailInput = z.object({email: emailAddress}).strict();
 const workspaceEmailInput = emailInput.extend({workspace: slug, board: slug.optional()}).strict();
 // The team's sign-in screen does not know the workspace yet.
 const accountEmailInput = workspaceEmailInput.extend({workspace: slug.optional()});
-const tokenInput = z.string().regex(/^[\w-]{43}$/);
+export const tokenInput = z.string().regex(/^[\w-]{43}$/);
 const signInTokenInput = z.string().regex(/^[\w-]{43}\.[0-9]{10}\.[\w-]{43}$/);
 const linkProof = z.object({token: z.union([tokenInput,signInTokenInput])}).strict();
 const confirmInput = z.object({
@@ -27,16 +27,21 @@ const confirmInput = z.object({
   workspacePassword: z.string().min(1).max(128).optional(),
   workspaceName: word('Company name', 80, 2).optional(), slug: slug.optional(),
 }).strict();
-const messages: Record<Kind, {subject:string;label:string}> = {
-  company: {subject:'Verify your email to create a Neander Customer Feedback workspace',label:'Verify email'},
-  customer: {subject:'Verify your email to join a Neander Customer Feedback portal',label:'Verify email'},
-  staff: {subject:'You’re invited to a Neander Customer Feedback workspace',label:'Accept invitation'},
-  reset: {subject:'Reset your Neander Customer Feedback password',label:'Reset password'},
-  'sign-in': {subject:'Your Neander Customer Feedback sign-in link',label:'Sign in to Neander Customer Feedback'},
+// A customer or visitor knows the company, not the product it uses.
+type Sender = {name:string;slug:string};
+const messages: Record<Kind, (product:string)=>{subject:string;label:string}> = {
+  company: product=>({subject:`Verify your email to create a ${product} workspace`,label:'Verify email'}),
+  customer: product=>({subject:`Confirm your email for ${product}`,label:'Confirm email'}),
+  visitor: product=>({subject:`Confirm your email for ${product}`,label:'Confirm email'}),
+  staff: product=>({subject:`You’re invited to a ${product} workspace`,label:'Accept invitation'}),
+  reset: product=>({subject:`Reset your ${product} password`,label:'Reset password'}),
+  'sign-in': product=>({subject:`Your ${product} sign-in link`,label:`Sign in to ${product}`}),
 };
+const productFor = (from?:Sender) => from ? from.name.replace(/\s+/g,' ')+' feedback' : 'Neander Customer Feedback';
 const recipientQuota = {
   company: 'mail:',
   customer: 'mail:',
+  visitor: 'mail:',
   staff: 'invite-recipient:',
   reset: 'reset-recipient:',
 } satisfies Record<Exclude<Kind,'sign-in'>,string>;
@@ -83,7 +88,9 @@ async function limit(db: PoolClient, key: string, max: number, window: 'signup' 
 
 export { limit as reserveAccountAttempt };
 
-async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: string|null = null, board: string|null = null, role: StaffRole|null = null, token = randomBytes(32).toString('base64url')) {
+type LinkOptions = {board?:string|null;role?:StaffRole;token?:string;action?:VisitorAction};
+export async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: string|null = null,
+  {board=null,role,token=randomBytes(32).toString('base64url'),action}: LinkOptions = {}) {
   const recipient = kind === 'sign-in' ? 'sign-in-recipient:'+workspaceId+':'+email : recipientQuota[kind]+email;
   await limit(db,recipient,5);
   if (kind === 'staff') await limit(db, 'invite-mail', 100);
@@ -91,16 +98,17 @@ async function issue(db: PoolClient, kind: Kind, email: string, workspaceId: str
   if (kind === 'sign-in') await limit(db, 'sign-in-mail', 300);
   await db.query("DELETE FROM onboarding_links WHERE expires_at < now()-interval '1 day'");
   const link = await one<{id:string}>(db, `
-    INSERT INTO onboarding_links(token_hash,kind,email,workspace_id,board_slug,staff_role,expires_at)
-    VALUES ($1,$2,$3,$4,$5,$6,now()+$7::int*interval '1 minute') RETURNING id
-  `, [digest(token), kind, email, workspaceId, board, role, kind === 'staff' ? 2880 : 30]);
+    INSERT INTO onboarding_links(token_hash,kind,email,workspace_id,board_slug,staff_role,expires_at,visitor_action)
+    VALUES ($1,$2,$3,$4,$5,$6,now()+$7::int*interval '1 minute',$8) RETURNING id
+  `, [digest(token), kind, email, workspaceId, board, role??null, kind === 'staff' ? 2880 : 30, action?JSON.stringify(action):null]);
   return {id: link!.id, token, kind, email};
 }
 
-async function send(link: Awaited<ReturnType<typeof issue>>, introduction: string) {
+export async function send(link: Awaited<ReturnType<typeof issue>>, introduction: string, from?: Sender) {
   try {
-    const {subject,label} = messages[link.kind];
-    await deliverLink(link.email, subject, introduction, label, link.token);
+    const {subject,label} = messages[link.kind](productFor(from));
+    await deliverLink(link.email, subject, introduction, label, link.token,
+      {brand:from?.name,path:from&&link.kind==='visitor'?'/w/'+from.slug+'/confirm':'/join'});
   } catch (error) {
     await transaction(true, db => db.query('UPDATE onboarding_links SET revoked_at=now() WHERE id=$1 AND used_at IS NULL', [link.id]));
     throw error;
@@ -114,8 +122,8 @@ async function eligibleBoard(db: PoolClient, workspaceId: string, board?: string
 async function requestReset(input: z.infer<typeof accountEmailInput>) {
   try {
     const link = await budgetTransaction(async db => {
-      const workspace = await one<{id:string}>(db, `
-        SELECT w.id FROM workspaces w JOIN memberships m ON m.workspace_id=w.id
+      const workspace = await one<Sender&{id:string;role:Role}>(db, `
+        SELECT w.id,w.slug,w.name,m.role FROM workspaces w JOIN memberships m ON m.workspace_id=w.id
         JOIN accounts a ON a.id=m.account_id
         WHERE ($1::text IS NULL OR w.slug=$1) AND a.email=$2 AND a.email_verified_at IS NOT NULL
           AND (m.active OR m.pending_signin)
@@ -126,10 +134,10 @@ async function requestReset(input: z.infer<typeof accountEmailInput>) {
         await limit(db, 'reset-rejected', 300);
         return null;
       }
-      return issue(db, 'reset', input.email, workspace.id);
+      return {...await issue(db, 'reset', input.email, workspace.id),from:workspace.role==='customer'?workspace:undefined};
     });
     if (link) {
-      await send(link, 'Use this link to set a new password for your Neander Customer Feedback account. It is valid for 30 minutes.').catch(() => undefined);
+      await send(link, `Use this link to set a new password for your ${productFor(link.from)} account. It is valid for 30 minutes.`, link.from).catch(() => undefined);
     }
   } catch (error) {
     if (!(error instanceof Problem && error.status === 429)) throw error;
@@ -203,16 +211,23 @@ async function sendSignInLink(workspace: string, email: string) {
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 208472))',[email]);
       // Use the same workspace lock order as redemption. Role updates take FOR UPDATE.
       await db.query('SELECT id FROM workspaces WHERE id=$1 FOR KEY SHARE',[target.id]);
-      if (!await activeVerifiedMember(db,target.id,email)) return null;
-      return { ...await issue(db,'sign-in',email,target.id,null,null,token), workspaceName: target.name };
+      const member = await activeVerifiedMember(db,target.id,email);
+      if (!member) return null;
+      return { ...await issue(db,'sign-in',email,target.id,{token}), workspaceName: target.name, from: member.role==='customer'?{name:target.name,slug:workspace}:undefined };
     });
     if (link) {
-      await send(link, 'Use this link to sign in to ' + link.workspaceName + ' in Neander Customer Feedback. It is valid for 30 minutes.').catch(() => undefined);
+      await send(link, `Use this link to sign in to ${link.workspaceName}${link.from?' feedback':' in Neander Customer Feedback'}. It is valid for 30 minutes.`, link.from).catch(() => undefined);
     }
   } catch (error) {
     if (!(error instanceof Problem && error.status === 429)) throw error;
   }
   return {accepted:true};
+}
+
+export async function limitCustomerMail(db: PoolClient, workspaceId: string) {
+  await limit(db, 'customer-signup-workspace:' + workspaceId, signupQuota.workspace, 'signup');
+  await limit(db, 'customer-signup-mail', signupQuota.customer, 'signup');
+  await limit(db, 'public-mail', signupQuota.provider, 'signup');
 }
 
 export async function requestLink(operation: 'company'|'customer'|'reset'|'sign-in', value: unknown) {
@@ -232,15 +247,13 @@ export async function requestLink(operation: 'company'|'customer'|'reset'|'sign-
   if (operation === 'sign-in') return requestSignIn(validate(accountEmailInput, value));
   const input = validate(workspaceEmailInput, value);
   const outcome = await budgetTransaction(async db => {
-    const workspace = await one<{id:string;name:string}>(db, 'SELECT id,name FROM workspaces WHERE slug=$1', [input.workspace]);
+    const workspace = await one<{id:string;name:string;slug:string}>(db, 'SELECT id,name,slug FROM workspaces WHERE slug=$1', [input.workspace]);
     if (!workspace) throw absent();
     await eligibleBoard(db,workspace.id,input.board);
-    await limit(db, 'customer-signup-workspace:' + workspace.id, signupQuota.workspace, 'signup');
-    await limit(db, 'customer-signup-mail', signupQuota.customer, 'signup');
-    await limit(db, 'public-mail', signupQuota.provider, 'signup');
-    return { workspace, link: await issue(db, 'customer', input.email, workspace.id,input.board ?? null) };
+    await limitCustomerMail(db,workspace.id);
+    return { workspace, link: await issue(db, 'customer', input.email, workspace.id,{board:input.board}) };
   });
-  await send(outcome.link, 'Verify your email to contribute feedback to ' + outcome.workspace.name + '. This link is valid for 30 minutes.');
+  await send(outcome.link, 'Verify your email to contribute feedback to ' + outcome.workspace.name + '. This link is valid for 30 minutes.', outcome.workspace);
   return {sent: true};
 }
 
@@ -281,7 +294,7 @@ export async function invite(workspace: string, req: Request, value: unknown) {
     `,[ctx.workspace.id,input.email])) throw new Problem(409, 'An invitation is already pending. Cancel it to send a new one.');
     await limit(db, 'invite-workspace:' + ctx.workspace.id, 20);
     await limit(db, 'invite-account:' + requireUser(ctx).id, 40);
-    const link = await issue(db,'staff',input.email,ctx.workspace.id,null,input.role);
+    const link = await issue(db,'staff',input.email,ctx.workspace.id,{role:input.role});
     await audit(ctx,'invitation.create',link.id);
     return {name:ctx.workspace.name,link};
   });
@@ -305,7 +318,7 @@ function findActiveLink(db: PoolClient, raw: string, lock = false) {
   return one<Link>(db, `
     SELECT l.id,l.kind,l.email,l.workspace_id,l.board_slug,l.staff_role,w.slug AS workspace_slug,w.name AS workspace_name
     FROM onboarding_links l LEFT JOIN workspaces w ON w.id=l.workspace_id
-    WHERE l.token_hash=$1 AND l.expires_at>now() AND l.used_at IS NULL AND l.revoked_at IS NULL
+    WHERE l.token_hash=$1 AND l.kind<>'visitor' AND l.expires_at>now() AND l.used_at IS NULL AND l.revoked_at IS NULL
   ` + (lock ? ' FOR UPDATE OF l' : ''), [digest(raw)]);
 }
 async function activeLink(db: PoolClient, raw: string, lock = false) {

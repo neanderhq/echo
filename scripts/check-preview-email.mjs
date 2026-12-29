@@ -35,7 +35,7 @@ export async function checkPreviewEmail(origin,mailbox,fixture,check,sql){
   const {body:board}=await api(base+'/boards',{name:'Requests',slug:'requests',description:'',audience:'public'},admin);
   await api('/api/onboarding/customer',{email:customer,workspace,board:'requests'},null,202);
   const voter=await confirm(customer,{name:'Preview Customer'});
-  const {body:post}=await api(base+'/posts',{
+  const {body:post}=await api('/api/portal/'+workspace+'/posts',{
     board:board.id,title:'Preview feedback email',body:'Fictional feedback through the normal preview app.',category:null,key:randomUUID(),
   },voter);
   // Seed a full budget with one due job before any request has started a drain.

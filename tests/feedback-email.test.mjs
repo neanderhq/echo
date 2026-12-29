@@ -30,7 +30,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
     CREATE TABLE votes (post_id, account_id);
     CREATE TABLE merge_ballots (post_id, account_id, voted);
     CREATE TABLE follows (post_id, account_id);
-    CREATE TABLE comments (id DEFAULT (gen_random_uuid()), post_id, author_id, parent_id, body, internal,
+    CREATE TABLE comments (id DEFAULT (gen_random_uuid()), post_id, author_id, parent_id, body, internal, removed_at, created_at DEFAULT 7200,
       request_key, request_fingerprint);
     CREATE TABLE notifications (id DEFAULT (gen_random_uuid()), workspace_id, account_id, post_id, event, created_at, read_at);
     CREATE TABLE feedback_emails (workspace_id, recipient_id, post_id, actor_id, event, event_key, comment_id,
@@ -39,7 +39,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
   // Run the write queries against an isolated fixture, adapting PostgreSQL's cast and interval syntax.
   const db = {
     async query(sql, values) {
-      const statement = database.prepare(sql.replaceAll('::boolean', '').replace("interval '1 hour'", '3600'));
+      const statement = database.prepare(sql.replaceAll('::boolean', '').replaceAll('::int', '').replace("interval '1 hour'", '3600'));
       const params = Object.fromEntries([...new Set(sql.match(/\$\d+/g))].map(key => {
         const value = values[Number(key.slice(1)) - 1];
         return [key, typeof value === 'boolean' ? Number(value) : value];

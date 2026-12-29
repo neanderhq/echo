@@ -29,7 +29,7 @@ function recipientQuery(accountFilter: string) {
       AND a.email_verified_at IS NOT NULL AND m.feedback_email_enabled
       AND (b.audience='public' OR (b.audience='custom' AND EXISTS(
         SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=m.account_id)))
-      AND ($3='status' OR (NOT c.internal AND c.author_id=$4 AND NOT comment_post.archived
+      AND ($3='status' OR (NOT c.internal AND c.removed_at IS NULL AND c.author_id=$4 AND NOT comment_post.archived
         AND (comment_post.id=p.id OR comment_post.merged_into=p.id)))
       AND CASE $3
         WHEN 'reply' THEN NOT parent.internal AND parent.author_id=m.account_id
@@ -190,7 +190,7 @@ function emailContent(workspace:string, action:string, title:string, url:string,
   const heading=title||'An update on your feedback';
   const text=workspace+' · Feedback\n\n'+action+(title?'\n\n'+title:'')+'\n\nView feedback\n'+url+
     '\n\nUnsubscribe from feedback emails\n'+unsubscribe;
-  const html=emailHtml({brand:'Neander Customer Feedback · '+workspace,heading,message:action,
+  const html=emailHtml({brand:workspace,heading,message:action,
     action:{label:'View feedback',url},footer:{label:'Unsubscribe from feedback emails',url:unsubscribe}});
   return {text,html};
 }

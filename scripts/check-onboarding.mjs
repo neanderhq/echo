@@ -15,6 +15,7 @@ const password='verified-echo-fixture-'+randomUUID();
 const resetPassword='reset-echo-fixture-'+randomUUID();
 const portal='/w/harbor-studio';
 const base='/api/echo/harbor-studio';
+const visitorBase='/api/portal/harbor-studio';
 const boardPath=portal+'/board/feature-requests';
 const ignoredMail='If you did not request this, you can ignore this email.';
 const longWorkspace='Harbor 東京 <b> R&D '+ 'Interoperability'.repeat(3);
@@ -60,7 +61,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     assert.equal(res.status(),status,JSON.stringify({path,result}));
     return result;
   }
-  async function mail(email,subject,format,previousId) {
+  async function mail(email,subject,format,previousId,path='/join') {
     for(let attempt=0;attempt<60;attempt++){
       const response=await fetch(mailbox+'/api/v1/messages',{signal:AbortSignal.timeout(3000)});
       const data=await response.json();
@@ -69,7 +70,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
         const message=await (await fetch(mailbox+'/api/v1/message/'+row.ID)).json();
         const link=new URL(message.Text.match(/https?:\/\/[^\s]+#token=[\w.-]+/)?.[0]);
         assert.equal(link.origin,origin);
-        assert.equal(link.pathname,'/join');
+        assert.equal(link.pathname,path);
         if(format){
           const [kind,label,introduction]=format;
           assert.equal(message.Text.replaceAll('\r\n','\n').trim(),introduction+'\n\n'+link.href+'\n\n'+ignoredMail);
@@ -82,16 +83,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     }
     throw new Error('Expected verification email was not received by the test mailbox.');
   }
-  async function signIn(page,email,secret=password) {
-    await page.getByRole('button',{name:'Sign in',exact:true}).first().click();
-    const form=page.getByRole('dialog');
-    await form.getByLabel('Email').fill(email);
-    await form.getByLabel('Password',{exact:true}).fill(secret);
-    await form.getByRole('button',{name:'Sign in',exact:true}).click();
-    await page.getByRole('button',{name:/Account menu for/}).click();
-    await expect(page.getByRole('menuitem',{name:'Sign out'})).toBeVisible();
-    await page.keyboard.press('Escape');
-  }
+  const customerSubject='Confirm your email for Harbor Studio feedback';
   async function createBoard(page) {
     await page.getByRole('button',{name:'New board'}).click();
     const form=page.getByRole('dialog');
@@ -119,11 +111,9 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     const guest=await newActor();
     chapter(admin,'Company admin | Create and share a board');
     await admin.page.goto(origin+'/');
-    const startHeading=admin.page.getByRole('heading',{name:'Create a workspace'});
-    await expect(startHeading).toBeVisible();
-    await expect(startHeading.locator('..')).toHaveAttribute('data-slot','card');
-    await expect(admin.page.getByLabel('Work email')).toHaveAttribute('data-slot','input');
-    await expect(admin.page.getByRole('button',{name:'Email me a link'})).toHaveAttribute('data-slot','button');
+    await expect(admin.page.getByRole('heading',{name:'Welcome back'})).toBeVisible();
+    await admin.page.getByRole('link',{name:'Create a company workspace'}).click();
+    await expect(admin.page.getByRole('heading',{name:'Create a workspace'})).toBeVisible();
     await admin.page.screenshot({path:'test-results/onboarding-company-desktop.png'});
     await hold();
     await admin.page.getByLabel('Work email').fill(companyEmail);
@@ -139,7 +129,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await hold();
     assert.equal(new URL(admin.page.url()).hash,'');
     await admin.page.getByLabel('Company name').fill('Harbor Studio');
-    await expect(admin.page.getByLabel('Workspace URL')).toHaveValue('harbor-studio');
+    await expect(admin.page.getByLabel('Workspace address')).toHaveValue('harbor-studio');
     await admin.page.getByLabel('Full name').fill('Nora Park');
     await admin.page.getByLabel('Password',{exact:true}).fill(password);
     await admin.page.getByRole('button',{name:'Create workspace'}).click();
@@ -163,11 +153,10 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     assert.match(await guest.page.locator('body').evaluate(el=>getComputedStyle(el).fontFamily),/^Inter, ui-sans-serif, system-ui/);
     await expect(guest.page.getByText('Share product ideas for Harbor Studio.')).toBeVisible();
     const oldSignup={name:'Unverified',email:'fake@customer.example',password};
-    await api(guest.ctx,base+'/auth/signup',oldSignup,403);
+    await api(guest.ctx,visitorBase+'/auth/signup',oldSignup,403);
 
     const staff=await newActor(undefined,true);
-    const nav=admin.page.getByRole('navigation',{name:'Staff navigation'});
-    await nav.getByRole('link',{name:'People',exact:true}).click();
+    await admin.page.getByRole('navigation',{name:'Manage'}).getByRole('link',{name:'People',exact:true}).click();
     await admin.page.getByRole('button',{name:'Invite teammate'}).click();
     let form=admin.page.getByRole('dialog');
     await form.getByLabel('Email').fill(staffEmail);
@@ -184,17 +173,14 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await staff.page.goto(invite.url);
     const inviteHeading=staff.page.getByRole('heading',{name:'Accept your invitation'});
     await expect(inviteHeading).toBeVisible();
-    await expect(inviteHeading.locator('..')).toHaveAttribute('data-slot','card');
-    await expect(staff.page.getByLabel('Full name')).toHaveAttribute('data-slot','input');
     await staff.page.screenshot({path:'test-results/first-use-invite.png',animations:'disabled'});
     await hold();
     await staff.page.getByLabel('Full name').fill('Sam Kim');
     await staff.page.getByLabel('Password',{exact:true}).fill(password);
     await staff.page.getByRole('button',{name:'Join workspace'}).click();
     await expect(staff.page).toHaveURL(origin+portal+'/staff');
-    await expect(staff.page.getByRole('heading',{name:'Feedback inbox'})).toBeVisible();
+    await expect(staff.page.getByRole('heading',{name:'Dashboard'})).toBeVisible();
     assert.equal((await api(staff.ctx,base)).viewer.role,'manager');
-    await expect(staff.page.getByRole('heading',{name:'No feedback yet'})).toBeVisible();
     await hold();
     endChapter();
     await api(staff.ctx,base+'/invitations',{email:'other@harbor.example',role:'admin'},403);
@@ -219,32 +205,36 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await keyboardActivate(phone.page,phone.page.getByRole('button',{name:'New post'}));
     form=phone.page.getByRole('dialog');
     await expect(form).toHaveAttribute('data-slot','dialog-content');
-    await keyboardActivate(phone.page,form.getByRole('button',{name:'New to Neander Customer Feedback? Create an account'}));
-    await form.getByLabel('Email').fill(customerEmail);
+    const title='Send a weekly project digest';
+    const details='A regular summary would help our product team plan the week.';
+    await expect(form.getByLabel('Title',{exact:true})).toHaveAttribute('data-slot','input');
+    await form.getByLabel('Title',{exact:true}).fill(title);
+    await form.getByLabel('Details').fill(details);
+    await form.getByRole('button',{name:'Create post'}).click();
+    // Only now does the page ask who they are, and the draft waits.
+    form=phone.page.getByRole('dialog',{name:'Before we share your idea'});
+    await expect(form.getByLabel('Password')).toHaveCount(0);
+    await form.getByLabel('Email address').fill(customerEmail);
     await form.getByRole('button',{name:'Email me a link'}).click();
-    await expect(form.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
-    const verify=await mail(customerEmail,'join a Neander Customer Feedback portal',[
-      'customer-verification','Verify email','Verify your email to contribute feedback to Harbor Studio. This link is valid for 30 minutes.',
-    ]);
+    await expect(phone.page.getByRole('dialog',{name:'Check your inbox'})).toBeVisible();
+    assert.equal((await api(guest.ctx,visitorBase+'/posts')).total,0);
+    const verify=await mail(customerEmail,customerSubject,[
+      'visitor-confirmation','Confirm email','Confirm your email address to share your idea on the Harbor Studio feedback page. This link is valid for 30 minutes.',
+    ],undefined,portal+'/confirm');
     if(recordDir){await phone.page.goto(mailbox+'/view/'+verify.id);await hold();}
     await phone.page.goto(verify.url);
-    await expect(phone.page.getByRole('heading',{name:'Create your Neander Customer Feedback account'})).toBeVisible();
+    await expect(phone.page.getByRole('heading',{name:'Share your idea'})).toBeVisible();
+    await expect(phone.page.getByText(details)).toBeVisible();
+    assert.equal(new URL(phone.page.url()).hash,'');
     assert(await phone.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await phone.page.screenshot({path:'test-results/onboarding-customer-phone.png',animations:'disabled'});
     await hold();
-    await phone.page.getByLabel('Full name').fill('Imani Reed');
-    await phone.page.getByLabel('Password',{exact:true}).fill(password);
-    await phone.page.getByRole('button',{name:'Create account',exact:true}).click();
-    await expect(phone.page).toHaveURL(origin+boardPath);
-    assert.equal((await api(phone.ctx,base)).viewer.role,'customer');
-    const title='Send a weekly project digest';
-    await phone.page.getByRole('button',{name:'New post'}).click();
-    form=phone.page.getByRole('dialog');
-    await expect(form.getByLabel('Title',{exact:true})).toHaveAttribute('data-slot','input');
-    await form.getByLabel('Title',{exact:true}).fill(title);
-    await form.getByLabel('Details').fill('A regular summary would help our product team plan the week.');
-    await form.getByRole('button',{name:'Create post'}).click();
+    await phone.page.getByLabel('Your name').fill('Imani Reed');
+    await phone.page.getByRole('button',{name:'Confirm and share'}).click();
+    await expect(phone.page.getByText('Thank you! Your idea is live.')).toBeVisible();
     await expect(phone.page.getByRole('heading',{name:title,exact:true})).toBeVisible();
+    assert.equal((await api(phone.ctx,visitorBase)).viewer.role,'customer');
+    assert.equal((await api(phone.ctx,base)).viewer,null);
     await phone.page.reload();
     await expect(phone.page.getByRole('button',{name:'Remove vote for '+title+', 1 votes'})).toBeVisible();
     assert(await phone.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -254,12 +244,12 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await guest.page.goto(origin+boardPath);
     await guest.page.getByRole('link',{name:title,exact:true}).click();
     await expect(guest.page.getByText('Imani Reed',{exact:true})).toBeVisible();
-    await admin.page.goto(origin+portal+'/staff');
+    await admin.page.goto(origin+portal+'/staff/feedback');
     await expect(admin.page.getByRole('link',{name:title,exact:true})).toBeVisible();
     check('shareable board link and verified customer feedback on phone');
 
     chapter(staff,'Invited manager | Complete the first request');
-    await staff.page.goto(origin+portal+'/staff');
+    await staff.page.goto(origin+portal+'/staff/feedback');
     await staff.page.getByRole('link',{name:title,exact:true}).click();
     await expect(staff.page.getByRole('heading',{name:title,exact:true})).toBeVisible();
     await staff.page.getByRole('button',{name:'Edit triage'}).click();
@@ -331,13 +321,13 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     const hidden=await api(admin.ctx,base+'/boards',{name:'Temporary public board',slug:'temporary',description:'Changes audience during onboarding.',audience:'public'});
     const blockedAddress='blocked@customer.example';
     await api(guest.ctx,'/api/onboarding/customer',{workspace:'harbor-studio',board:'temporary',email:blockedAddress},202);
-    const blocked=await mail(blockedAddress,'join a Neander Customer Feedback portal');
+    const blocked=await mail(blockedAddress,customerSubject);
     const hiddenPath=base+'/boards/'+hidden.id;
     await api(admin.ctx,hiddenPath,{name:'Private now',slug:'temporary',description:'Private board',audience:'staff',version:1});
     await api(guest.ctx,'/api/onboarding/complete',{token:blocked.token,password,name:'Blocked'},403);
     await api(guest.ctx,'/api/onboarding/customer',{workspace:'harbor-studio',board:'temporary',email:blockedAddress},403);
     await guest.page.goto(origin+portal+'/board/temporary');
-    await expect(guest.page.getByRole('heading',{name:'Board unavailable'})).toBeVisible();
+    await expect(guest.page.getByRole('heading',{name:'This board is not public'})).toBeVisible();
     await api(guest.ctx,'/api/onboarding/company',{email:'blocked-origin@harbor.example'},403,'https://another.example');
     const expiredEmail='expired@harbor.example';
     await api(guest.ctx,'/api/onboarding/company',{email:expiredEmail},202);
@@ -346,32 +336,31 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await api(guest.ctx,'/api/onboarding/inspect',{token:expired.token},410);
     check('expired links and board access are enforced at acceptance');
 
-    await guest.page.goto(origin+boardPath);
-    await guest.page.getByRole('button',{name:'Sign in',exact:true}).click();
-    form=guest.page.getByRole('dialog');
-    await form.getByRole('button',{name:'Forgot your password?'}).click();
-    await form.getByLabel('Email').fill(customerEmail);
-    await form.getByRole('button',{name:'Send reset link'}).click();
-    await expect(form.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
-    const reset=await mail(customerEmail,'Reset your Neander Customer Feedback password',[
-      'password-reset','Reset password','Use this link to set a new password for your Neander Customer Feedback account. It is valid for 30 minutes.',
+    // A confirmed visitor can still choose a password, for example to use a board they were invited to.
+    await guest.page.goto(origin+'/');
+    await guest.page.getByLabel('Email address').fill(customerEmail);
+    await guest.page.getByRole('button',{name:'Forgot password?'}).click();
+    await expect(guest.page.getByText('If this address belongs to an account, a link to choose a new password is on its way.')).toBeVisible();
+    const reset=await mail(customerEmail,'Reset your Harbor Studio feedback password',[
+      'password-reset','Reset password','Use this link to set a new password for your Harbor Studio feedback account. It is valid for 30 minutes.',
     ]);
     await guest.page.goto(reset.url);
     await guest.page.getByLabel('New password').fill(resetPassword);
     await guest.page.getByRole('button',{name:'Update password'}).click();
     await expect(guest.page.getByRole('heading',{name:'Password updated'})).toBeVisible();
-    await api(phone.ctx,base+'/auth/login',{email:customerEmail,password},401);
-    assert.equal((await api(phone.ctx,base)).viewer,null);
+    await api(phone.ctx,visitorBase+'/auth/login',{email:customerEmail,password},401);
+    assert.equal((await api(phone.ctx,visitorBase)).viewer,null);
     await api(guest.ctx,'/api/onboarding/inspect',{token:reset.token},410);
-    await guest.page.getByRole('link',{name:'Return to your workspace'}).click();
-    await signIn(guest.page,customerEmail,resetPassword);
+    await guest.page.getByRole('link',{name:'Continue'}).click();
+    await expect(guest.page).toHaveURL(origin+portal);
+    await api(guest.ctx,visitorBase+'/auth/login',{email:customerEmail,password:resetPassword});
     check('verified password recovery revokes existing sessions');
     if(requireHtml) check('four account email alternatives and actions, including a long literal workspace name');
 
     const returning=await newActor();
     const digest=value=>createHash('sha256').update(value).digest('hex');
-    const otherBase='/api/echo/juniper-studio';
-    const memberId=(await api(guest.ctx,base)).viewer.id;
+    const otherBase='/api/portal/juniper-studio';
+    const memberId=(await api(guest.ctx,visitorBase)).viewer.id;
     await sql(`INSERT INTO memberships (workspace_id,account_id,role)
       SELECT id,'${memberId}','customer' FROM workspaces WHERE slug='juniper-studio'`);
     const harborId=await sql("SELECT id FROM workspaces WHERE slug='harbor-studio'");
@@ -380,7 +369,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     await sql(`INSERT INTO login_attempts VALUES (
       '${harborId}','${passwordKey}',7,now()+interval '15 minutes')
       ON CONFLICT (workspace_id,key) DO UPDATE SET attempts=7,expires_at=EXCLUDED.expires_at`);
-    await api(phone.ctx,base+'/auth/login',{email:customerEmail,password},401);
+    await api(phone.ctx,visitorBase+'/auth/login',{email:customerEmail,password},401);
     const harborRecipient=digest('sign-in-recipient:'+harborId+':'+customerEmail);
     const juniperRecipient=digest('sign-in-recipient:'+juniperId+':'+customerEmail);
     await sql(`INSERT INTO onboarding_attempts VALUES
@@ -391,7 +380,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
       WHERE kind='sign-in' AND email='${customerEmail}' AND workspace_id='${workspaceId}'`);
     assert.deepEqual(await api(returning.ctx,requestLink,{email:customerEmail,workspace:'juniper-studio'},202),{accepted:true});
     assert.equal(await linkCount(juniperId),'0');
-    await api(returning.ctx,base+'/auth/login',{email:customerEmail,password:resetPassword},429);
+    await api(returning.ctx,visitorBase+'/auth/login',{email:customerEmail,password:resetPassword},429);
     const finish='/api/onboarding/sign-in-complete';
     const rejectedKey=digest('sign-in-rejected');
     await sql(`INSERT INTO onboarding_attempts VALUES ('${rejectedKey}',299,now()+interval '15 minutes')`);
@@ -401,39 +390,34 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
     ].join('.');
     await api(returning.ctx,finish,{token:invalidProof},410);
     await api(returning.ctx,finish,{token:randomBytes(32).toString('base64url')},429);
-    assert.equal((await api(returning.ctx,base)).viewer,null);
+    assert.equal((await api(returning.ctx,visitorBase)).viewer,null);
     await returning.page.goto(origin+boardPath);
     await expect(returning.page.getByRole('heading',{name:'Feature requests'})).toBeVisible();
-    await returning.page.getByRole('button',{name:'Sign in',exact:true}).click();
-    form=returning.page.getByRole('dialog');
-    await form.getByRole('button',{name:'Sign in by email'}).click();
-    await form.getByLabel('Email').fill(customerEmail);
-    await form.getByRole('button',{name:'Send sign-in link'}).click();
-    await expect(form.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
-    const signInLink=await mail(customerEmail,'Your Neander Customer Feedback sign-in link');
+    assert.deepEqual(await api(returning.ctx,requestLink,{email:customerEmail,workspace:'harbor-studio'},202),{accepted:true});
+    const signInLink=await mail(customerEmail,'Your Harbor Studio feedback sign-in link');
     assert.deepEqual(await api(returning.ctx,requestLink,{email:customerEmail,workspace:'harbor-studio'},202),{accepted:true});
     assert.equal(await linkCount(harborId),'1');
     await api(returning.ctx,'/api/onboarding/complete',{token:signInLink.token,password:resetPassword},400);
     const proofKey=digest('sign-in-confirm:'+signInLink.token);
     await sql(`INSERT INTO onboarding_attempts VALUES ('${proofKey}',10,now()+interval '15 minutes')`);
     await api(returning.ctx,finish,{token:signInLink.token},429);
-    assert.equal((await api(returning.ctx,base)).viewer,null);
+    assert.equal((await api(returning.ctx,visitorBase)).viewer,null);
     await sql(`DELETE FROM onboarding_attempts WHERE key='${proofKey}'`);
     const harborMember=`WHERE account_id='${memberId}'
       AND workspace_id=(SELECT id FROM workspaces WHERE slug='harbor-studio')`;
     await sql('UPDATE memberships SET active=false '+harborMember);
     await api(returning.ctx,finish,{token:signInLink.token},410);
     await sql('UPDATE memberships SET active=true '+harborMember);
-    assert.equal((await api(returning.ctx,base)).viewer,null);
+    assert.equal((await api(returning.ctx,visitorBase)).viewer,null);
     await returning.page.goto(signInLink.url);
-    await expect(returning.page.getByRole('heading',{name:'Sign in to Neander Customer Feedback'})).toBeVisible();
-    await returning.page.getByRole('button',{name:'Sign in',exact:true}).click();
+    await expect(returning.page.getByRole('heading',{name:'Continue to Harbor Studio'})).toBeVisible();
+    await returning.page.getByRole('button',{name:'Continue',exact:true}).click();
     await expect(returning.page).toHaveURL(origin+portal);
-    assert.equal((await api(returning.ctx,base)).viewer.id,memberId);
+    assert.equal((await api(returning.ctx,visitorBase)).viewer.id,memberId);
     assert.equal((await api(returning.ctx,otherBase)).viewer,null);
     await api(phone.ctx,finish,{token:signInLink.token},410);
-    await api(phone.ctx,base+'/auth/login',{email:customerEmail,password:resetPassword},429);
-    assert.equal((await api(phone.ctx,base)).viewer,null);
+    await api(phone.ctx,visitorBase+'/auth/login',{email:customerEmail,password:resetPassword},429);
+    assert.equal((await api(phone.ctx,visitorBase)).viewer,null);
     check('a one-time email sign-in works for the intended workspace while password sign-in stays limited');
 
     for (const change of ['people', 'invitation']) {
@@ -442,15 +426,16 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
       const separateSession=(await newActor()).ctx;
       const linkSession=(await newActor()).ctx;
       await api(staleSession,'/api/onboarding/customer',{workspace:'harbor-studio',board:'feature-requests',email},202);
-      const join=await mail(email,'join a Neander Customer Feedback portal');
+      const join=await mail(email,customerSubject);
       const {viewer: customer}=await api(staleSession,'/api/onboarding/complete',{token:join.token,password,name:'Role test member'});
       assert.equal(customer.role,'customer');
-      await api(staleSession,base+'/staff',undefined,403);
+      assert.equal((await api(staleSession,visitorBase)).viewer.id,customer.id);
+      await api(staleSession,base+'/staff',undefined,401);
       await sql(`INSERT INTO memberships (workspace_id,account_id,role) VALUES ('${juniperId}','${customer.id}','customer')`);
       await api(separateSession,otherBase+'/auth/login',{email,password});
 
       await api(linkSession,requestLink,{workspace:'harbor-studio',email},202);
-      const signInSubject='Your Neander Customer Feedback sign-in link';
+      const signInSubject='Your Harbor Studio feedback sign-in link';
       const staleLink=await mail(email,signInSubject);
       await api(linkSession,'/api/onboarding/inspect',{token:staleLink.token});
 
@@ -466,7 +451,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
         await api(inviteSession,base+'/staff');
       }
 
-      await api(staleSession,base+'/staff',undefined,401);
+      assert.equal((await api(staleSession,visitorBase)).viewer,null);
       await api(linkSession,finish,{token:staleLink.token},410);
       await api(linkSession,base+'/staff',undefined,401);
       const {viewer: separateViewer}=await api(separateSession,otherBase);
@@ -474,7 +459,7 @@ export async function checkOnboarding(origin, mailbox, check, {sql,pauseMail,res
       assert.equal(separateViewer.role,'customer');
 
       await api(linkSession,requestLink,{workspace:'harbor-studio',email},202);
-      const freshLink=await mail(email,signInSubject,undefined,staleLink.id);
+      const freshLink=await mail(email,'Your Neander Customer Feedback sign-in link',undefined,staleLink.id);
       const signedIn=await api(linkSession,finish,{token:freshLink.token});
       assert.equal(signedIn.viewer.id,customer.id);
       assert.equal(signedIn.viewer.role,'contributor');

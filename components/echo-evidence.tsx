@@ -5,7 +5,7 @@ import { Link2, Plus, Unlink } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { EvidenceKind, EvidenceSource } from '../lib/echo/candidate-model';
 import type { Post } from '../lib/echo/model';
-import { day, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
+import { Closing, day, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -121,10 +121,10 @@ export function CandidateEvidence({ base, href, post, canWrite }: { base: string
         <Button variant="outline" onClick={() => setPicker('capture')}><Plus size={16}/> Record support observation</Button>
       </div>}
     </div>
-    {(picker === 'submission' || picker === 'support') &&
-      <EvidencePicker base={base} post={post} kind={picker} linked={sources} close={close} changed={changed}/>}
-    {picker === 'capture' && <SupportForm base={base} id={post.id} close={close} saved={() => {
+    <Closing>{(picker === 'submission' || picker === 'support') &&
+      <EvidencePicker base={base} post={post} kind={picker} linked={sources} close={close} changed={changed}/>}</Closing>
+    <Closing>{picker === 'capture' && <SupportForm base={base} id={post.id} close={close} saved={() => {
       setMessage('Support observation linked.'); changed(); close();
-    }}/>}
+    }}/>}</Closing>
   </section>;
 }

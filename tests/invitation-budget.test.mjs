@@ -96,18 +96,18 @@ function setup(t) {
             }
           } else if (statement.startsWith('SELECT id,slug,name FROM workspaces')) {
             return { rows: [{ id: args[0], slug: args[0], name: 'Fixture workspace' }] };
-          } else if (statement.startsWith('SELECT id,name FROM workspaces')) {
+          } else if (/^SELECT id,name(,slug)? FROM workspaces/.test(statement)) {
             const [slug] = args;
             return { rows: [{ id: 'workspace-' + slug, name: 'Fixture workspace' }] };
           } else if (statement.startsWith('SELECT 1 FROM boards WHERE')) {
             assert.match(statement, /audience='public'/);
             const [, board] = args;
             return { rows: board === 'private' ? [] : [{ '?column?': 1 }] };
-          } else if (statement.startsWith('SELECT a.id,a.name,m.role FROM sessions')) {
+          } else if (statement.startsWith('SELECT a.id,a.name,m.role,s.email_only FROM sessions')) {
             const account = sessions.get(args.find(arg => sessions.has(arg)));
             assert.ok(account, 'Expected a fixture admin session');
             return { rows: [{ id: account, role: 'admin' }] };
-          } else if (statement.startsWith('SELECT w.id FROM workspaces w JOIN memberships')) {
+          } else if (statement.startsWith('SELECT w.id,w.slug,w.name,m.role FROM workspaces w JOIN memberships')) {
             assert.match(statement, /a.email_verified_at IS NOT NULL/);
             assert.match(statement, /m.active OR m.pending_signin/);
             const [workspace, email] = args;

@@ -11,6 +11,8 @@ const workspace='mail-workshop';
 const longWorkspaceName='W'.repeat(80);
 const portal='/w/'+workspace;
 const apiRoot='/api/echo/'+workspace;
+// Customers have a session of the public page, which has its own routes.
+const rootFor=(person,slug=workspace)=>(person.portal?'/api/portal/':'/api/echo/')+slug;
 const email=handle=>handle+'@workshop.example';
 const password='echo-mail-fixture-'+randomUUID();
 const size={width:375,height:812};
@@ -47,7 +49,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     const ctx=await browser.newContext({viewport});
     const page=await ctx.newPage();
     page.on('pageerror',error=>errors.push(error.message));
-    return {ctx,page};
+    return {ctx,page,portal:false};
   }
   async function messages(){
     const response=await fetch(mailbox+'/api/v1/messages?limit=200',{signal:AbortSignal.timeout(3000)});
@@ -61,15 +63,16 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await request(person.ctx,'/api/onboarding/'+kind,kind==='company'?{email:email(handle)}:
       {email:email(handle),workspace:targetWorkspace, ...(kind==='customer'?{board:'feature-requests'}:{})},202);
     const mail=(await messages()).find(row=>row.To.some(a=>a.Address===email(handle))&&
-      row.Subject.includes(kind==='company'?'create a Neander Customer Feedback workspace':'join a Neander Customer Feedback portal'));
+      row.Subject.includes(kind==='company'?'create a Neander Customer Feedback workspace':'Confirm your email for '));
     assert(mail,'missing verification email for '+handle);
     const text=(await readMessage(mail.ID)).Text;
     const link=new URL(text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)[0]);
     const data={token:new URLSearchParams(link.hash.slice(1)).get('token'),name:handle,password};
     const joined=await request(person.ctx,'/api/onboarding/complete',kind==='company'?{...data,workspaceName:longWorkspaceName,slug:targetWorkspace}:data);
     accountIds[handle]=joined.viewer.id;
+    person.portal=kind==='customer';
   }
-  const api=(person,path,data,status)=>request(person.ctx,apiRoot+path,data,status);
+  const api=(person,path,data,status)=>request(person.ctx,rootFor(person)+path,data,status);
   const createBoard=(owner,name,slug,audience)=>api(owner,'/boards',{name,slug,audience,description:'Fictional feedback for Mail Workshop.'});
   const addPost=(person,board,title)=>api(person,'/posts',{board,title,category:null,body:'Help the fictional customer team keep track of progress.',key:randomUUID()});
   const addComment=(person,post,body,{parent=null,internal=false,key=randomUUID()}={})=>api(person,'/posts/'+post+'/comments',{body,parent,internal,key});
@@ -141,7 +144,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     const other=(await messages()).find(m=>m.To.some(a=>a.Address===email('outsider')));
     const otherToken=(await readMessage(other.ID)).Text.match(/#token=([\w-]{43})/)[1];
     await request(outsider.ctx,'/api/onboarding/complete',{token:otherToken,workspaceName:'Outside Mail',slug:foreignWorkspace,name:'Outside Member',password});
-    const foreignApi=(person,path,data)=>request(person.ctx,'/api/echo/'+foreignWorkspace+path,data);
+    const foreignApi=(person,path,data)=>request(person.ctx,rootFor(person,foreignWorkspace)+path,data);
     const foreignBoard=(await foreignApi(outsider,'/boards',
       {name:'Feature requests',slug:'feature-requests',audience:'public',description:''})).id;
     const voterElsewhere=await actor();
@@ -151,9 +154,10 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert(otherVoterLink);
     const otherVoterToken=(await readMessage(otherVoterLink.ID)).Text.match(/#token=([\w-]{43})/)[1];
     await request(voterElsewhere.ctx,'/api/onboarding/complete',{token:otherVoterToken,password});
+    voterElsewhere.portal=true;
     sql("UPDATE accounts SET email_verified_at=NULL WHERE id='"+accountIds.legacy+"'");
     await api(outsider,'/email-preference',{enabled:false},401);
-    await api(voter,'/email-delivery',undefined,403);
+    await api(voter,'/email-delivery',undefined,404);
     await api(admin,'/email-preference',undefined,403);
     assert.equal((await fetch(origin+'/api/email/dispatch',{method:'POST'})).status,404);
     assert.equal((await fetch(origin+'/api/email/dispatch',{method:'POST',headers:{Authorization:'Bearer invalid'}})).status,404);
@@ -254,7 +258,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await visitor.page.keyboard.press('Enter');
     await expect(visitor.page.getByRole('heading',{name:'You’re unsubscribed'})).toBeVisible();
     assert.equal((await api(voter,'/email-preference')).enabled,false);
-    assert.equal((await request(voterElsewhere.ctx,'/api/echo/'+foreignWorkspace+'/email-preference')).enabled,true);
+    assert.equal((await foreignApi(voterElsewhere,'/email-preference')).enabled,true);
     await interact(voter,post,'follow');
     assert.equal((await status(admin,post,'review')).emailQueued,0);
     assert((await api(voter,'/notices')).some(row=>row.event==='status'));
@@ -366,6 +370,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.deepEqual(states(suppressed),{suppressed:3});
     assert.equal((await feedback()).length,priorLength);
     await api(voter,'/email-preference',undefined,401);
+    voter.portal=false;
     const {viewer: promotedVoter}=await api(voter,'/auth/login',{email:email('voter'),password});
     assert.equal(promotedVoter.id,accountIds.voter);
     assert.equal(promotedVoter.role,'contributor');
@@ -613,7 +618,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     const productLead = await actor(), firstSubmitter = await actor(), secondSubmitter = await actor(), optedOut = await actor();
     await signup(productLead, 'review-lead', 'company', reviewWorkspace);
     const reviewApi = async (path, person, value, expected) => {
-      const result = await request(person.ctx, '/api/echo/' + reviewWorkspace + path, value, expected);
+      const result = await request(person.ctx, rootFor(person, reviewWorkspace) + path, value, expected);
       return { json: async () => result };
     };
     const reviewBoard = await (await reviewApi('/boards', productLead, {

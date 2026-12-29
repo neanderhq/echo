@@ -82,7 +82,7 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
 
   function readDemoSession() {
     rows(/^SELECT id,slug,name FROM workspaces/, () => [source]);
-    rows(/^SELECT a.id,a.name,m.role FROM sessions/, ([workspaceId, token]) => {
+    rows(/^SELECT a.id,a.name,m.role,s.email_only FROM sessions/, ([workspaceId, token]) => {
       assert.equal(workspaceId, source.id);
       return demoActive && demoSessions.has(token) ? [demoSessions.get(token)] : [];
     });
@@ -92,7 +92,7 @@ test('verified onboarding uses a shared identity and retires a legacy session', 
 
   function readLegacySession() {
     rows(/^SELECT id,slug,name FROM workspaces/, () => [source]);
-    rows(/^SELECT a.id,a.name,m.role FROM sessions/, ([workspaceId, token]) => {
+    rows(/^SELECT a.id,a.name,m.role,s.email_only FROM sessions/, ([workspaceId, token]) => {
       assert.equal(workspaceId, source.id);
       return sessions.has(token) ? [sessions.get(token)] : [];
     });

@@ -48,7 +48,7 @@ const showing = {
       UNION ALL
       SELECT m.role,co.created_at,co.id FROM comments co JOIN posts related ON related.id=co.post_id
         JOIN memberships m ON m.workspace_id=p.workspace_id AND m.account_id=co.author_id
-      WHERE (related.id=p.id OR related.merged_into=p.id) AND NOT co.internal
+      WHERE (related.id=p.id OR related.merged_into=p.id) AND NOT co.internal AND co.removed_at IS NULL
     ) latest ORDER BY latest.created_at DESC,latest.id LIMIT 1
   )='customer'`,
 };
@@ -75,7 +75,7 @@ const joins = `
   ${voteJoin}
   CROSS JOIN LATERAL (
     SELECT count(*)::int comments FROM comments co JOIN posts related ON co.post_id=related.id
-    WHERE (related.id=p.id OR related.merged_into=p.id) AND NOT co.internal
+    WHERE (related.id=p.id OR related.merged_into=p.id) AND NOT co.internal AND co.removed_at IS NULL
   ) discussion`;
 const privateFields = ', p.archived,p.owner_id,owner.name AS owner,p.priority,p.tags';
 
@@ -179,17 +179,19 @@ export async function detail(ctx: Context, id: string, staffView: boolean, param
   const cursors=validate(detailCursors,Object.fromEntries(params));
   const continuation=Boolean(cursors.discussionAfter || cursors.attachmentsAfter);
   const scopedPosts=`(p.id=$1 OR p.merged_into=$1) AND ($2::boolean OR NOT p.archived)`;
+  // A removed comment stays as an empty place only while someone's reply hangs from it.
+  const shown=`(c.removed_at IS NULL OR EXISTS(SELECT 1 FROM comments answer WHERE answer.parent_id=c.id AND answer.removed_at IS NULL))`;
   // Keep the serialized lists within 64 KiB combined, with smaller row limits for short entries.
   const comments = !continuation || cursors.discussionAfter ? (await ctx.db.query<Comment>(`
     WITH visible_comments AS NOT MATERIALIZED (
       SELECT c.id,c.post_id,c.author_id,a.name author,c.body,c.parent_id,c.created_at,c.edited_at,c.version,c.internal,
         COALESCE(parent.created_at,c.created_at) thread_at,COALESCE(parent.id,c.id) thread_id,
-        (parent.id IS NOT NULL) is_reply
+        (parent.id IS NOT NULL) is_reply,(c.removed_at IS NOT NULL) removed
       FROM comments c JOIN accounts a ON a.id=c.author_id JOIN posts p ON p.id=c.post_id
       LEFT JOIN comments parent ON parent.id=c.parent_id AND parent.post_id=c.post_id AND parent.internal=c.internal
-      WHERE ${scopedPosts} AND ($2::boolean OR NOT c.internal)
+      WHERE ${scopedPosts} AND ($2::boolean OR NOT c.internal) AND ${shown}
     )
-    SELECT c.id,c.post_id,c.author_id,c.author,c.body,c.parent_id,c.created_at,c.edited_at,c.version
+    SELECT c.id,c.post_id,c.author_id,CASE WHEN c.removed THEN '' ELSE c.author END author,c.body,c.parent_id,c.created_at,c.edited_at,c.version,c.removed
       ${staffView?',c.internal':''}
     FROM visible_comments c
     LEFT JOIN visible_comments anchor ON anchor.id=$3
@@ -199,7 +201,7 @@ export async function detail(ctx: Context, id: string, staffView: boolean, param
   `,[row.id,staffView,cursors.discussionAfter??null,discussionLimit+1])).rows : [];
   if(cursors.discussionAfter && !comments.length && !await one(ctx.db,`
     SELECT c.id FROM comments c JOIN accounts a ON a.id=c.author_id JOIN posts p ON p.id=c.post_id
-    WHERE ${scopedPosts} AND ($2::boolean OR NOT c.internal) AND c.id=$3
+    WHERE ${scopedPosts} AND ($2::boolean OR NOT c.internal) AND ${shown} AND c.id=$3
   `,[row.id,staffView,cursors.discussionAfter])) throw new Problem(409,'The discussion changed. Reload the first page.');
   const discussion = detailPage(comments,discussionLimit,48*1024-1);
   const files = !continuation || cursors.attachmentsAfter ? (await ctx.db.query<Attachment>(`
@@ -225,7 +227,7 @@ export async function detail(ctx: Context, id: string, staffView: boolean, param
     'SELECT id,title,version FROM posts WHERE merged_into=$1 ORDER BY title,id',[row.id])).rows : [];
   const engagement = ctx.viewer?.id === row.author_id && !staffView ? await one<{in_use:boolean}>(ctx.db,`
     SELECT EXISTS(SELECT 1 FROM votes WHERE post_id=$1 AND account_id<>$2)
-      OR EXISTS(SELECT 1 FROM comments WHERE post_id=$1 AND NOT internal AND author_id<>$2)
+      OR EXISTS(SELECT 1 FROM comments WHERE post_id=$1 AND NOT internal AND author_id<>$2 AND removed_at IS NULL)
       OR EXISTS(SELECT 1 FROM follows WHERE post_id=$1 AND account_id<>$2)
       OR EXISTS(SELECT 1 FROM posts WHERE merged_into=$1) AS in_use
   `,[row.id,row.author_id]) : undefined;

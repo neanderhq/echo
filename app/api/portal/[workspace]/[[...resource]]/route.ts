@@ -1,8 +1,10 @@
 import { authenticate, portalContext, portalCookie, protectedWriteContext, sameOrigin } from '../../../../../lib/echo/auth';
 import { absent, readBody, slug, transaction, validate } from '../../../../../lib/echo/db';
 import { authorizeUpload, upload } from '../../../../../lib/echo/feedback-write';
+import { logoFile } from '../../../../../lib/echo/logo';
 import { readPortal, writePortal } from '../../../../../lib/echo/portal';
-import { answer, problem } from '../../../../../lib/echo/respond';
+import { answer, deliverQueued, problem, resultHeaders } from '../../../../../lib/echo/respond';
+import { confirmVisitor, inspectVisitorLink, requestVisitorLink } from '../../../../../lib/echo/visitor';
 
 type Params = { params: Promise<{ workspace: string; resource?: string[] }> };
 
@@ -10,6 +12,7 @@ export async function GET(req: Request, { params }: Params) {
   try {
     const { workspace, resource = [] } = await params;
     validate(slug, workspace);
+    if (resource.length === 1 && resource[0] === 'logo') return await logoFile(workspace);
     return answer(await transaction(false, async db =>
       readPortal(await portalContext(db, workspace, req, false), resource, new URL(req.url).searchParams)));
   } catch (error) {
@@ -30,7 +33,15 @@ async function write(req: Request, { params }: Params) {
     }
     const body = req.method === 'DELETE' ? undefined : await readBody(req);
     if (resource === 'auth') {
-      if (req.method !== 'POST' || parts.length !== 2 || !['login', 'signup', 'logout'].includes(id)) throw absent();
+      if (req.method !== 'POST' || parts.length !== 2) throw absent();
+      if (id === 'identify') return Response.json(await requestVisitorLink(workspace, body), { status: 202, headers: resultHeaders });
+      if (id === 'inspect') return answer(await inspectVisitorLink(workspace, body));
+      if (id === 'confirm') {
+        const { response, saved } = await confirmVisitor(req, workspace, body);
+        deliverQueued(saved);
+        return response;
+      }
+      if (!['login', 'signup', 'logout'].includes(id)) throw absent();
       return await transaction(true, async db =>
         authenticate(await portalContext(db, workspace, req, true), req, id, body, portalCookie));
     }

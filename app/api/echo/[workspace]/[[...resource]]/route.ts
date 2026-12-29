@@ -6,10 +6,11 @@ import { emailScheduleStatus,ensureEmailSchedule,publishedEmailRuntime } from '.
 import { authenticate,context,protectedWriteContext,sameOrigin } from '../../../../../lib/echo/auth';
 import { absent,insist,readBody,requireUser,slug,transaction,validate,type Context } from '../../../../../lib/echo/db';
 import { boards,csvCell,dashboard,detail,listPosts } from '../../../../../lib/echo/feedback-read';
-import { archive,authorizeUpload,comment,createPost,feedbackPreference,file,merge,statusEmailPreview,triage,upload } from '../../../../../lib/echo/feedback-write';
+import { archive,authorizeUpload,comment,createPost,feedbackPreference,file,merge,removeComment,statusEmailPreview,triage,upload } from '../../../../../lib/echo/feedback-write';
 import { candidateEvidence,captureSupport,linkEvidence,supportObservations } from '../../../../../lib/echo/evidence';
 import { candidateRanking,saveCandidateScore,savePrioritizationSettings } from '../../../../../lib/echo/prioritization';
 import { mailEnabled } from '../../../../../lib/echo/mail';
+import { logoAddress, saveLogo } from '../../../../../lib/echo/logo';
 import { cancelInvitation, invite, pendingInvitations } from '../../../../../lib/echo/onboarding';
 import { manager,staff } from '../../../../../lib/echo/model';
 import { activity,boardGrants,changeBoard,editMember,memberOptions,members,notices,publishRelease,releases,saveBoard,saveRelease } from '../../../../../lib/echo/workspace';
@@ -19,7 +20,7 @@ async function read(ctx:Context,parts:string[],query:URLSearchParams) {
   const [resource,id,action]=parts;
   if(parts.length>3) throw absent();
   if(!resource) return {workspace:{slug:ctx.workspace.slug,name:ctx.workspace.name},
-    viewer:ctx.viewer&&(staff(ctx.viewer.role)?{...ctx.viewer,email:await viewerEmail(ctx)}:ctx.viewer),boards:await boards(ctx),verifiedSignup:mailEnabled()};
+    viewer:ctx.viewer&&(staff(ctx.viewer.role)?{...ctx.viewer,email:await viewerEmail(ctx)}:ctx.viewer),boards:await boards(ctx),verifiedSignup:mailEnabled(),logo:await logoAddress(ctx)};
   if(resource==='dashboard' && !id) return dashboard(ctx);
   if(resource==='boards' && id && action==='grants') return boardGrants(ctx,id);
   if(resource==='posts' && !action) {
@@ -76,6 +77,7 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
       }
     }
   }
+  if(resource==='logo' && !id && req.method==='POST') return saveLogo(ctx,value);
   if(resource==='boards' && req.method==='POST' && !child) {
     if(!action) return saveBoard(ctx,id,value);
     if(id && (action==='categories'||action==='grants')) return changeBoard(ctx,id,action,value);
@@ -86,6 +88,7 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
   }
   if(resource==='invitations' && req.method==='POST' && id && action==='cancel' && !child) return cancelInvitation(ctx,id);
   if(resource==='notices' && req.method==='POST' && id && !action) return notices(ctx,id);
+  if(resource==='posts' && req.method==='DELETE' && id && action==='comments' && child) return removeComment(ctx,id,child);
   if(resource==='files' && req.method==='DELETE' && id && !action) return file(ctx,id,true);
   throw absent();
 }
@@ -98,7 +101,7 @@ async function handle(req:Request,params:Params,mutate:boolean) {
     const uploadId=mutate && req.method==='POST' && parts.length===3
       && resource==='posts' && id && action==='files'?id:undefined;
     if(uploadId) await transaction(false,async db=>authorizeUpload(await context(db,workspace,req,false),uploadId));
-    const body=mutate && req.method!=='DELETE'?await readBody(req,uploadId?2_820_000:32768):undefined;
+    const body=mutate && req.method!=='DELETE'?await readBody(req,uploadId?2_820_000:resource==='logo'?300_000:32768):undefined;
     if(mutate && req.method==='POST' && resource==='auth' && id && parts.length===2) {
       if(id!=='login' && id!=='signup' && id!=='logout') throw absent();
       return await transaction(true,async db=>authenticate(await context(db,workspace,req,true),req,id,body));
@@ -128,13 +131,14 @@ async function handle(req:Request,params:Params,mutate:boolean) {
     const voteRemoval=action==='vote' && typeof body==='object' && body!==null && 'active' in body && body.active===false;
     const postEligibilityChange=resource==='posts' && id && (voteRemoval || action==='merge' || action==='unmerge' || action==='archive');
     const preferenceChange=resource==='email-preference' && !id;
-    const changesFeedbackEligibility=req.method==='POST' && parts.length<=3 && Boolean(boardAccessChange || postEligibilityChange || preferenceChange);
+    const commentRemoval=req.method==='DELETE' && resource==='posts';
+    const changesFeedbackEligibility=commentRemoval || (req.method==='POST' && parts.length<=3 && Boolean(boardAccessChange || postEligibilityChange || preferenceChange));
     const requiredRole=boardAccessChange?'admin':preferenceChange?'customer':undefined;
     const result=await transaction(mutate,async db=>{
       const ctx=mutate && !uploadId
         ? await protectedWriteContext(db,workspace,req,{
           changesFeedbackEligibility,
-          authorize:changesFeedbackEligibility && requiredRole ? ctx=>insist(requireUser(ctx).role===requiredRole) : undefined,
+          authorize:commentRemoval ? ctx=>insist(manager(requireUser(ctx).role)) : changesFeedbackEligibility && requiredRole ? ctx=>insist(requireUser(ctx).role===requiredRole) : undefined,
         })
         : await context(db,workspace,req,mutate);
       if(uploadId) return upload(ctx,uploadId,body);

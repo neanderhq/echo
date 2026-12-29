@@ -12,7 +12,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { Archive, ArrowLeft, Bell, BellOff, FileText, GitMerge, MessageCircle, Pencil, Plus, Undo2 } from 'lucide-react';
 import { manager, priorities,statuses,statusNames, type Attachment, type Board, type Comment, type Post, type Priority, type Status, type StatusEmailOutcome, type Viewer } from '../lib/echo/model';
 import { InitialsAvatar } from './initials-avatar';
-import { api,day,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,type Saved,StatusPill,useAction,useData,useParticipation,type Identify } from './echo-ui';
+import { Closing, api,day,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,type Saved,StatusPill,useAction,useData,useParticipation,type Identify } from './echo-ui';
 import { Vote } from './echo-lists';
 
 type DetailPages={discussion:Comment[];attachments:Attachment[];discussionAfter:string|null;attachmentsAfter:string|null};
@@ -130,8 +130,8 @@ function CommentForm({base,post,viewer,identify,refresh,comment,parent,internal=
   const label=comment?'Edit comment':parent?'Reply':internal?'Internal note':'Your comment';
   return <form className="form-stack comment-form" onSubmit={async e=>{
     e.preventDefault();
-    const saved=({emailQueued,sent}:Saved)=>{
-      setMessage(sent?'Your comment is waiting for you to confirm your email.':emailQueued?queuedMessage(emailQueued):comment?'Comment updated.':'Comment saved.');
+    const saved=({emailQueued}:Saved)=>{
+      setMessage(emailQueued?queuedMessage(emailQueued):comment?'Comment updated.':'Comment saved.');
       request.current=null;
       setBody('');refresh();done?.();
     };
@@ -168,12 +168,24 @@ function useDetailPage<K extends 'discussion'|'attachments'>(data:Detail, url:st
   }
   return {...page,more,pending:action.pending,error:action.error};
 }
+function RemoveComment({comment,base,post,refresh,close}:{comment:Comment;base:string;post:Post;refresh:()=>void;close:()=>void}){
+  const action=useAction();
+  return <Modal title="Remove this comment?" description="Its text is deleted and cannot be restored. Replies stay, and the activity log records the removal." close={close}>
+    <div className="form-stack"><blockquote className="confirm-quote"><strong>{comment.author}</strong><p className="pre-wrap">{comment.body}</p></blockquote>
+      <NoticeBox error={action.error}/>
+      <div className="form-actions"><Button variant="outline" onClick={close}>Cancel</Button>
+        <Button variant="destructive" disabled={action.pending} onClick={async()=>{
+          if(await action.run(()=>send(base+'/posts/'+post.id+'/comments/'+comment.id,undefined,'DELETE'))){close();refresh();}
+        }}>{action.pending?'Removing…':'Remove comment'}</Button></div></div>
+  </Modal>;
+}
 function Discussion({data,base,url,refresh,viewer,staffView,identify}:{
  data:Detail;base:string;url:string;refresh:()=>void;viewer:Viewer|null;staffView:boolean;identify?:Identify;
 }){
   const [editing,setEditing]=useState('');
   const [reply,setReply]=useState('');
   const [internal,setInternal]=useState(false);
+  const [removing,setRemoving]=useState<Comment>();
   const page=useDetailPage(data,url,staffView,'discussion',refresh);
   const rows=page.rows;
   const replies=new Map<string,Comment[]>();
@@ -184,12 +196,13 @@ function Discussion({data,base,url,refresh,viewer,staffView,identify}:{
     else replies.set(c.parent_id,[c]);
   }
   const ids=new Set(rows.map(c=>c.id));
-  const row=(c:Comment,child=false)=><article className={`comment ${child?'reply':''} ${c.internal?'internal':''}`} key={c.id}>
+  const row=(c:Comment,child=false)=>c.removed?<p className={`comment muted ${child?'reply':''}`}>This comment was removed by the team.</p>:<article className={`comment ${child?'reply':''} ${c.internal?'internal':''}`} key={c.id}>
     <InitialsAvatar id={c.author_id} name={c.author} size="small"/>
     <div className="comment-content"><header><strong>{c.author}</strong><time dateTime={c.created_at}>{day(c.created_at)}</time>{c.internal&&<Badge variant="secondary">Internal</Badge>}{c.edited_at&&<small>Edited</small>}</header>
       {editing===c.id?<CommentForm viewer={viewer} identify={identify} base={base} post={data.post} refresh={refresh} comment={c} done={()=>setEditing('')}/>:<p className="pre-wrap">{c.body}</p>}
       {!data.post.archived&&editing!==c.id&&<div className="inline">{!child&&!c.parent_id&&<Button variant="link" className="inline-action" onClick={()=>setReply(reply===c.id?'':c.id)}>Reply</Button>}
-        {viewer&&(viewer.id===c.author_id||manager(viewer.role))&&<Button variant="link" className="inline-action" aria-label={'Edit comment by '+c.author} onClick={()=>setEditing(c.id)}>Edit</Button>}</div>}
+        {viewer&&(viewer.id===c.author_id||manager(viewer.role))&&<Button variant="link" className="inline-action" aria-label={'Edit comment by '+c.author} onClick={()=>setEditing(c.id)}>Edit</Button>}
+        {staffView&&manager(viewer?.role)&&<Button variant="link" className="inline-action text-destructive" aria-label={'Remove comment by '+c.author} onClick={()=>setRemoving(c)}>Remove</Button>}</div>}
       {reply===c.id&&<CommentForm viewer={viewer} identify={identify} base={base} post={data.post} refresh={refresh} parent={c.id} internal={Boolean(c.internal)} done={()=>setReply('')}/>}
     </div>
   </article>;
@@ -198,6 +211,7 @@ function Discussion({data,base,url,refresh,viewer,staffView,identify}:{
       :<p className="panel-padded muted">Be the first to add context.</p>}
     {page.after&&<Button variant="outline" disabled={page.pending} onClick={page.more}>Load more comments</Button>}
     <NoticeBox error={page.error}/>
+    <Closing>{removing&&<RemoveComment comment={removing} base={base} post={data.post} refresh={refresh} close={()=>setRemoving(undefined)}/>}</Closing>
     {!data.post.archived&&<div className="comment-compose">
       {staffView&&<Label className="check-label"><Checkbox checked={internal} onCheckedChange={checked=>setInternal(checked===true)}/> Staff-only note</Label>}
       <CommentForm key={String(internal)} viewer={viewer} identify={identify} base={base} post={data.post} refresh={refresh} internal={internal}/>
@@ -277,9 +291,9 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,refresh,
       {!staffView&&<section className="content-panel detail-side"><h2><MessageCircle size={17}/> Feedback board</h2><p>{p.board}</p><Button asChild variant="outline"><Link href={href}>Browse feedback</Link></Button></section>}
       </aside>
     </div>
-    {dialog==='triage'&&<Triage post={p} boards={boards} base={base} close={close} refresh={refresh} saved={setTriageMessage}/>}
-    {dialog==='merge'&&<MergeDialog post={p} base={base} close={close} refresh={refresh} openTarget={openPost}/>}
-    {(dialog==='archive'||undo)&&<Modal title={undo?'Unmerge feedback':p.archived?'Restore feedback':'Archive feedback'}
+    <Closing>{dialog==='triage'&&<Triage post={p} boards={boards} base={base} close={close} refresh={refresh} saved={setTriageMessage}/>}</Closing>
+    <Closing>{dialog==='merge'&&<MergeDialog post={p} base={base} close={close} refresh={refresh} openTarget={openPost}/>}</Closing>
+    <Closing>{(dialog==='archive'||undo)&&<Modal title={undo?'Unmerge feedback':p.archived?'Restore feedback':'Archive feedback'}
       description={undo?'Restore the original post with its comments and votes.':p.archived?'The post and its original activity will be visible again to its board audience.':'The post will disappear from the board and roadmap. Its history stays available to staff.'} close={close}>
       <div className="form-stack">
        <NoticeBox error={action.error}/>
@@ -289,6 +303,6 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,refresh,
           if(result){close();refresh();if(!staffView&&!undo)location.assign(href);}
         }}>{undo?'Confirm unmerge':p.archived?'Restore feedback':'Archive feedback'}</Button></div>
       </div>
-    </Modal>}
+    </Modal>}</Closing>
   </>;
 }

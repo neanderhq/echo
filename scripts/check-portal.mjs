@@ -6,7 +6,7 @@ const cookies = response => response.headers.getSetCookie().map(value => value.s
 export async function call(origin, path, { value, cookie = '', status = 200, from = origin, method } = {}) {
   const response = await fetch(origin + path, {
     method: method ?? (value === undefined ? 'GET' : 'POST'), redirect: 'manual',
-    headers: { 'Content-Type': 'application/json', Origin: from, Cookie: cookie },
+    headers: { 'Content-Type': 'application/json', Origin: from, Cookie: cookie, Connection: 'close' },
     body: value === undefined ? undefined : JSON.stringify(value),
   });
   const result = await response.json().catch(() => ({}));
@@ -44,6 +44,7 @@ export async function checkPortal(origin, done = name => console.log('PASS ' + n
   // A team member who takes part on the public page is a customer there.
   const visitor = await call(origin, portal + '/auth/login', { value: { email: 'admin@lumen.example', password } });
   assert.match(visitor.cookie, /^echo_visitor=/);
+  assert.equal(visitor.result.viewer.role, 'customer');
   const asVisitor = (await call(origin, portal, { cookie: visitor.cookie })).result;
   assert.equal(asVisitor.viewer.role, 'customer');
   assert(asVisitor.boards.every(board => board.audience === 'public'));

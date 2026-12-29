@@ -40,10 +40,10 @@ export function emailHtml({brand, heading, message, action, footer, preview}: Em
     </body></html>`;
 }
 
-export function accountEmail(subject: string, introduction: string, action: EmailLink) {
+export function accountEmail(subject: string, introduction: string, action: EmailLink, brand = 'Neander Customer Feedback') {
   const footer = 'If you did not request this, you can ignore this email.';
   return {
     text: introduction + '\n\n' + action.url + '\n\n' + footer,
-    html: emailHtml({brand:'Neander Customer Feedback',heading:subject,message:introduction,preview:introduction,action,footer}),
+    html: emailHtml({brand,heading:subject,message:introduction,preview:introduction,action,footer}),
   };
 }
