@@ -127,7 +127,7 @@ export async function members(ctx:Context,params:URLSearchParams) {
     kind:z.enum(['staff','customer','all']).default('staff'),
   }),Object.fromEntries(params));
   const from=`FROM memberships m JOIN accounts a ON a.id=m.account_id
-    WHERE m.workspace_id=$1 AND ($2='' OR strpos(lower(a.name),lower($2))>0 OR strpos(lower(a.email),lower($2))>0)
+    WHERE m.workspace_id=$1 AND a.email NOT LIKE 'deleted:%' AND ($2='' OR strpos(lower(a.name),lower($2))>0 OR strpos(lower(a.email),lower($2))>0)
     AND ($3='all' OR ($3='staff' AND m.role<>'customer') OR ($3='customer' AND m.role='customer'))`;
   const args=[ctx.workspace.id,q,kind];
   const total=await one<{total:number}>(ctx.db,'SELECT count(*)::int total '+from,args);
@@ -250,7 +250,7 @@ async function changeMember(ctx:Context,memberId:string,input:z.infer<typeof mem
   if (found.active&&found.role==='admin'&&(!input.active||input.role!=='admin')) await requireAdministratorSignIn(ctx,input.password,attemptAccountId);
   if(roleIncreased) await revokeWorkspaceSignIn(ctx.db,ctx.workspace.id,memberId,found.email);
   else if(!input.active) await ctx.db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2',[ctx.workspace.id,memberId]);
-  await audit(ctx,input.active?'Updated member access':'Deactivated member',memberId);
+  await audit(ctx,input.role==='customer'&&found.role==='customer'&&found.active!==input.active?(input.active?'Unblocked a customer':'Blocked a customer'):input.active?'Updated member access':'Deactivated member',memberId);
   return {id:memberId};
 }
 

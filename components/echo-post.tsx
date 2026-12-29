@@ -10,7 +10,7 @@ import { Choice, ChoiceItem } from './echo-choice';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, type FormEvent } from 'react';
-import { Archive, ArrowLeft, Bell, BellOff, FileText, GitMerge, MessageCircle, Pencil, Plus, Undo2 } from 'lucide-react';
+import { Archive, ArrowLeft, Bell, BellOff, FileText, GitMerge, MessageCircle, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
 import { manager, priorities,statuses,statusNames, type Attachment, type Board, type Comment, type Post, type Priority, type Status, type StatusEmailOutcome, type Viewer } from '../lib/echo/model';
 import { InitialsAvatar } from './initials-avatar';
 import { Closing, api,day,Loading,Modal,NoticeBox,RequestProblem,send,splitWords,type Saved,StatusPill,useAction,useData,useLeave,useOpenForm,useParticipation,type Identify } from './echo-ui';
@@ -284,7 +284,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
   const url=base+'/posts/'+id;
   const {data,error,retry}=detail??{};
   const router=useRouter();
-  const [dialog,setDialog]=useState<'triage'|'merge'|'archive'|null>(null);
+  const [dialog,setDialog]=useState<'triage'|'merge'|'archive'|'delete'|null>(null);
   const [editing,setEditing]=useOpenForm('edit-post');
   const [undo,setUndo]=useState<{id:string;title:string;version:number}>();
   const [triageMessage,setTriageMessage]=useState('');
@@ -309,6 +309,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
             <Button variant="outline" aria-pressed={p.following} onClick={()=>void following.submit({kind:'follow',post:p.id},refresh,!p.following)}>{p.following?<BellOff size={17}/>:<Bell size={17}/>} {p.following?'Following':'Follow updates'}</Button></>}
             {staffView&&data.canManage&&!p.archived&&<Button variant="ghost" onClick={()=>setEditing(true)}><Pencil size={16}/> Edit post</Button>}
             {!p.board_archived&&(data.canArchive||staffView&&data.canManage)&&<Button variant="ghost" onClick={()=>setDialog('archive')}><Archive size={16}/> {p.archived?'Restore post':'Archive post'}</Button>}
+          {staffView&&data.canManage&&<Button variant="ghost" className="text-destructive" onClick={()=>setDialog('delete')}><Trash2 size={16}/> Delete post</Button>}
           </div>
           {!dialog&&!undo&&<NoticeBox error={action.error||following.error} message={action.message||triageMessage}/>}
         </section>
@@ -328,6 +329,14 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
       </aside>
     </div>
     <Closing>{editing&&staffView&&data.canManage&&!p.archived&&<EditPost key={p.id} post={p} boards={boards} base={base} close={()=>setEditing(false)} refresh={refresh}/>}</Closing>
+    <Closing>{dialog==='delete'&&<Modal title="Delete this post?" description="It cannot be restored. To hide it and keep it for the team, archive it instead." close={close}>
+      <div className="form-stack"><blockquote className="confirm-quote"><strong>{p.title}</strong><p>{[p.votes+(p.votes===1?' vote':' votes'),p.comments+(p.comments===1?' public comment':' public comments'),data.merged.length?data.merged.length+(data.merged.length===1?' merged post':' merged posts'):''].filter(Boolean).join(', ')}</p></blockquote>
+        <p className="field-help">Everything on the post is deleted: votes, comments, staff notes, files, the priority score and emails that still wait. Releases lose their link to it. Nobody is told. The activity log keeps the title.</p>
+        <NoticeBox error={action.error}/>
+        <div className="form-actions"><Button variant="outline" onClick={close}>Cancel</Button><Button variant="destructive" disabled={action.pending} onClick={async()=>{
+          if(await action.run(()=>send(base+'/posts/'+p.id,undefined,'DELETE')))router.push(href+'/staff/feedback');
+        }}>{action.pending?'Deleting…':'Delete post'}</Button></div></div>
+    </Modal>}</Closing>
     <Closing>{dialog==='triage'&&<Triage post={p} boards={boards} base={base} close={close} refresh={refresh} saved={setTriageMessage}/>}</Closing>
     <Closing>{dialog==='merge'&&<MergeDialog post={p} base={base} close={close} refresh={refresh} openTarget={openPost}/>}</Closing>
     <Closing>{(dialog==='archive'||undo)&&<Modal title={undo?'Unmerge feedback':p.archived?'Restore feedback':'Archive feedback'}

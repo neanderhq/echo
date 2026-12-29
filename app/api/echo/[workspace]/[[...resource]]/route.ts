@@ -17,6 +17,7 @@ import { mailEnabled } from '../../../../../lib/echo/mail';
 import { logoAddress, saveLogo } from '../../../../../lib/echo/logo';
 import { cancelInvitation, invite, pendingInvitations } from '../../../../../lib/echo/onboarding';
 import { manager,staff } from '../../../../../lib/echo/model';
+import { customerContent,deletePost,eraseCustomer } from '../../../../../lib/echo/removal';
 import { activity,archiveBoard,boardGrants,changeBoard,changeCategory,orderBoards,editMember,memberOptions,members,notices,publishRelease,releases,saveBoard,saveRelease } from '../../../../../lib/echo/workspace';
 
 type Params={ params:Promise<{workspace:string;resource?:string[]}> };
@@ -46,6 +47,7 @@ async function read(ctx:Context,parts:string[],query:URLSearchParams) {
   if(resource==='releases' && !action) return releases(ctx,id,query.get('staff')==='1');
   if(resource==='invitations' && !id) return pendingInvitations(ctx);
   if(resource==='staff' && !id) return memberOptions(ctx);
+  if(resource==='members' && id && action==='content') return customerContent(ctx,id);
   if(resource==='members' && !id) return members(ctx,query);
   if(resource==='files' && id && !action) return file(ctx,id,false);
   if(resource==='notices' && !id) return notices(ctx);
@@ -106,6 +108,7 @@ async function write(ctx:Context,req:Request,parts:string[],value:unknown) {
   }
   if(resource==='invitations' && req.method==='POST' && id && action==='cancel' && !child) return cancelInvitation(ctx,id);
   if(resource==='notices' && req.method==='POST' && id && !action) return notices(ctx,id);
+  if(resource==='posts' && req.method==='DELETE' && id && !action) return deletePost(ctx,id);
   if(resource==='posts' && req.method==='DELETE' && id && action==='comments' && child) return removeComment(ctx,id,child);
   if(resource==='posts' && req.method==='DELETE' && id && action==='voters' && child) return removeVoter(ctx,id,child);
   if(resource==='files' && req.method==='DELETE' && id && !action) return file(ctx,id,true);
@@ -131,6 +134,8 @@ async function handle(req:Request,params:Params,mutate:boolean) {
       return Response.json(await addVoter(workspace,req,id,body),{headers});
     if(mutate&&req.method==='POST'&&resource==='account'&&id==='password'&&parts.length===2)
       return Response.json(await changePassword(workspace,req,body),{headers});
+    if(mutate&&req.method==='POST'&&resource==='members'&&id&&action==='erase'&&parts.length===3)
+      return Response.json(await eraseCustomer(workspace,req,id,body),{headers});
     if(mutate&&req.method==='POST'&&resource==='members'&&id&&parts.length===2)
       return Response.json(await editMember(workspace,req,id,body),{headers});
     if(parts.length===1 && parts[0]==='email-delivery') {

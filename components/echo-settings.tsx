@@ -10,7 +10,7 @@ import { Choice, ChoiceItem } from './echo-choice';
 import { PageHeading } from './app-shell';
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Archive, ArrowDown, ArrowUp, ImageIcon, MoreHorizontal, Plus, Search, Tags } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, Ban, ImageIcon, MoreHorizontal, Plus, Search, Tags, Trash2, Undo2 } from 'lucide-react';
 import { boardIcon } from './echo-lists';
 import { audiences, roles, raisesRole, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
 import { InitialsAvatar } from './initials-avatar';
@@ -238,6 +238,36 @@ function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>v
     </form>
   </Modal>;
 }
+const amount=(n:number,name:string)=>n+' '+name+(n===1?'':'s');
+function BlockCustomer({m,base,refresh,close}:{m:Member;base:string;refresh:()=>void;close:()=>void}){
+  const action=useAction();
+  return <Modal title={'Block '+m.name+'?'} description="They can no longer post, comment, vote or follow, and get no more emails from this workspace." close={close}>
+    <div className="form-stack"><p className="field-help">They are signed out now and can still read the public page. What they wrote and their votes stay. They are not told, and you can unblock them at any time.</p>
+      <NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={close}>Cancel</Button>
+        <Button variant="destructive" disabled={action.pending} onClick={async()=>{if(await action.run(()=>send(base+'/members/'+m.id,{role:m.role,active:false,version:m.version}))){refresh();close();}}}>Block customer</Button></div></div>
+  </Modal>;
+}
+function EraseCustomer({m,base,refresh,close}:{m:Member;base:string;refresh:()=>void;close:()=>void}){
+  const [content,setContent]=useState('keep');
+  const address=m.email.replace(/^retired:[^:]+:/,'');
+  const [email,setEmail]=useState('');
+  const action=useAction();
+  const {data,error,retry}=useData<{posts:number;comments:number;files:number;votes:number}>(base+'/members/'+m.id+'/content')??{};
+  return <Modal drawer title="Delete customer data" description={m.name+' · '+address} close={close}>
+    <form className="form-stack" onSubmit={async (e:FormEvent)=>{e.preventDefault();if(await action.run(()=>send(base+'/members/'+m.id+'/erase',{email,content}))){refresh();close();}}}>
+      {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:<>
+        <p>{amount(data.posts,'post')}, {amount(data.comments,'comment')}, {amount(data.votes,'vote')} and {amount(data.files,'file')}.</p>
+        <Choice label="Their posts, comments and votes" value={content} onValueChange={setContent}><ChoiceItem value="keep">Keep them without the name</ChoiceItem><ChoiceItem value="delete">Delete them too</ChoiceItem></Choice>
+        <p className="field-help">{content==='keep'?'They show as “Deleted customer” and vote totals stay the same.':'Their posts go with the votes and comments of others on them. Their comments and votes elsewhere are removed, so totals go down.'}</p>
+        <p className="field-help">In both cases their name, email address, sign-in, uploaded files and waiting emails are deleted. Names that people typed into other text stay. If they come back later, they start as a new customer. To keep someone out, block them instead.</p>
+        <p><strong>This cannot be undone.</strong></p>
+        <Label>Type {address} to confirm<Input value={email} onChange={e=>setEmail(e.target.value)} autoComplete="off" maxLength={254} required/></Label>
+        <NoticeBox error={action.error}/></>}
+      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button>
+        <Button variant="destructive" disabled={!data||action.pending||email.trim().toLowerCase()!==address}>Delete customer data</Button></div>
+    </form>
+  </Modal>;
+}
 export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:string;revision:number;refresh:()=>void;invitationsEnabled:boolean}){
   const [draft,setDraft]=useState('');
   const [q,setQ]=useState('');
@@ -247,6 +277,9 @@ export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:
   const [kind,setKind]=useState('staff');
   const [page,setPage]=useState(1);
   const [selected,setSelected]=useState<Member>();
+  const [blocking,setBlocking]=useState<Member>();
+  const [erasing,setErasing]=useState<Member>();
+  const unblock=useAction();
   const [inviting,setInviting]=useState(false);
   const [inviteSent,setInviteSent]=useState(false);
   const {data,error,retry}=useData<MemberList>(base+'/members?'+new URLSearchParams({q,page:String(page),kind}),revision)??{};
@@ -258,14 +291,19 @@ export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:
     </form>
     {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:<>
      <p className="result-meta" aria-live="polite">{data.total} {data.total===1?'member':'members'}</p>
-     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><InitialsAvatar id={m.id} name={m.name}/><div className="grow"><h2>{m.name}</h2><p className="max-sm:truncate" title={m.email}>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:m.pendingSignIn?'Pending sign-in':'Inactive'}</Badge>
-      <Button variant="outline" aria-label={'Edit '+m.name} onClick={()=>setSelected(m)}>Edit</Button></article>)}</div>:<Empty title="No matching members"/>}
+     {data.members.length?<div className="settings-list">{data.members.map(m=><article className="setting-row" key={m.id}><InitialsAvatar id={m.id} name={m.name}/><div className="grow"><h2>{m.name}</h2><p className="max-sm:truncate" title={m.email}>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}</p></div><Badge variant="secondary" className="capitalize">{m.active?m.role:m.pendingSignIn?'Pending sign-in':m.role==='customer'?'Blocked':'Inactive'}</Badge>
+      <Button variant="outline" aria-label={'Edit '+m.name} onClick={()=>setSelected(m)}>Edit</Button>
+      {m.role==='customer'&&<DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={'More actions for '+m.name}><MoreHorizontal size={16}/></Button></DropdownMenuTrigger><DropdownMenuContent align="end">
+        {m.active?<DropdownMenuItem onSelect={()=>setBlocking(m)}><Ban/> Block</DropdownMenuItem>:!m.pendingSignIn&&!m.replacement&&<DropdownMenuItem disabled={unblock.pending} onSelect={()=>void unblock.run(()=>send(base+'/members/'+m.id,{role:m.role,active:true,version:m.version}),m.name+' can take part again.').then(done=>{if(done)refresh();})}><Undo2/> Unblock</DropdownMenuItem>}
+        <DropdownMenuItem variant="destructive" onSelect={()=>setErasing(m)}><Trash2/> Delete customer data</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</article>)}</div>:<Empty title="No matching members"/>}
      <PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage}/>
     </>}
-    <NoticeBox message={inviteSent?'Invitation sent.':undefined}/>
+    <NoticeBox error={unblock.error} message={unblock.message||(inviteSent?'Invitation sent.':undefined)}/>
     {invitationsEnabled&&<PendingInvitations base={base} revision={revision} refresh={refresh}/>}
     </section>
     <Closing>{inviting&&<InviteTeammate base={base} close={()=>setInviting(false)} sent={()=>{setInviting(false);setInviteSent(true);refresh();}}/>}</Closing>
+    <Closing>{blocking&&<BlockCustomer m={blocking} base={base} refresh={refresh} close={()=>setBlocking(undefined)}/>}</Closing>
+    <Closing>{erasing&&<EraseCustomer m={erasing} base={base} refresh={refresh} close={()=>setErasing(undefined)}/>}</Closing>
     <Closing>{selected&&<MemberEditor m={selected} base={base} refresh={refresh} close={()=>setSelected(undefined)}/>}</Closing>
   </>;
 }

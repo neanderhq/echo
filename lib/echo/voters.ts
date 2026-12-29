@@ -36,7 +36,7 @@ export async function voters(ctx: Context, id: string, params: URLSearchParams) 
     WHERE p.id=$1 ORDER BY voted_at DESC NULLS LAST,a.name,a.id LIMIT $2 OFFSET $3
   `, [post.id, csv ? 50000 : pageSize, csv ? 0 : (page - 1) * pageSize]);
   // The address, without the key that keeps one workspace's customers apart from another's.
-  const list = rows.map(row => ({ ...row, email: mailboxAddress(ctx.workspace.id, row.email).replace(/^retired:[^:]+:/, '') }));
+  const list = rows.map(row => ({ ...row, email: mailboxAddress(ctx.workspace.id, row.email).replace(/^retired:[^:]+:|^deleted:.*/, '') }));
   if (!csv) return { voters: list, total, page, pageSize };
   const lines = [['Name', 'Email', 'Voted', 'Added by', 'Note'],
     ...list.map(row => [row.name, row.email, row.voted_at ? new Date(row.voted_at).toISOString() : '', row.added_by, row.note])];

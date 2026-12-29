@@ -13,6 +13,7 @@ import { checkEmbed } from './check-embed.mjs';
 import { checkAccount } from './check-account.mjs';
 import { checkBoards } from './check-boards.mjs';
 import { checkInbox } from './check-inbox.mjs';
+import { checkRemoval } from './check-removal.mjs';
 import { checkVoters } from './check-voters.mjs';
 import { checkPortal } from './check-portal.mjs';
 import { checkVisitor } from './check-visitor.mjs';
@@ -260,6 +261,7 @@ SchedulerClient.prototype.send = function (command, ...options) {
   await checkAccount(previewOrigin,statement=>databaseSql(previewDb,statement),check);
   await checkInbox(previewOrigin,statement=>databaseSql(previewDb,statement),check);
   await checkBoards(previewOrigin,statement=>databaseSql(previewDb,statement),check);
+  await checkRemoval(previewOrigin,statement=>databaseSql(previewDb,statement),check);
   await checkVoters(previewOrigin,latestMail,statement=>databaseSql(previewDb,statement),check);
   await checkCustomerSignin(previewOrigin,statement=>databaseSql(previewDb,statement),check);
 
