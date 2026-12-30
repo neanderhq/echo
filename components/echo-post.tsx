@@ -307,7 +307,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
   const report=useCallback((form:string,on:boolean)=>setTyped(now=>now.includes(form)===on?now:on?[...now,form]:now.filter(item=>item!==form)),[]);
   const {leave,leaveTo,question}=useLeave(Boolean(drawer)&&typed.length>0,()=>drawer?.close(),drawer?()=>new URLSearchParams(location.search).get('post')===id:undefined);
   const p=data?.post;
-  const frame=(body:ReactNode,head?:{status:ReactNode;menu:ReactNode})=>drawer?<Modal drawer wide title={p?.title??(error?'Post unavailable':'Loading…')} description={p&&[p.board,p.category].filter(Boolean).join(' · ')} close={leave} asks
+  const frame=(body:ReactNode,head?:{status:ReactNode;menu:ReactNode})=>drawer?<Modal drawer wide title={p?.title??(error?'Post unavailable':'Post')} description={p&&[p.board,p.category].filter(Boolean).join(' · ')} close={leave} asks
     status={head?.status} returnTo={()=>document.querySelector<HTMLElement>(`main a[href$="/post/${id}"]`)}
     actions={p&&<>{head?.menu}<Hint label="Open the full page"><Button asChild variant="ghost" size="icon"><Link href={href+'/staff/post/'+p.id} aria-label="Open the full page"
       onClick={event=>{if(plainClick(event)){event.preventDefault();leaveTo(()=>router.push(href+'/staff/post/'+p.id));}}}><Maximize2/></Link></Button></Hint></>}>{question}<div className="post-record">{body}</div></Modal>

@@ -528,4 +528,5 @@ dd { font-weight: 500; }
 .product-logo { display: grid; width: 100%; height: 100%; place-items: center; background: var(--product-mark); color: #fff; }
 .product-logo svg { width: 50%; height: 50%; }
 .page-loading { display: grid; min-height: min(420px, 55dvh); place-items: center; overflow: hidden; }
+[data-auth-card] .page-loading { min-height: 160px; }
 @media (prefers-reduced-motion: reduce) { :is([data-app-loader], [data-page-loader]) { animation: ui-fade-in 1ms linear 140ms backwards; } }
