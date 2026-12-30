@@ -11,7 +11,7 @@ export async function checkEmbed(origin, latest, sql, done = name => console.log
   const login = async email => (await call(origin, '/api/team/login', { value: { email, password } })).cookie;
   const admin = await login('admin@lumen.example'), manager = await login('maya@lumen.example');
   const allow = (site, options = {}, allowed = true) => call(origin, team + '/embed-sites', { value: { site, allowed }, cookie: admin, ...options });
-  const policy = async path => { const answer = await fetch(origin + path, { redirect: 'manual' }); return [answer.headers.get('content-security-policy'), answer.headers.get('x-frame-options')]; };
+  const policy = async path => { const answer = await fetch(origin + path); return [answer.headers.get('content-security-policy'), answer.headers.get('x-frame-options')]; };
 
   const anyPost = (await call(origin, portal + '/posts?sort=newest')).result.posts[0].id, releases = (await call(origin, portal + '/releases')).result;
   const open = ['/w/lumen', '/w/lumen/', '/w/lumen/roadmap', '/w/lumen/changelog', '/w/lumen/changelog/' + releases[0].id, '/w/lumen/post/' + anyPost, '/w/lumen/board/feature-requests', '/w/northstar', '/w/lumen?sort=newest'];
