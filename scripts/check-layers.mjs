@@ -61,7 +61,7 @@ export async function checkLayers(origin, done = name => console.log('PASS ' + n
         await show(page);
         await expect(shown).toHaveCount(below + 1);
         await settled(page);
-        const input = shown.last().getByLabel(field, { exact: true });
+        const input = field.includes('password') ? shown.last().getByLabel(field, { exact: true }) : shown.last().getByRole('textbox', { name: field, exact: true });
         const before = await input.inputValue();
         await input.fill('Not saved yet');
         await beside(page);
@@ -78,7 +78,7 @@ export async function checkLayers(origin, done = name => console.log('PASS ' + n
         await expect(shown, name + ' closes after the answer').toHaveCount(below);
         await settled(page);
         await show(page);
-        await expect(shown.last().getByLabel(field, { exact: true })).toHaveValue(before);
+        await expect(input).toHaveValue(before);
         // Text that was typed and taken back is nothing to lose.
         await settled(page);
         await input.fill('Short'); await input.fill(before);
