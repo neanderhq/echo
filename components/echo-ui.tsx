@@ -1,6 +1,7 @@
 'use client';
 import { Alert, AlertDescription } from './ui/alert';
 import { Badge } from './ui/badge';
+import { backGuard } from '../lib/back-guard';
 import { Button } from './ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { PageSkeleton, Shimmer } from './motion';
@@ -215,20 +216,20 @@ export function useLeave(changed:boolean,close:()=>void,stays?:()=>boolean){
     const place=()=>(window as {navigation?:Entries}).navigation?.currentEntry?.index;
     const from=place();
     let returning=false;
-    const moved=(event:PopStateEvent)=>{
-      if(returning){returning=false;event.stopImmediatePropagation();return;}
-      if(allowed.current||still.current?.())return;
+    const moved=()=>{
+      if(returning){returning=false;return true;}
+      if(allowed.current||still.current?.())return false;
       // The page keeps its address until the person has decided.
-      event.stopImmediatePropagation();
       const to=place(), back=from===undefined||to===undefined?1:from-to;
       returning=true;
       history.go(back);
       setAsking({go:()=>{allowed.current=true;history.go(-back);}});
+      return true;
     };
     const unload=(event:BeforeUnloadEvent)=>event.preventDefault();
-    window.addEventListener('popstate',moved,true);
+    backGuard.current=moved;
     window.addEventListener('beforeunload',unload);
-    return ()=>{window.removeEventListener('popstate',moved,true);window.removeEventListener('beforeunload',unload);};
+    return ()=>{if(backGuard.current===moved)backGuard.current=undefined;window.removeEventListener('beforeunload',unload);};
   },[changed,guarded,address]);
   useEffect(()=>{if(!changed)allowed.current=false;},[changed]);
   const leaveTo=(go:()=>void)=>{if(changed)setAsking({go});else go();};
