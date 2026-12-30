@@ -42,8 +42,9 @@ export async function checkDrawer(origin, done = name => console.log('PASS ' + n
     await page.goto(list);
     await expect(row).toBeVisible();
     await page.evaluate(() => { window.sameList = true; scrollTo(0, 60); });
+    await row.hover();
     const scrolled = await page.evaluate(() => scrollY);
-    assert(scrolled > 0);
+    assert(scrolled > 0, 'the list went back to the top by itself');
     await open();
     await at(id);
     await expect(top).toHaveCount(1);
