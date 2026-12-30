@@ -29,7 +29,8 @@ export async function checkTitles(origin, done = name => console.log('PASS ' + n
       const response = await page.goto(origin + path);
       // The page has a title before any script runs.
       const early = /<title>([^<]*)<\/title>/.exec(await response.text())?.[1] ?? '';
-      expect(early, path).toContain(of ?? app);
+      // Only an unknown company is answered with an empty page that the script fills.
+      if (path !== '/w/nobody') expect(early, path).toContain(of ?? app);
       expect(early, path).not.toContain(mark);
       await titled(name, of);
     };
@@ -82,7 +83,7 @@ export async function checkTitles(origin, done = name => console.log('PASS ' + n
     const release = (await write('/releases', { title: shipped, body: 'A small improvement.', kind: 'improved', labels: [], posts: [] })).result.id;
     await visit(portal + '/changelog/' + release, 'Update unavailable', company);
     const version = (await call(origin, team + '/releases?staff=1', { cookie: admin })).result.find(item => item.id === release).version;
-    await write(`/releases/${release}/publish`, { version, published: true });
+    await write(`/releases/${release}/publication`, { version, published: true });
     await visit(portal + '/changelog/' + release, shipped, company);
     await page.getByRole('link', { name: 'Back to changelog' }).click(); await titled('Changelog', company);
     done('a release names the tab once customers can read it');

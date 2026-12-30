@@ -302,7 +302,7 @@ dd { font-weight: 500; }
 .code-sample { min-width: 0; overflow: hidden; border: 1px solid var(--edge); border-radius: 8px; }
 .code-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--edge); }
 .code-sample pre { max-height: 360px; overflow: auto; padding: 16px; background: var(--muted); color: var(--foreground); font-size: 12.5px; line-height: 1.6; }
-@media (max-width: 767px) { .copy-line, .panel-note, .panel-more { padding-inline: 16px; } }
+@media (max-width: 767px) { .copy-line, .panel-note, .panel-more, .panel-padded { padding-inline: 16px; } }
 
 /* Inside the client's website: their page already carries the name, so only the way around stays. */
 .embed-bar .header-inner, .echo-app:has(.embed-bar) .public-main { max-width: none; }
