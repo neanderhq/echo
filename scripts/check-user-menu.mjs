@@ -132,7 +132,9 @@ export async function checkUserMenu(origin, done = name => console.log('PASS ' +
 
     // In a window of medium width, settings and lists keep their last column and button.
     const wide = await enter('admin@lumen.example');
-    const sections = await wide.goto(staff + '/settings/password').then(() => wide.locator('.settings-nav a').evaluateAll(links => links.map(link => link.getAttribute('href'))));
+    await wide.goto(staff + '/settings/password');
+    await expect(wide.locator('.settings-nav a[aria-current]')).toBeVisible();
+    const sections = await wide.locator('.settings-nav a').evaluateAll(links => links.map(link => link.getAttribute('href')));
     assert(sections.length > 5);
     for (const folded of [false, true]) for (const width of [768, 901, 1000, 1100, 1101]) {
       await wide.setViewportSize({ width: 1440, height: 900 });
@@ -142,6 +144,7 @@ export async function checkUserMenu(origin, done = name => console.log('PASS ' +
       for (const path of [...sections, '/w/lumen/staff/feedback', '/w/lumen/staff/prioritization', '/w/lumen/staff/releases', '/w/lumen/staff/people']) {
         await wide.goto(origin + path);
         await expect(wide.locator('main h1')).toBeVisible(); await wide.waitForLoadState('networkidle');
+        if (path.includes('/settings/')) await expect(wide.locator('.settings-nav a[aria-current]')).toBeVisible();
         const cut = await wide.evaluate(() => [...document.querySelectorAll('main :is(button, a, input, th, td)')].filter(node => {
           if (node.closest('.settings-nav, .sr-only') || !node.getClientRects().length) return false;
           const box = node.getBoundingClientRect(); if (box.width < 2) return false;

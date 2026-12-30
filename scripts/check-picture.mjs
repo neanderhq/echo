@@ -76,14 +76,17 @@ export async function checkPicture(origin, done = name => console.log('PASS ' + 
       await expect(menu).toHaveCount(0); await expect(change).toBeFocused();
       // Another picture, larger than any we keep. It is made smaller, not refused.
       await press(change);
+      await expect(menu).toBeVisible();
       await pick(() => press(page.getByRole('menuitem', { name: 'Choose another' })), await drawn(page, '#16a34a', 4000));
       await expect.poll(() => change.locator('img').getAttribute('src')).not.toBe(first);
+      await expect(menu).toHaveCount(0);
       // When saving fails, the reason stands in the row and the old picture stays.
       const kept = await change.locator('img').getAttribute('src');
       await page.route('**' + api, route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Try again in a moment."}' }), { times: 1 });
       await press(change); await press(page.getByRole('menuitem', { name: 'Remove logo' }));
       await expect(page.getByRole('alert').filter({ hasText: 'Try again in a moment.' })).toBeVisible();
       assert.equal(await change.locator('img').getAttribute('src'), kept);
+      await expect(menu).toHaveCount(0);
       await press(change); await press(page.getByRole('menuitem', { name: 'Remove logo' }));
       await expect(add).toBeVisible(); await expect(add).toBeFocused();
       if (kind !== 'touch') await expect(place(page).locator('img')).toHaveCount(0);
