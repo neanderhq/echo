@@ -101,7 +101,7 @@ export function CandidateEvidence({ base, post, canWrite, link }: { base: string
   const changed = () => setRevision(value => value + 1);
 
   return <section className="content-panel evidence">
-    <PanelTop title="Linked evidence" note={state?.data && <>{sources.length} distinct {sources.length === 1 ? 'source' : 'sources'} · Staff only</>}>
+    <PanelTop title="Linked evidence" note={state?.data && <>{sources.length} distinct {sources.length === 1 ? 'source' : 'sources'} · <span className="whitespace-nowrap">Staff only</span></>}>
       {canWrite && state?.data && <ButtonGroup label="Add evidence">{additions.map(({ kind, name, short, icon: Glyph }) =>
         <Hint key={kind} label={name}><Button type="button" variant="outline" aria-label={name} onClick={() => setPicker(kind)}><Glyph /><span className="group-word">{short}</span></Button></Hint>)}</ButtonGroup>}
     </PanelTop>

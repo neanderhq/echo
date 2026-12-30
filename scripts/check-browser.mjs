@@ -367,9 +367,13 @@ export async function checkBrowser(origin) {
     modal=dialog(operator);
     await chooseByKey(operator,modal,'Status','i','In progress');
     await activate(operator,modal.getByRole('button',{name:'Save details'}));
-    await expect(operator.getByRole('dialog')).toHaveCount(0);
+    await expect(operator.getByRole('dialog',{name:'Edit details'})).toHaveCount(0);
     await expect(operator.getByRole('button',{name:'Edit details'})).toBeFocused();
-    await expect(operator.getByRole('main').getByText('In progress',{exact:true})).toBeVisible();
+    await expect(operator.getByRole('dialog',{name:title}).getByText('In progress',{exact:true})).toBeVisible();
+    await capture(operator,'staff-post-drawer');
+    await operator.keyboard.press('Escape');
+    await expect(operator.getByRole('dialog')).toHaveCount(0);
+    await expect(operator.getByRole('link',{name:title,exact:true})).toBeFocused();
     await activate(operator,operator.getByRole('link',{name:'Releases',exact:true}));
     await expect(operator.getByRole('navigation',{name:'Breadcrumb'}).locator('[aria-current]')).toHaveText('Releases');
     await activate(operator,operator.getByRole('button',{name:'New release'}));

@@ -431,7 +431,8 @@ dd { font-weight: 500; }
 .file-name { font-size: 14px; overflow-wrap: anywhere; }
 
 /* A panel's title with its actions at the right. */
-.panel-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; margin-bottom: 12px; }
+.panel-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.panel-top:last-child { margin-bottom: 0; }
 .panel-top h2 { margin: 0; }
 .panel-top p { margin: 2px 0 0; color: var(--muted-foreground); font-size: .875rem; line-height: 1.25rem; }
 .detail-side > small { display: block; margin-top: 8px; }
@@ -446,6 +447,7 @@ dd { font-weight: 500; }
 /* Buttons joined into one control. */
 .button-group { display: inline-flex; flex: none; }
 .button-group > [data-slot=button] { border-radius: 0; }
+.evidence .button-group > [data-slot=button] { gap: 6px; padding-inline: 10px; }
 .button-group > [data-slot=button]:first-child { border-start-start-radius: 8px; border-end-start-radius: 8px; }
 .button-group > [data-slot=button]:last-child { border-start-end-radius: 8px; border-end-end-radius: 8px; }
 .button-group > [data-slot=button] + [data-slot=button] { margin-inline-start: -1px; }
