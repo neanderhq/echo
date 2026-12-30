@@ -224,7 +224,7 @@ export function Modal({title,description,children,close,drawer:side=false,wide=f
         (search??event.target).focus();
       }}
       onEscapeKeyDown={event=>{if(escape?.())event.preventDefault();}}
-      onCloseAutoFocus={e=>{e.preventDefault();const opener=origin.current;(returnTo?.()??(opener?.isConnected?opener:null))?.focus();}}
+      onCloseAutoFocus={e=>{e.preventDefault();if(document.activeElement?.matches('input,textarea'))return;const opener=origin.current;(returnTo?.()??(opener?.isConnected?opener:null))?.focus();}}
       onPointerDownOutside={e=>e.preventDefault()} data-motion={drawer?'drawer':'dialog'}
       onClickCapture={e=>{if(closing){e.preventDefault();e.stopPropagation();}}}
       onSubmitCapture={e=>{if(closing){e.preventDefault();e.stopPropagation();}}}>

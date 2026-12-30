@@ -127,7 +127,8 @@ export async function checkBrowser(origin) {
     const everything=await cards.count();
     await boardFilter.click();
     await portal.getByRole('option',{name:'Integrations'}).click();
-    await expect.poll(()=>cards.count()).toBeLessThan(everything);
+    // While the shorter list loads there are no cards at all.
+    await expect.poll(async()=>{const now=await cards.count();return now>0&&now<everything;}).toBe(true);
     const narrowed=await cards.count();
     await portal.reload();
     await expect(boardFilter).toHaveText('Integrations');
@@ -162,6 +163,8 @@ export async function checkBrowser(origin) {
     await customer.getByRole('button',{name:'Vote for '+title+', 0 votes'}).click();
     await customer.getByLabel('Your comment').fill('Confirmed on a phone viewport.');
     await customer.getByRole('button',{name:'Post comment',exact:true}).click();
+    // The words also stand in the field while they are sent, so an empty field says that they arrived.
+    await expect(customer.getByLabel('Your comment')).toHaveValue('');
     await expect(customer.getByText('Confirmed on a phone viewport.')).toBeVisible();
     await customer.reload();
     await expect(customer.getByText('Confirmed on a phone viewport.')).toBeVisible();

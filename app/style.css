@@ -242,6 +242,20 @@ dd { font-weight: 500; }
 .company strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; font-weight: 600; }
 .company-logo { flex: none; width: 32px; height: 32px; border-radius: 8px; object-fit: contain; }
 .company-mark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; overflow: hidden; border-radius: 8px; background: var(--foreground); color: var(--background); font-size: 13px; line-height: 1; font-weight: 600; }
+/* A picture that is its own button. The camera shows with the mouse or the keyboard on it, and as a small badge where nothing can hover. */
+.picture-button { position: relative; display: block; flex: none; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 10px; background: none; cursor: pointer; }
+.picture-button::before { content: ""; position: absolute; inset: -2px; }
+.picture-button > :is(img, .company-mark) { width: 100%; height: 100%; border-radius: inherit; object-fit: contain; }
+.picture-button > img { background: #fff; box-shadow: 0 0 0 1px var(--border); }
+.picture-layer { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: rgb(0 0 0 / 60%); color: #fff; opacity: 0; transition: opacity 150ms ease; }
+.picture-layer svg { width: 16px; height: 16px; }
+.picture-button:is(:focus-visible, [data-busy], [aria-expanded=true]) .picture-layer { opacity: 1; }
+.picture-button[data-busy] { cursor: default; }
+.picture-badge { position: absolute; right: -6px; bottom: -6px; display: none; place-items: center; width: 20px; height: 20px; border: 2px solid var(--card); border-radius: 50%; background: var(--foreground); color: var(--background); }
+.picture-badge svg { width: 10px; height: 10px; }
+@media (hover: hover) { .picture-button:hover .picture-layer { opacity: 1; } }
+@media (hover: none) { .picture-badge { display: grid; } }
+@media (prefers-reduced-motion: reduce) { .picture-layer { transition: none; } }
 .visitor-menu { display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 2px 4px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer; }
 .visitor-menu:is(:hover, [data-state=open]) { background: var(--secondary); }
 

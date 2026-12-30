@@ -204,6 +204,28 @@ export async function checkLayers(origin, done = name => console.log('PASS ' + n
         await page.context().close();
       }
     }
+    // On a slow computer a closed menu or window must not take the letters someone is already typing elsewhere.
+    const slow = await enter(), text = 'Typed at once 1', find = slow.getByRole('searchbox', { name: 'Search feedback' });
+    const session = await slow.context().newCDPSession(slow), pace = rate => session.send('Emulation.setCPUThrottlingRate', { rate });
+    for (const [name, show] of [['filter menu', async () => { await slow.getByRole('button', { name: /^Status: / }).click(); await slow.getByRole('menuitemcheckbox', { name: 'Planned' }).click(); }],
+      ['choice', () => slow.getByRole('combobox', { name: 'Board' }).click()], ['window', press('New post').bind(null, slow)]]) for (const rate of [1, 4, 10]) for (let round = 0; round < 3; round++) {
+      await slow.goto(staff + '/feedback'); await expect(find).toBeVisible(); await slow.waitForTimeout(300);
+      await show(); await slow.waitForTimeout(300); await pace(rate);
+      await slow.keyboard.press('Escape');
+      if (name === 'filter menu') await find.focus();
+      else await expect.poll(async () => { await find.focus(); return find.evaluate(node => node === document.activeElement); }, { intervals: [5] }).toBe(true);
+      await slow.keyboard.type(text); await slow.waitForTimeout(400); await pace(1);
+      await expect(find, `${name}, ${rate} times slower`).toHaveValue(text);
+      await expect(slow.locator('[role=menu], [role=listbox], ' + open)).toHaveCount(0);
+    }
+    // Someone who stays gets the focus back on the button, as before.
+    await slow.goto(staff + '/feedback');
+    const status = slow.getByRole('button', { name: /^Status: / });
+    await status.click(); await slow.keyboard.press('Escape'); await expect(status).toBeFocused();
+    await press('New post')(slow); await expect(slow.locator(open)).toBeVisible(); await slow.keyboard.press('Escape');
+    await expect(slow.getByRole('button', { name: 'New post', exact: true })).toBeFocused();
+    await slow.context().close();
+    done('letters typed right after closing a menu, a choice or a window all arrive');
     if (process.env.SHOW_CARDS) console.log(JSON.stringify(table));
     done('every card on a post has the same spacing, empty and filled, light, dark and on a phone');
   } finally { await browser.close(); }
