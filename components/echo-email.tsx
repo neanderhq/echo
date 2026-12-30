@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
 import { Switch } from './ui/switch';
-import { AuthFrame, AuthMessage } from './auth';
+import { AuthMessage } from './auth';
+import { AuthPage } from './page-title';
 import { SettingRow, SettingRows } from './setting-row';
 import { authTagline, Loading, NoticeBox, send, useAction, useData } from './echo-ui';
 
@@ -120,12 +121,12 @@ export function UnsubscribeFeedback() {
   const description=result?.changed?'Feedback emails are off. Sign-in emails and in-app notices still work.':
     result?'This link has already been used or your email settings have changed.':
     'Stop emails about replies and status updates. You can turn them back on in Notifications, or in Your account if you are on the team.';
-  return <AuthFrame title={title} description={description} footer={authTagline}>
+  return <AuthPage title={title} description={description} footer={authTagline}>
     {result?null:ready&&!token?<AuthMessage>Open the unsubscribe link from a feedback email.</AuthMessage>:<>
       {action.error&&<AuthMessage>{action.error}</AuthMessage>}
       <button type="button" data-action="primary" disabled={!token||action.pending} onClick={async()=>{
         const value=await action.run(()=>send<{changed:boolean}>('/api/email/unsubscribe',{token}));
         if(value)setResult(value);
       }}>Unsubscribe</button></>}
-  </AuthFrame>;
+  </AuthPage>;
 }

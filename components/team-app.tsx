@@ -15,6 +15,7 @@ import { StaffReleases } from './echo-releases';
 import { ActivityPage, BoardsSettings, PeopleSettings } from './echo-settings';
 import { Closing, Empty, NoticeBox, preload, send, useAction, useData } from './echo-ui';
 import { AppLoader, PageEnter } from './motion';
+import { PageTitle, RecordTitleContext, useRecordTitle, type RecordTitle } from './page-title';
 import { ProductIcon, productName } from './shell';
 import { NotificationsPage, PasswordPage, ProfilePage } from './team-account';
 import { SharePage } from './team-share';
@@ -22,7 +23,7 @@ import { TeamSignIn } from './team-sign-in';
 import { Button } from './ui/button';
 
 type Bootstrap = { workspace: { slug: string; name: string }; viewer: Viewer | null; boards: Board[]; verifiedSignup: boolean; logo: string | null };
-type Team = { base: string; href: string; workspace: string; logo: string | null; viewer: Viewer; boards: Board[]; allBoards: Board[]; email: boolean; revision: number; refresh: () => void; nameRecord: (title: string) => void };
+type Team = { base: string; href: string; workspace: string; logo: string | null; viewer: Viewer; boards: Board[]; allBoards: Board[]; email: boolean; revision: number; refresh: () => void };
 const TeamContext = createContext<Team | null>(null);
 const roleNames = { admin: 'Admin', manager: 'Manager', contributor: 'Contributor', customer: 'Customer' };
 
@@ -47,6 +48,11 @@ function pagesFor(home: string, viewer: Viewer) {
   return { workspace, manage, settings };
 }
 
+/** What a page is called before it is known who is asking. */
+function pageNames(home: string): Record<string, string> {
+  const { workspace, manage, settings } = pagesFor(home, { role: 'admin' } as Viewer);
+  return Object.fromEntries([...workspace, ...manage, ...settings.flatMap(group => group.items)].map(page => [page.href, page.label]));
+}
 /** Stays mounted across the team's pages, so the sidebar never reloads. */
 // The first request of each team page, loaded while the pointer or keyboard is on its link.
 function loadAhead(href: string) {
@@ -75,7 +81,8 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
   const path = usePathname();
   const router = useRouter();
   const [revision, setRevision] = useState(0);
-  const [record, setRecord] = useState({ path: '', title: '' });
+  const [record, setRecord] = useState<RecordTitle>({ key: '', title: '' });
+  const search = useSearchParams();
   const [inbox, setInbox] = useState(false);
   const action = useAction();
   const state = useData<Bootstrap>(base, revision);
@@ -89,14 +96,15 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', again); };
   }, []);
   const unread = useData<{ unread: number }>(state?.data?.viewer && staff(state.data.viewer.role) ? base + '/notices/unread' : null, revision + look)?.data?.unread ?? 0;
-  const nameRecord = useCallback((title: string) => setRecord({ path, title }), [path]);
   const viewer = state?.data?.viewer;
   const team = useMemo(() => state?.data && viewer ? {
-    base, href, workspace: state.data.workspace.name, logo: state.data.logo, viewer, boards: state.data.boards.filter(board => !board.archived), allBoards: state.data.boards, email: state.data.verifiedSignup, revision, refresh, nameRecord,
-  } : null, [base, href, state, viewer, revision, refresh, nameRecord]);
+    base, href, workspace: state.data.workspace.name, logo: state.data.logo, viewer, boards: state.data.boards.filter(board => !board.archived), allBoards: state.data.boards, email: state.data.verifiedSignup, revision, refresh,
+  } : null, [base, href, state, viewer, revision, refresh]);
 
-  if (!state) return <AppLoader mark={<ProductIcon className="size-5 text-[var(--product-mark)]" />} label="Loading workspace" />;
-  if (state.error) return <main className="grid min-h-dvh place-items-center">
+  const openPost = path === home + '/feedback' ? postIn(search) : path.startsWith(home + '/post/') ? path.slice(home.length + 6) : '';
+  const named = openPost && record.key === openPost ? record.title : '';
+  if (!state) return <><PageTitle page={named || pageNames(home)[path]} /><AppLoader mark={<ProductIcon className="size-5 text-[var(--product-mark)]" />} label="Loading workspace" /></>;
+  if (state.error) return <main className="grid min-h-dvh place-items-center"><PageTitle page="Workspace unavailable" />
     <Empty title="Workspace unavailable" description={state.error} action={<div className="inline justify-center"><Button variant="outline" onClick={refresh}>Try again</Button><Button asChild variant="outline"><Link href="/">Go to sign in</Link></Button></div>} /></main>;
   if (!team || !staff(viewer?.role)) {
     return <TeamSignIn workspace={slug} workspaceName={state.data?.workspace.name} email={Boolean(state.data?.verifiedSignup)} onSignedIn={refresh} />;
@@ -108,9 +116,10 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
   const group = inSettings ? { label: 'Settings', href: section?.href } : { label: pages.workspace.includes(section!) ? 'Workspace' : 'Manage', href: undefined };
   const page = inSettings ? settingsPage : section;
   const crumbs = page ? [group, { label: page.label, href: page.href }] : [{ label: 'Page unavailable', href: undefined }];
-  if (post) crumbs.push({ label: record.path === path ? record.title : 'Post', href: undefined });
+  if (post) crumbs.push({ label: named || 'Post', href: undefined });
+  const title = named || (post ? 'Post' : page?.label ?? 'Page unavailable');
   return (
-    <TeamContext.Provider value={team}>
+    <TeamContext.Provider value={team}><RecordTitleContext value={setRecord}><PageTitle page={title} />
       <AppShell link={TeamLink} brand={{ name: productName, href: home, mark: <ProductIcon aria-hidden="true" /> }}
         workspace={{ name: team.workspace, logo: team.logo }}
         groups={[{ caption: 'Workspace', items: pages.workspace }]} manage={pages.manage}
@@ -133,22 +142,25 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
           </div> : children}</PageEnter>
       </AppShell>
       <Closing>{inbox && <Inbox base={base} href={home} viewer={team.viewer} close={() => setInbox(false)} revision={revision} refresh={refresh} />}</Closing>
-    </TeamContext.Provider>
+    </RecordTitleContext></TeamContext.Provider>
   );
 }
 
 function TeamPost({ id, team, openPost, close }: { id: string; team: Team; openPost?: (id: string) => void; close?: () => void }) {
   const router = useRouter();
-  const { nameRecord } = team;
   const detail = useData<Detail>(team.base + '/posts/' + id + '?staff=1', team.revision);
-  const title = detail?.data?.post.title;
-  useEffect(() => { if (title) nameRecord(title); }, [title, nameRecord]);
+  useRecordTitle(id, detail?.error ? 'Post unavailable' : detail?.data?.post.title);
   return <PostDetail {...team} detail={detail} id={id} staffView drawer={close && { close }} openPost={openPost ?? (next => router.push(team.href + '/staff/post/' + next))} />;
 }
 
+/** The post that is open over the feedback list. */
+function postIn(search: { get: (name: string) => string | null }) {
+  const id = search.get('post') ?? '';
+  return /^[0-9a-f-]{36}$/i.test(id) ? id : '';
+}
 /** The feedback list. A post opens over it, and the address keeps both: the filters and the open post. */
 function FeedbackPage({ team }: { team: Team }) {
-  const wanted = useSearchParams().get('post') ?? '', open = /^[0-9a-f-]{36}$/i.test(wanted) ? wanted : '';
+  const open = postIn(useSearchParams());
   function go(id: string) {
     const next = new URLSearchParams(location.search), wrote = next.get('open') === 'new-post';
     next.delete('open');

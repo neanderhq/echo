@@ -14,6 +14,7 @@ import { Closing, preload, Empty, Loading, NoticeBox, send, useAction, useData, 
 import { startEmbed } from '../lib/echo/request';
 import { avatarInitials, InitialsAvatar } from './initials-avatar';
 import { PageEnter, SlideMark } from './motion';
+import { AddressTitle, PageTitle, RecordTitleContext, useRecordTitle, type RecordTitle } from './page-title';
 import { Button } from './ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { VisitorConfirm } from './visitor-confirm';
@@ -33,6 +34,7 @@ export function PortalShell({ company, embedded = false, children }: { company: 
   const [revision, setRevision] = useState(0);
   const [asking, setAsking] = useState<{ action?: VisitorAction; done?: (saved: Saved) => void }>();
   const [inbox, setInbox] = useState(false);
+  const [record, setRecord] = useState<RecordTitle>({ key: '', title: '' });
   const leaving = useAction();
   const state = useData<Bootstrap>(base, revision);
   const refresh = useCallback(() => setRevision(n => n + 1), []);
@@ -50,7 +52,9 @@ export function PortalShell({ company, embedded = false, children }: { company: 
     { name: 'Roadmap', to: href + '/roadmap', active: path === href + '/roadmap', icon: Compass, data: base + '/roadmap?page=1' },
     { name: 'Changelog', to: href + '/changelog', active: path.startsWith(href + '/changelog'), icon: BookOpen, data: base + '/releases' },
   ];
-  return <div className="echo-app">
+  const place = path.slice(href.length).split('/')[1] ?? '';
+  const title = (record.key === path && record.title) || (state?.error ? 'Page unavailable' : { confirm: 'Confirm your email', post: 'Post' }[place] ?? tabs.find(tab => tab.active)?.name ?? 'Page unavailable');
+  return <RecordTitleContext value={setRecord}><div className="echo-app"><PageTitle page={title} of={company.name} />
     <a className="skip-link" href="#main-content">Skip to content</a>
     <header className={embedded ? 'site-header embed-bar' : 'site-header'}><div className="header-inner">
       {!embedded && <Link className="company" href={href} aria-label={company.name + ' feedback'}>
@@ -80,12 +84,13 @@ export function PortalShell({ company, embedded = false, children }: { company: 
     {arrival.question}
     <Closing>{asking && state?.data && <VisitorDialog embedded={embedded} leave={() => { setAsking(undefined); refresh(); }} base={base} company={company} email={state.data.email} action={asking.action} close={() => setAsking(undefined)} saved={finished} />}</Closing>
     <Closing>{inbox && viewer && <Inbox base={base} href={href} viewer={viewer} close={() => setInbox(false)} revision={revision} refresh={refresh} />}</Closing>
-  </div>;
+  </div></RecordTitleContext>;
 }
 
 function PortalPost({ id, portal }: { id: string; portal: Portal }) {
   const router = useRouter();
   const detail = useData<Detail>(portal.base + '/posts/' + id, portal.revision);
+  useRecordTitle(usePathname(), detail?.error ? 'Post unavailable' : detail?.data?.post.title);
   return <PostDetail {...portal} detail={detail} id={id} staffView={false} openPost={next => router.push(portal.href + '/post/' + next)} />;
 }
 
@@ -96,15 +101,15 @@ export function PortalPage({ view }: { view: string[] }) {
   const { href, boards } = portal;
   const [area, id] = view;
   const board = area === 'board' ? boards.find(item => item.slug === id) : undefined;
-  if (!area || board) return <PostList {...portal} initialBoard={board?.id} staffView={false}
+  if (!area || board) return <>{board && <AddressTitle title={board.name} />}<PostList {...portal} initialBoard={board?.id} staffView={false}
     openPost={next => router.push(href + '/post/' + next)}
-    navigateBoard={next => { const chosen = boards.find(item => item.id === next); router.push(chosen ? href + '/board/' + chosen.slug : href); }} />;
+    navigateBoard={next => { const chosen = boards.find(item => item.id === next); router.push(chosen ? href + '/board/' + chosen.slug : href); }} /></>;
   if (area === 'post' && id) return <PortalPost key={id} id={id} portal={portal} />;
   if (area === 'confirm' && !id) return <VisitorConfirm base={portal.base} href={href} confirmed={portal.confirmed} />;
   if (area === 'roadmap' && !id) return <Roadmap {...portal} />;
   if (area === 'changelog') return <PublicReleases key={id ?? 'changelog'} {...portal} id={id} />;
   const back = <Button asChild variant="outline"><Link href={href}>See all feedback</Link></Button>;
-  if (area === 'board' && (!portal.viewer || portal.withoutPassword) && !portal.embedded) return <Empty title="This board is not public" description="If the team invited you to it, continue with your password. If you have none yet, choose “Forgot password?” there to set one."
-    action={<div className="inline justify-center"><Button onClick={portal.openAccount}>Continue with a password</Button>{back}</div>} />;
-  return <Empty title="Page unavailable" action={back} />;
+  if (area === 'board' && (!portal.viewer || portal.withoutPassword) && !portal.embedded) return <><AddressTitle title="This board is not public" /><Empty title="This board is not public" description="If the team invited you to it, continue with your password. If you have none yet, choose “Forgot password?” there to set one."
+    action={<div className="inline justify-center"><Button onClick={portal.openAccount}>Continue with a password</Button>{back}</div>} /></>;
+  return <><AddressTitle title="Page unavailable" /><Empty title="Page unavailable" action={back} /></>;
 }

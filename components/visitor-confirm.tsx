@@ -1,8 +1,10 @@
 'use client';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { VisitorAction } from '../lib/echo/model';
 import { Empty, Loading, NoticeBox, RequestProblem, send, useAction, useNewLink } from './echo-ui';
+import { useRecordTitle } from './page-title';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -37,6 +39,7 @@ export function VisitorConfirm({ base, href, confirmed }: { base: string; href: 
     return () => { alive = false; };
   }, [base, attempt]);
   const back = <Button asChild variant="outline"><Link href={href}>See all feedback</Link></Button>;
+  useRecordTitle(usePathname(), !state ? '' : !state.details ? 'This link does not work' : problem ? 'Your email is confirmed' : words[state.details.kind].title);
   if (!state) return <Loading />;
   const { details } = state;
   if (!details) return <Empty title="This link does not work" description={state.error}

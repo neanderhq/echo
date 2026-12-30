@@ -15,6 +15,7 @@ import { checkAlerts } from './check-alerts.mjs';
 import { checkCompany } from './check-company.mjs';
 import { checkBoards } from './check-boards.mjs';
 import { checkDrawer } from './check-drawer.mjs';
+import { checkTitles } from './check-titles.mjs';
 import { checkInbox } from './check-inbox.mjs';
 import { checkRemoval } from './check-removal.mjs';
 import { checkVoters } from './check-voters.mjs';
@@ -265,6 +266,7 @@ SchedulerClient.prototype.send = function (command, ...options) {
   await checkInbox(previewOrigin,statement=>databaseSql(previewDb,statement),check);
   await checkBoards(previewOrigin,statement=>databaseSql(previewDb,statement),check);
   await checkDrawer(previewOrigin,check);
+  await checkTitles(previewOrigin,check);
   await checkRemoval(previewOrigin,statement=>databaseSql(previewDb,statement),check);
   await checkCompany(previewOrigin,latestMail,check);
   await checkAlerts(previewOrigin,latestMail,statement=>databaseSql(previewDb,statement),check);

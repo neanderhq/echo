@@ -13,7 +13,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 
 export const metadata:Metadata={
-  title:'Neander Customer Feedback',
+  // No title here: every screen renders its own with PageTitle.
   description:'Share product feedback, follow progress, and explore release notes.',
   icons:productIcons,
   robots:{index:false,follow:false},

@@ -7,9 +7,11 @@ import { Label } from './ui/label';
 import { Choice, ChoiceItem } from './echo-choice';
 import { Cell, ListCount, ListTable, MainCell, MenuCell, Row, SearchBox } from './echo-table';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
+import { useRecordTitle } from './page-title';
 import { PageHeading } from './app-shell';
 import { SlideMark } from './motion';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { ArrowLeft, ArrowUpRight, BookOpen, EyeOff, FileText, Pencil, Plus, Rocket, Trash2 } from 'lucide-react';
@@ -28,6 +30,7 @@ function ReleaseCard({entry,href,detail=false}:{entry:Release;href:string;detail
 }
 export function PublicReleases({base,href,id,revision}:{base:string;href:string;id?:string;revision:number}){
   const {data,error,retry}=useData<Release|Release[]>(base+'/releases'+(id?'/'+id:''),revision)??{};
+  useRecordTitle(usePathname(),!id?'':error?'Update unavailable':data&&!Array.isArray(data)?data.title:'');
   const [q,setQ]=useState('');
   const list=Array.isArray(data)?data.filter(entry=>[entry.title,entry.body,...entry.labels].join(' ').toLowerCase().includes(q.trim().toLowerCase())):[];
   return id?<div className="release-layout"><Link className="back-link" href={href+'/changelog'}><ArrowLeft size={17}/> Back to changelog</Link>

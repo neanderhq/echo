@@ -1,7 +1,8 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AuthFrame, AuthMessage, PasswordField } from './auth';
+import { AuthMessage, PasswordField } from './auth';
+import { AuthPage } from './page-title';
 import { authTagline, RequestProblem, send, useAction, useNewLink } from './echo-ui';
 import { Shimmer } from './motion';
 
@@ -23,7 +24,7 @@ export function CompanyStart({available}:{available:boolean}) {
     event.preventDefault();
     if(await action.run(()=>send('/api/onboarding/company',{email})))setSent(true);
   }
-  return <AuthFrame title={sent?'Check your inbox':'Create a workspace'} footer={authTagline}
+  return <AuthPage title={sent?'Check your inbox':'Create a workspace'} footer={authTagline}
     description={sent?`We sent a link to ${email}. Open it to continue.`:'Confirm your work email to set up your company. You become its first administrator.'}
     options={<>{sent&&<button type="button" data-action="secondary" onClick={()=>setSent(false)}>Change email or resend</button>}
       <Link href="/" data-action="secondary">Back to sign in</Link></>}>
@@ -34,7 +35,7 @@ export function CompanyStart({available}:{available:boolean}) {
         {action.error&&<AuthMessage>{action.error}</AuthMessage>}
         <button type="submit" data-action="primary" disabled={action.pending} aria-busy={action.pending}>{action.pending?'Sending…':'Email me a link'}</button>
       </form>}
-  </AuthFrame>;
+  </AuthPage>;
 }
 
 function suggestedSlug(name:string) {
@@ -96,16 +97,16 @@ export function CompleteSetup() {
     if(result?.reset)setResetPath(result.path);
     else if(result)location.assign(result.path);
   }
-  if(resetPath)return <AuthFrame title="Password updated" description="You can now use your new password." footer={authTagline}>
-    <Link href={resetPath} data-action="primary">Continue</Link></AuthFrame>;
-  if(!state)return <AuthFrame title="Opening your link" description="This takes a moment." footer={authTagline}><Shimmer className="h-24 rounded-xl"/></AuthFrame>;
-  if(!details)return <AuthFrame title="This link does not work" description="Open the newest link from your email. If it has expired, ask for a new one." footer={authTagline}
+  if(resetPath)return <AuthPage title="Password updated" description="You can now use your new password." footer={authTagline}>
+    <Link href={resetPath} data-action="primary">Continue</Link></AuthPage>;
+  if(!state)return <AuthPage title="Opening your link" description="This takes a moment." footer={authTagline}><Shimmer className="h-24 rounded-xl"/></AuthPage>;
+  if(!details)return <AuthPage title="This link does not work" description="Open the newest link from your email. If it has expired, ask for a new one." footer={authTagline}
     options={<Link href="/" data-action="secondary">Go to team sign-in</Link>}>
     <AuthMessage>{state.error??''}</AuthMessage>
     {state.canRetry&&<button type="button" data-action="primary" onClick={()=>{setState(undefined);setRetry(n=>n+1);}}>Try again</button>}
-  </AuthFrame>;
+  </AuthPage>;
   const text=words(details);
-  return <AuthFrame title={text.title} description={text.description} footer={authTagline}>
+  return <AuthPage title={text.title} description={text.description} footer={authTagline}>
     <form data-auth-form="" method="post" onSubmit={submit}>
       <div data-auth-field=""><label htmlFor="email">Email address</label><input id="email" type="email" value={details.email} readOnly autoComplete="username"/></div>
       {company&&<>
@@ -127,5 +128,5 @@ export function CompleteSetup() {
       {action.error&&<AuthMessage>{action.error}</AuthMessage>}
       <button type="submit" data-action="primary" disabled={action.pending} aria-busy={action.pending}>{action.pending?'One moment…':text.action}</button>
     </form>
-  </AuthFrame>;
+  </AuthPage>;
 }

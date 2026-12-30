@@ -1,7 +1,8 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AuthFrame, AuthMessage, PasswordField } from './auth';
+import { AuthMessage, PasswordField } from './auth';
+import { AuthPage } from './page-title';
 import { authTagline, send, useAction } from './echo-ui';
 
 type Answer = { path?: string; workspaces?: { slug: string; name: string }[] };
@@ -47,18 +48,18 @@ export function TeamSignIn({ workspace, workspaceName, email: mail, onSignedIn }
   }
   if (choices) {
     return (
-      <AuthFrame title="Choose a workspace" description="You belong to more than one company." footer={authTagline}
+      <AuthPage title="Choose a workspace" description="You belong to more than one company." footer={authTagline}
         options={<button type="button" data-action="secondary" disabled={action.pending} onClick={() => setChoices(undefined)}>Back to sign in</button>}>
         <div data-auth-form="">
           {action.error && <AuthMessage>{action.error}</AuthMessage>}
           {choices.map(choice => <button key={choice.slug} type="button" data-action="secondary" disabled={action.pending}
             onClick={() => void signIn(choice.slug)}>{choice.name}</button>)}
         </div>
-      </AuthFrame>
+      </AuthPage>
     );
   }
   return (
-    <AuthFrame title="Welcome back" description={workspaceName ? `Sign in to ${workspaceName}.` : 'Sign in to your team’s workspace.'} footer={authTagline}
+    <AuthPage page="Sign in" title="Welcome back" description={workspaceName ? `Sign in to ${workspaceName}.` : 'Sign in to your team’s workspace.'} footer={authTagline}
       options={<>
         {mail && <button type="button" data-action="secondary" disabled={action.pending}
           onClick={() => void mailLink('sign-in', 'If this address belongs to a team account, a sign-in link is on its way.')}>Email me a sign-in link</button>}
@@ -77,6 +78,6 @@ export function TeamSignIn({ workspace, workspaceName, email: mail, onSignedIn }
         {notice && <AuthMessage kind="notice">{notice}</AuthMessage>}
         <button type="submit" data-action="primary" disabled={action.pending || !ready} aria-busy={action.pending}>{action.pending ? 'Signing in…' : 'Sign in'}</button>
       </form>
-    </AuthFrame>
+    </AuthPage>
   );
 }

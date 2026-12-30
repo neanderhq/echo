@@ -9,7 +9,7 @@ export async function portalCompany({ params }: PortalProps) {
 }
 export async function portalMetadata(props: PortalProps): Promise<Metadata> {
   const found = await portalCompany(props);
-  return found ? { title: found.name + ' feedback', description: `Share ideas with ${found.name}, vote on what matters and see what is coming.`,
+  return found ? { description: `Share ideas with ${found.name}, vote on what matters and see what is coming.`,
     // Customers see the company, so its logo stands in the tab once there is one.
     ...(found.logo && { icons: { icon: [{ url: found.logo }], apple: [{ url: found.logo }] } }) } : {};
 }
