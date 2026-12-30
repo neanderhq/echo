@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { expect } from '@playwright/test';
+import { demoPassword as password } from './check-feedback.mjs';
+import { galleryBrowser } from './gallery-browser.mjs';
+
+/** The person's row fills the side panel, open or collapsed, and its menu holds "Sign out". */
+export async function checkUserMenu(origin, done = name => console.log('PASS ' + name)) {
+  const browser = await galleryBrowser(), staff = origin + '/w/lumen/staff', menu = '[data-side-menu][data-state=open]';
+  const enter = async (email, options = {}, who) => {
+    const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, ...options })).newPage();
+    page.setDefaultTimeout(15000);
+    if (who) await page.route(url => url.pathname === '/api/echo/lumen', async route => {
+      const response = await route.fetch(), data = await response.json();
+      if (data.viewer) Object.assign(data.viewer, who);
+      await route.fulfill({ response, json: data });
+    });
+    await page.goto(origin + '/');
+    await page.getByLabel('Email address').fill(email);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/staff**');
+    await expect(page.locator('[data-ui=user-menu]').first()).toBeAttached();
+    return page;
+  };
+  const box = async locator => { await locator.page().waitForTimeout(300); return locator.boundingBox(); };
+  // The row starts and ends where the entries above it do, and the menu is as wide as the row.
+  const lined = async (page, panel, name) => {
+    const row = panel.locator('[data-ui=user-menu]'), a = await box(row), b = await box(panel.locator('[data-ui=destination]').first());
+    assert(Math.abs(a.x - b.x) <= 1 && Math.abs(a.width - b.width) <= 1, `${name}: row ${JSON.stringify(a)}, entry ${JSON.stringify(b)}`);
+    assert.equal(await panel.locator('[data-side-account] > *').count(), 1, name + ': nothing stands beside the row');
+    return { row, a };
+  };
+  const signedOut = async page => {
+    await page.waitForURL(origin + '/');
+    assert.equal((await page.request.get(origin + '/api/echo/lumen/members?q=&page=1&kind=staff')).status(), 401);
+  };
+  try {
+    for (const [role, email] of [['admin', 'admin@lumen.example'], ['manager', 'maya@lumen.example'], ['contributor', 'sam@lumen.example']]) for (const colorScheme of ['light', 'dark']) {
+      const page = await enter(email, { colorScheme }), panel = page.locator('#app-sidebar'), name = role + ' ' + colorScheme;
+      const { row, a } = await lined(page, panel, name);
+      await row.click();
+      const shown = page.locator(menu), b = await box(shown);
+      assert(Math.abs(a.width - b.width) <= 1, `${name}: menu ${b.width}, row ${a.width}`);
+      assert.equal((await shown.getByRole('menuitem').allTextContents()).at(-1), 'Sign out');
+      await expect(shown).toContainText(email);
+      await page.keyboard.press('Escape');
+      await expect(shown).toHaveCount(0);
+      await expect(row).toBeFocused();
+      // Collapsed, the picture stays and opens the same menu to the right.
+      await panel.getByRole('button', { name: 'Collapse sidebar' }).click();
+      await page.mouse.move(700, 500);
+      const small = (await lined(page, panel, name + ' collapsed')).a, picture = await box(row.locator('[data-ui=avatar]'));
+      assert(picture.width >= 24 && picture.x >= small.x && picture.x + picture.width <= small.x + small.width, 'The picture is whole');
+      await row.hover();
+      await expect(page.locator('[data-side-hint]').first()).toBeVisible();
+      // By keyboard alone: open, reach the last entry, leave.
+      await row.focus();
+      await page.keyboard.press('Enter');
+      await expect(shown).toBeVisible();
+      const right = await box(shown);
+      assert(right.x >= small.x + small.width && right.y >= 0 && right.y + right.height <= 900, 'The menu opens to the right');
+      await page.keyboard.press('ArrowUp'); await page.keyboard.press('End');
+      await expect(shown.getByRole('menuitem', { name: 'Sign out' })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await signedOut(page);
+      await page.context().close();
+    }
+    done('the person’s row fills the panel for every role and signs out from its menu');
+
+    const long = { name: 'Maximiliana Konstantinopoulou-Featherstonehaugh', email: 'maximiliana.konstantinopoulou-featherstonehaugh@customer-experience.example' };
+    for (const width of [1440, 390, 320]) {
+      const phone = width < 901, page = await enter('admin@lumen.example', { viewport: { width, height: phone ? 780 : 900 }, hasTouch: phone }, long);
+      if (phone) await page.getByRole('button', { name: 'Open menu' }).tap();
+      const panel = page.locator(phone ? '[data-side-drawer] [data-app-sidebar]' : '#app-sidebar'), { row, a } = await lined(page, panel, 'long ' + width);
+      await expect(row).toContainText(long.name);
+      if (phone) await row.tap(); else await row.click();
+      const shown = page.locator(menu), b = await box(shown);
+      assert(b.x >= 0 && b.x + b.width <= width && Math.abs(a.width - b.width) <= 1, `long ${width}: menu ${JSON.stringify(b)}`);
+      assert(await shown.evaluate(node => node.scrollWidth <= node.clientWidth), 'A long address is cut, not wider');
+      if (phone) for (const item of await shown.getByRole('menuitem').all()) assert((await item.boundingBox()).height >= 44, 'Entries are easy to tap');
+      const leave = shown.getByRole('menuitem', { name: 'Sign out' });
+      if (phone) await leave.tap(); else await leave.click();
+      await signedOut(page);
+      await page.context().close();
+    }
+    done('long names fit and signing out works in the phone drawer');
+  } finally { await browser.close(); }
+}
