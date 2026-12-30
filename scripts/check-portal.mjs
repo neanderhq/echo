@@ -61,7 +61,7 @@ export async function checkPortal(origin, done = name => console.log('PASS ' + n
   done('a visitor session never carries a team role');
 
   const page = await (await fetch(origin + '/w/lumen', { headers: { Cookie: admin.cookie } })).text();
-  assert.match(page, /<title>Lumen Labs feedback<\/title>/);
+  assert.match(page, /<title>Feedback · Lumen Labs<\/title>/);
   assert.doesNotMatch(page, /href="[^"]*\/staff/);
   const home = await fetch(origin + '/', { headers: { Cookie: admin.cookie }, redirect: 'manual' });
   assert.equal(home.headers.get('location'), '/w/lumen/staff');
