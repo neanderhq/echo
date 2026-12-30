@@ -49,7 +49,7 @@ export async function requireFeedbackDeliveryLock(db: PoolClient, workspaceId: s
     `SELECT pg_try_advisory_xact_lock(${feedbackDeliveryLockKey}) AS acquired`, [workspaceId]);
   if (free?.acquired) return;
   // One email is usually sent within a moment, so wait briefly before giving up.
-  await db.query("SET LOCAL lock_timeout='1s'");
+  await db.query("SET LOCAL lock_timeout='300ms'");
   try { await lockFeedbackDelivery(db, workspaceId); }
   catch (error) {
     if ((error as { code?: string }).code !== '55P03') throw error;
