@@ -9,7 +9,7 @@ import { checkCandidateReview } from '../.neander/certify.mjs';
 import { client, demoPassword } from './check-feedback.mjs';
 
 export async function checkCandidateReviewLocally(origin) {
-  const manager = client(origin), contributor = client(origin), customer = client(origin), second = client(origin);
+  const manager = client(origin), contributor = client(origin), customer = client(origin, 'lumen', 'portal'), second = client(origin, 'lumen', 'portal');
   const outsider = client(origin, 'northstar');
   await Promise.all([
     manager.logIn('admin@lumen.example'), contributor.logIn('sam@lumen.example'),
@@ -38,17 +38,15 @@ export async function checkCandidateReviewLocally(origin) {
     for (const viewport of [{ width: 1440, height: 900 }, { width: 375, height: 812 }]) {
       const page = await browser.newPage({ viewport, baseURL: origin });
       await page.goto(origin + '/w/lumen/staff');
-      await page.getByRole('button', { name: 'Sign in', exact: true }).first().click();
-      const dialog = page.getByRole('dialog');
-      await dialog.getByLabel('Email').fill('admin@lumen.example');
-      await dialog.getByLabel('Password').fill(demoPassword);
-      await dialog.getByRole('button', { name: 'Sign in', exact: true }).click();
-      await expect(page.getByRole('button', { name: /Account menu for/ })).toBeVisible();
+      await page.getByLabel('Email address').fill('admin@lumen.example');
+      await page.getByLabel('Password', { exact: true }).fill(demoPassword);
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await expect(page.locator('[data-app-shell]')).toBeVisible();
       const outcomes = {};
       await candidateReviewJourney(page, (name, passed) => { outcomes[name] = passed; }, { workspace: 'lumen', prefix, review });
       assert(Object.values(outcomes).every(Boolean));
       await page.goto(origin + '/w/lumen/staff/prioritization');
-      await page.getByLabel('Search candidates').fill(prefix);
+      await page.getByLabel('Search ideas').fill(prefix);
       await page.getByRole('link', { name: review.candidate.title }).waitFor();
       await page.screenshot({ path: 'test-results/prioritization-' + viewport.width + '.png' });
       await page.goto(origin + '/w/lumen/staff/post/' + review.candidate.id);

@@ -70,19 +70,9 @@ export async function checkLegacyReplyBudget(origin, sql, { workspace, slug, sen
   assert.ok(id);
   assert.equal(emailQueued, 0);
 
-  const capped = await addReply(origin, slug, senders[0], discussion(recipients[0]));
-  assert.match(capped.id, /^[\da-f-]{36}$/);
-  assert.equal(capped.emailQueued, 0);
-  assert.equal(sql(`SELECT count(*) FROM comments WHERE id='${capped.id}'`), '1');
-  assert.equal(sql(`SELECT count(*) FROM feedback_emails WHERE workspace_id='${workspace}' AND state='queued'`), '30');
-
-  sql(`UPDATE feedback_emails SET state='suppressed' WHERE id=(
-    SELECT id FROM feedback_emails WHERE workspace_id='${workspace}' AND customer_reply IS NULL
-      AND state='queued' ORDER BY id LIMIT 1
-  )`);
-  const admitted = await addReply(origin, slug, senders[0], discussion(recipients[0]));
-  assert.equal(admitted.emailQueued, 1);
-  assert.equal(sql(`SELECT count(*) FROM feedback_emails WHERE workspace_id='${workspace}' AND state='queued'`), '30');
+  // Email from the team is never dropped, whatever is already waiting.
+  assert.equal((await addReply(origin, slug, senders[0], discussion(recipients[0]))).emailQueued, 1);
+  assert.equal(sql(`SELECT count(*) FROM feedback_emails WHERE workspace_id='${workspace}' AND state='queued'`), '31');
 }
 
 export async function checkReplyBudget(origin, sql) {

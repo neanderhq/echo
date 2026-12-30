@@ -14,7 +14,13 @@ export class Problem extends Error {
     this.status = status;
   }
 }
-export type Context = { db: PoolClient; workspace: { id: string; slug: string; name: string }; viewer: Viewer | null };
+export type Context = {
+  db: PoolClient; workspace: { id: string; slug: string; name: string }; viewer: Viewer | null;
+  /** Set on the public page, where a team role never applies. */
+  access?: 'public' | 'granted';
+  /** Signed in by confirming an email on the public page, without an account password. */
+  emailOnly?: boolean;
+};
 export async function transaction<T>(write: boolean, work: (db: PoolClient) => Promise<T>) {
   const db = await pool().connect();
   try {
@@ -39,9 +45,17 @@ export async function lockFeedbackDelivery(db: PoolClient, workspaceId: string) 
 }
 export async function requireFeedbackDeliveryLock(db: PoolClient, workspaceId: string) {
   // Eligibility changes take this lock before any workspace write lock.
-  const result = await one<{acquired: boolean}>(db,
+  const free = await one<{acquired: boolean}>(db,
     `SELECT pg_try_advisory_xact_lock(${feedbackDeliveryLockKey}) AS acquired`, [workspaceId]);
-  if (!result?.acquired) throw new Problem(503, 'Feedback email delivery is in progress. Try again shortly.');
+  if (free?.acquired) return;
+  // One email is usually sent within a moment, so wait briefly before giving up.
+  await db.query("SET LOCAL lock_timeout='300ms'");
+  try { await lockFeedbackDelivery(db, workspaceId); }
+  catch (error) {
+    if ((error as { code?: string }).code !== '55P03') throw error;
+    throw new Problem(503, 'Feedback email delivery is in progress. Try again shortly.');
+  }
+  await db.query('SET LOCAL lock_timeout TO DEFAULT');
 }
 export const uuid = z.uuid();
 export const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{1,45}$/, 'Use 2–46 lowercase letters, numbers or hyphens.');
@@ -69,7 +83,9 @@ export function validate<T>(schema: z.ZodType<T>, value: unknown): T {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const field = issue.path.join('.');
-    throw new Problem(400, field ? `${field}: ${issue.message}` : issue.message);
+    // Our own rules are written for people. The library's default wording is not.
+    if (/^(Invalid|Too |Unrecognized|Expected)/.test(issue.message)) throw new Problem(400, field ? `Check the ${field.replace(/[._]/g,' ')} and try again.` : 'Check what you entered and try again.');
+    throw new Problem(400, issue.message);
   }
   return parsed.data;
 }

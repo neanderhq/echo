@@ -2,11 +2,13 @@ import { z } from 'zod';
 import type { PoolClient } from 'pg';
 import { absent, insist, lockFeedbackDelivery, one, Problem, requireFeedbackDeliveryLock, requireUser, transaction, uuid, validate, type Context } from './db';
 import { mailConfig, sendEmail } from './mail';
-import { emailHtml } from './email-content';
+import { emailHtml, type EmailBrand } from './email-content';
+import { emailBrand } from './logo';
 import { manager, statusNames, type Status, type StatusEmailOutcome } from './model';
 import { effectiveVotes } from './feedback-read';
 
-type Event = 'announcement' | 'reply' | 'status';
+type Event = 'announcement' | 'reply' | 'status' | 'post' | 'assignment';
+const forTeam = (event: Event) => event === 'post' || event === 'assignment';
 type Job = {
   id: string; workspace_id: string; recipient_id: string; post_id: string; actor_id: string;
   event: Event; comment_id: string | null; status: Status | null; unsubscribe_key: string;
@@ -14,6 +16,12 @@ type Job = {
 };
 type Recipient = { email: string; title: string; audience: string; revision: number };
 
+// The team added this vote and chose not to tell the customer. A vote of their own on a merged post still counts.
+const quietVote = `(EXISTS(SELECT 1 FROM customer_votes added JOIN posts related ON related.id=added.post_id
+    WHERE added.account_id=m.account_id AND NOT added.notify AND (related.id=p.id OR related.merged_into=p.id))
+  AND NOT EXISTS(SELECT 1 FROM votes own JOIN posts related ON related.id=own.post_id
+    WHERE own.account_id=m.account_id AND (related.id=p.id OR related.merged_into=p.id)
+      AND NOT EXISTS(SELECT 1 FROM customer_votes added WHERE added.post_id=own.post_id AND added.account_id=own.account_id)))`;
 function recipientQuery(accountFilter: string) {
   return `
     SELECT m.account_id,a.email,m.feedback_email_revision AS revision,p.title,b.audience
@@ -24,19 +32,22 @@ function recipientQuery(accountFilter: string) {
     LEFT JOIN comments c ON c.id=$5
     LEFT JOIN comments parent ON parent.id=c.parent_id
     LEFT JOIN posts comment_post ON comment_post.id=c.post_id
-    WHERE p.workspace_id=$1 AND p.id=$2 AND NOT p.archived AND p.merged_into IS NULL
-      AND m.account_id<>$4 AND m.active AND actor.active AND m.role='customer'
+    WHERE p.workspace_id=$1 AND p.id=$2 AND NOT p.archived AND NOT b.archived AND p.merged_into IS NULL
+      AND m.account_id<>$4 AND m.active AND actor.active
+      AND CASE WHEN $3 IN ('post','assignment') THEN m.role<>'customer' ELSE m.role='customer' END
       AND a.email_verified_at IS NOT NULL AND m.feedback_email_enabled
-      AND (b.audience='public' OR (b.audience='custom' AND EXISTS(
+      AND (b.audience='public' OR m.role<>'customer' OR (b.audience='custom' AND EXISTS(
         SELECT 1 FROM board_grants g WHERE g.board_id=b.id AND g.account_id=m.account_id)))
-      AND ($3='status' OR (NOT c.internal AND c.author_id=$4 AND NOT comment_post.archived
+      AND ($3 IN ('status','post','assignment') OR (NOT c.internal AND c.removed_at IS NULL AND c.author_id=$4 AND NOT comment_post.archived
         AND (comment_post.id=p.id OR comment_post.merged_into=p.id)))
       AND CASE $3
+        WHEN 'post' THEN actor.role='customer' AND m.role IN ('admin','manager')
+        WHEN 'assignment' THEN actor.role<>'customer' AND p.owner_id=m.account_id
         WHEN 'reply' THEN NOT parent.internal AND parent.author_id=m.account_id
         WHEN 'status' THEN actor.role IN ('admin','manager') AND EXISTS(
-          SELECT 1 FROM (${effectiveVotes}) voters WHERE voters.account_id=m.account_id)
+          SELECT 1 FROM (${effectiveVotes}) voters WHERE voters.account_id=m.account_id) AND NOT ${quietVote}
         WHEN 'announcement' THEN actor.role<>'customer' AND (p.author_id=m.account_id OR EXISTS(
-          SELECT 1 FROM (${effectiveVotes}) voters WHERE voters.account_id=m.account_id))
+          SELECT 1 FROM (${effectiveVotes}) voters WHERE voters.account_id=m.account_id) AND NOT ${quietVote})
         ELSE false END
       ${accountFilter}`;
 }
@@ -55,17 +66,8 @@ const customerReplyBudget = `
       AND jobs.created_at>statement_timestamp()-interval '1 hour'
   )`;
 
-const staffEmail = "(jobs.event<>'reply' OR jobs.customer_reply IS FALSE)";
-const possibleStaffEmail = "(jobs.event<>'reply' OR jobs.customer_reply IS DISTINCT FROM true)";
-const recentEmail = "jobs.created_at>statement_timestamp()-interval '1 hour'";
-
-// Unclassified replies reserve capacity while pending, regardless of when they were admitted.
-const staffEmailBudget = `
-    SELECT greatest(30-count(*),0) AS remaining
-    FROM feedback_emails jobs
-    WHERE jobs.workspace_id=$1
-      AND ((${staffEmail} AND ${recentEmail})
-        OR (${possibleStaffEmail} AND jobs.state IN ('queued','sending')))`;
+// Everyone eligible is queued. Only the speed is limited, so one busy workspace never holds up another.
+const emailsPerMinute = 20;
 
 export async function countStatusEmailRecipients(ctx: Context, post: string) {
   const actor = requireUser(ctx);
@@ -85,27 +87,25 @@ export async function enqueueFeedbackEmail(ctx: Context, post: string, event: Ev
   const insert = `
     INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,comment_id,status,preference_revision,customer_reply,created_at)
     SELECT $1,account_id,$2,$4,$3,$6,$5,$7,revision,$8::boolean,statement_timestamp()
-    FROM ${customerReply?`(${recipients}) eligible ${customerReplyBudget}`:
-      'eligible ORDER BY account_id LIMIT (SELECT remaining FROM staff_budget)'}
+    FROM (${recipients}) eligible ${customerReply?customerReplyBudget:'WHERE true'}
     ON CONFLICT (post_id,event,event_key,recipient_id) DO NOTHING`;
-  // The write transaction holds the workspace lock across the budget check and insert.
-  if (customerReply) {
-    const result = await ctx.db.query(insert, parameters);
-    return {emailQueued:result.rowCount??0,staffEmailCapped:false};
-  }
-  const result = await one<{emailQueued:number;staffEmailCapped:boolean;emailEligible:number}>(ctx.db, `
-    WITH eligible AS (${recipients}), staff_budget AS (${staffEmailBudget}), admitted AS (${insert} RETURNING 1)
-    SELECT count(*)::int AS "emailQueued",
-      (SELECT count(*)::int FROM eligible) AS "emailEligible",
-      (SELECT remaining=0 FROM staff_budget) AND EXISTS (SELECT 1 FROM eligible) AS "staffEmailCapped"
-    FROM admitted
-  `, parameters);
-  if (!result) throw new Error('Feedback email admission returned no result.');
-  const {emailQueued,staffEmailCapped,emailEligible} = result;
-  if (event !== 'status') return {emailQueued,staffEmailCapped};
-  const emailOutcome: StatusEmailOutcome = emailEligible === 0 ? 'ineligible' :
-    emailQueued === 0 ? 'failed' : emailQueued < emailEligible ? 'partial' : 'queued';
-  return {emailQueued,staffEmailCapped,emailOutcome};
+  // An earlier status still waiting to be sent is out of date once a newer one is queued for the same person.
+  if (event==='status') await ctx.db.query(`
+    UPDATE feedback_emails SET state='suppressed'
+    WHERE workspace_id=$1 AND post_id=$2 AND event='status' AND event_key<>$3 AND state='queued'
+  `, [ctx.workspace.id,post,key]);
+  // The write transaction holds the workspace lock across the customer reply budget check and insert.
+  const emailQueued = (await ctx.db.query(insert, parameters)).rowCount ?? 0;
+  if (event !== 'status') return {emailQueued};
+  const emailOutcome: StatusEmailOutcome = emailQueued ? 'queued' : 'ineligible';
+  return {emailQueued,emailOutcome};
+}
+
+/** Emails the team, unless many posts arrived in the last hour. The app still shows each one. */
+export async function alertTeam(ctx: Context, post: string, event: 'post' | 'assignment', key: string) {
+  if (event === 'post' && (await one<{ posts: number }>(ctx.db, `SELECT count(DISTINCT post_id)::int AS posts FROM feedback_emails
+    WHERE workspace_id=$1 AND event='post' AND created_at>statement_timestamp()-interval '1 hour'`, [ctx.workspace.id]))!.posts >= 20) return 0;
+  return (await enqueueFeedbackEmail(ctx, post, event, key, {})).emailQueued;
 }
 
 function available() {
@@ -114,7 +114,6 @@ function available() {
 }
 export async function emailPreference(ctx:Context, value?:unknown) {
   const user = requireUser(ctx);
-  insist(user.role==='customer');
   const enabled = value === undefined ? undefined : validate(z.object({enabled:z.boolean()}).strict(),value).enabled;
   const row = await one<{enabled:boolean;verified:boolean}>(ctx.db, enabled===undefined ? `
     SELECT m.feedback_email_enabled enabled,a.email_verified_at IS NOT NULL verified
@@ -148,19 +147,8 @@ export async function unsubscribeFeedbackEmail(db:PoolClient, value:unknown) {
 
 export async function emailCounts(ctx: Context, retry = false) {
   insist(manager(requireUser(ctx).role));
-  // The retry request holds the workspace lock used for new admissions.
   if (retry) await ctx.db.query(`
-    WITH staff_budget AS (${staffEmailBudget}), failed AS (
-      SELECT jobs.id,jobs.created_at,
-        ${possibleStaffEmail} AND NOT (${staffEmail} AND ${recentEmail}) AS needs_capacity
-      FROM feedback_emails jobs WHERE jobs.workspace_id=$1 AND jobs.state='failed'
-    ), limited_retries AS (
-      SELECT id FROM failed WHERE needs_capacity
-      ORDER BY created_at,id LIMIT (SELECT remaining FROM staff_budget)
-    )
-    UPDATE feedback_emails SET state='queued',attempts=0,due_at=now()
-    WHERE workspace_id=$1 AND state='failed'
-      AND id IN (SELECT id FROM failed WHERE NOT needs_capacity UNION ALL SELECT id FROM limited_retries)
+    UPDATE feedback_emails SET state='queued',attempts=0,due_at=now() WHERE workspace_id=$1 AND state='failed'
   `, [ctx.workspace.id]);
   return (await ctx.db.query<{state:string;count:number}>(`
     SELECT state,count(*)::int FROM feedback_emails WHERE workspace_id=$1 GROUP BY state
@@ -171,12 +159,18 @@ async function claim() {
   return transaction(true, async db => {
     // A process may have stopped after SES accepted it. An expired claim needs review.
     await db.query("UPDATE feedback_emails SET state='uncertain' WHERE state='sending' AND claimed_at<now()-interval '2 minutes'");
+    // The window is shorter than the one-minute schedule, so each run finds the workspace free to send again.
     return one<Job>(db,`
+      WITH recent AS (
+        SELECT workspace_id,count(*) AS sent FROM feedback_emails
+        WHERE claimed_at>now()-interval '45 seconds' GROUP BY workspace_id
+      )
       UPDATE feedback_emails SET state='sending',attempts=attempts+1,claimed_at=now()
-      WHERE id=(SELECT id FROM feedback_emails WHERE state='queued' AND due_at<=now()
-        ORDER BY due_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+      WHERE id=(SELECT jobs.id FROM feedback_emails jobs LEFT JOIN recent USING (workspace_id)
+        WHERE jobs.state='queued' AND jobs.due_at<=now() AND coalesce(recent.sent,0)<$1
+        ORDER BY coalesce(recent.sent,0),jobs.due_at,jobs.id LIMIT 1 FOR UPDATE OF jobs SKIP LOCKED)
       RETURNING *
-    `);
+    `,[emailsPerMinute]);
   });
 }
 
@@ -186,11 +180,11 @@ function definitiveRejection(error: unknown) {
   return code && code>=400 && code<500 && code!==408 ? code : null;
 }
 
-function emailContent(workspace:string, action:string, title:string, url:string, unsubscribe:string) {
+function emailContent(brand:EmailBrand, action:string, title:string, url:string, unsubscribe:string) {
   const heading=title||'An update on your feedback';
-  const text=workspace+' · Feedback\n\n'+action+(title?'\n\n'+title:'')+'\n\nView feedback\n'+url+
+  const text=brand.name+' · Feedback\n\n'+action+(title?'\n\n'+title:'')+'\n\nView feedback\n'+url+
     '\n\nUnsubscribe from feedback emails\n'+unsubscribe;
-  const html=emailHtml({brand:'Neander Customer Feedback · '+workspace,heading,message:action,
+  const html=emailHtml({brand,heading,message:action,
     action:{label:'View feedback',url},footer:{label:'Unsubscribe from feedback emails',url:unsubscribe}});
   return {text,html};
 }
@@ -208,15 +202,15 @@ async function deliver(job:Job, origin:string) {
       return;
     }
 
-    const url = new URL('/w/'+workspace.slug+'/post/'+job.post_id,origin);
+    const url = new URL('/w/'+workspace.slug+(forTeam(job.event)?'/staff':'')+'/post/'+job.post_id,origin);
     const unsubscribe = new URL('/email/unsubscribe',origin);
     unsubscribe.hash = 'token='+job.unsubscribe_key;
-    const subject = job.event==='status'?'Feedback status changed':job.event==='reply'?'New reply to your comment':'Your feedback has a new update';
-    const action = person.audience!=='public' ? 'There is an update to a request you can access.' :
+    const subject = job.event==='post'?'New feedback from a customer':job.event==='assignment'?'Feedback was assigned to you':job.event==='status'?'Feedback status changed':job.event==='reply'?'New reply to your comment':'Your feedback has a new update';
+    const action = job.event==='post' ? 'A customer shared a new idea.' : job.event==='assignment' ? 'You are now the owner of this feedback.' : person.audience!=='public' ? 'There is an update to a request you can access.' :
       job.status ? 'The request moved to '+statusNames[job.status]+'.' :
       job.event==='reply' ? 'Someone replied to your comment.' : 'The team posted an update.';
     const title = person.audience==='public' ? person.title : '';
-    const content = emailContent(workspace.name,action,title,url.href,unsubscribe.href);
+    const content = emailContent(await emailBrand(db,workspace.slug),action,title,url.href,unsubscribe.href);
     let receipt: string;
     try { receipt = await sendEmail(person.email,subject,content,job.id); }
     catch (error) {
@@ -239,11 +233,18 @@ export async function drainFeedbackEmail() {
   const { origin }=mailConfig();
   const started=Date.now();
   let processed=0;
-  while (processed<20 && Date.now()-started<8000) {
+  while (processed<emailsPerMinute && Date.now()-started<8000) {
     const job=await claim();
     if(!job) break;
     await deliver(job,origin);
     processed++;
   }
   return {processed};
+}
+
+/** Whether feedback email is due now or was held back by the sending speed. */
+export async function feedbackEmailWaiting() {
+  const row=await transaction(false,db=>one<{waiting:boolean}>(db,
+    "SELECT EXISTS(SELECT 1 FROM feedback_emails WHERE state='queued' AND due_at<=now()) AS waiting"));
+  return row?.waiting===true;
 }

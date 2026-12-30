@@ -4,6 +4,14 @@ Neander Customer Feedback is a customer feedback workspace. Customers can submit
 follow and discuss them. Product staff can assign and organize ideas, merge
 duplicates, share a roadmap and publish release notes.
 
+It has two separate places:
+
+- **The public page**, `/w/<workspace>`: feedback, roadmap, changelog and posts under
+  the company's own name and logo. Anyone can read it. It shows public boards only
+  and has no team sign-in or team controls, even for a signed-in team member.
+- **The team app**: the homepage is the team's sign-in, then a dashboard and the
+  staff areas under `/w/<workspace>/staff`. It links to the public page.
+
 ## Interface foundation
 
 Neander Customer Feedback uses Neander’s shadcn foundation 1.0.0. The shared components live in
@@ -40,6 +48,24 @@ Labs with 200 fictional staff and 40 fictional customers. Sign in with
 members have no login credentials. Running the seed again preserves subsequent
 edits. Use sample data only in a disposable instance.
 
+### Email on your own computer
+
+Confirming a visitor's email needs a mail service. `node scripts/local-mailbox.mjs`
+starts a pretend one on this computer (`MAILBOX_PORT`, default 3799). It keeps
+messages in memory, shows them at `http://127.0.0.1:3799` and never sends any.
+Start the app with these values, none of which are real credentials:
+
+```sh
+NEANDER_EMAIL_FROM=echo@sender.example
+AWS_SES_CONFIGURATION_SET=local
+AWS_REGION=us-east-1
+AWS_ENDPOINT_URL=http://127.0.0.1:3799
+AWS_ACCESS_KEY_ID=local
+AWS_SECRET_ACCESS_KEY=local
+```
+
+Without a mail service the public page falls back to accounts with a password.
+
 ## Preview and publish on Neander
 
 The Compose contract provisions PostgreSQL, an SES sender and configuration set,
@@ -54,19 +80,61 @@ self-service at the homepage.
    services enabled. Use `/api/health` for liveness and `/api/ready` for database
    schema and email configuration. These probes do not establish provider access
    or inbox delivery.
-2. On the homepage, verify a work email and create a workspace in the browser.
+2. On the homepage, choose **Create a company workspace** and verify a work email.
    Neander Customer Feedback creates the initial admin. In **Boards**, create a public board and copy
    its link using **Share**. In **People**, use **Invite teammate** for staff.
-3. A customer follows the board link, verifies their email and returns to the
-   same board to submit feedback. Existing users keep their accounts, passwords,
+3. A visitor follows the board link and reads it straight away. Their first vote,
+   post, comment or follow asks for their email. Existing users keep their accounts, passwords,
    memberships and board grants after an upgrade. Neander Customer Feedback sends transactional account
    mail through the same managed sender.
+
+## Visitors on the public page
+
+- Voting, posting, commenting and following ask once for an email address. The
+  visitor opens the emailed link, and the action they started is completed.
+  Pop-ups and emails carry the company's name.
+- Links are single-use, last 30 minutes, belong to one workspace and are stored
+  as a hash. The answer never says whether an address has an account.
+- The browser remembers a visitor for 90 days. Team sessions last 7 days. The two
+  are separate: confirming an email never opens the team app, whoever owns the
+  address, and gives access to public boards only. Restricted boards need the
+  password or sign-in link of the invited account.
+- One person can add 20 posts a day and 30 comments an hour.
+- Managers and administrators can remove a comment. Its text is deleted, replies
+  stay, and the activity record says who removed it.
+- Administrators set the company name and logo under **Settings, Company**, by pressing
+  the logo itself. Without one the public page shows the company's initials.
+
+## Customers already signed in to your product
+
+An admin creates a secret under Share. Your server signs a short-lived token with it for a signed-in customer and
+sends them to the public page, which recognises them without an email. Share shows a complete example.
+
+- The secret is an Ed25519 private key. It is shown once; the database keeps only the public key, which cannot sign.
+- A token needs `aud`, `sub`, `email`, `email_verified`, `name`, `iat`, `exp` and `jti`. It works once and may live 10 minutes at most.
+- `sub`, your own user ID, decides who the customer is. An email finds an existing visitor only the first time, when
+  `email_verified` is true and no other customer of yours is linked to that visitor.
+- A token never signs in a team member, and never reaches a person of another workspace.
+- These customers take part in public boards. They receive email only after they confirm their address on the page.
+- Two secrets can overlap while you change them. Revoking one also ends every visit that began with it.
+
+## Showing the page on your website
+
+Any website can show the public pages under `/w/<workspace>` inside its own. `next.config.ts` names those pages and
+refuses framing for everything else, such as the team app and sign-in.
+
+Share also gives code for a page where visitors can vote, post and comment inside your website. It lives under
+`/embed/<workspace>`, and `proxy.ts` tells browsers to show it only on the websites an admin added there.
+
+Browsers may block cookies there, so the embedded page neither reads nor sets one. It keeps its own visit for as long as
+the tab is open, for one day at most, and sends it in the `X-Echo-Embed` header. Visitors confirm their email with an
+8-digit code instead of a link. Customers you already know arrive with the same token as on the public page.
 
 ## Feedback workflow
 
 - The portal lists readable boards and allows searching, filters, pagination,
   votes, follows, comments, and uploads. Attachments support PNG, JPEG, PDF or
-  UTF-8 text up to 2 MiB, with up to eight attachments per post.
+  UTF-8 text up to 2 MB, with up to eight attachments per post.
 - Contributors can read staff boards and post internal notes. Managers and
   administrators can triage, archive, merge and publish releases. Administrators
   manage boards, categories, individual grants and team access.
@@ -76,7 +144,9 @@ self-service at the homepage.
   preserves feedback and removes it from public surfaces.
 - The roadmap shows permitted ideas in four status columns. Release drafts
   stay in the staff workspace until publication. The public changelog includes
-  public linked feedback and removes an entry when it is unpublished.
+  public linked feedback and removes an entry when it is unpublished. Managers
+  and administrators can delete a draft or an unpublished release. A published
+  one must be unpublished first. Linked feedback is kept.
 - In-app follows and assignments stay available alongside customer email.
   Public staff announcements email the verified customer author and voters.
   A public reply emails its parent comment author when eligible. When staff
@@ -84,6 +154,13 @@ self-service at the homepage.
   verified voters. Customers can save their preference under **Notifications**
   or confirm an opt-out from the message. Restricted board details, internal notes
   and comment text stay inside Neander Customer Feedback.
+
+### Votes the team adds
+
+From a post, a team member adds a vote for a customer by email, with an optional note. It counts once per person, is
+recorded in Activity and can be removed by the person who added it or by a manager. The customer hears nothing, now or
+later, unless the team member chooses to email them. When the customer votes or takes the vote back themselves, it is
+theirs from then on. The list of voters, and its CSV file for managers, is only in the team app.
 
 ## Feedback email operation
 

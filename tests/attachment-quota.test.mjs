@@ -26,7 +26,7 @@ test('concurrent attachment uploads respect workspace and uploader byte limits',
   db.function('octet_length',value=>typeof value==='number'?value:value.byteLength);
   db.exec(`
     CREATE TABLE workspaces(id TEXT PRIMARY KEY, slug TEXT, name TEXT);
-    CREATE TABLE boards(id TEXT PRIMARY KEY, workspace_id TEXT, audience TEXT);
+    CREATE TABLE boards(id TEXT PRIMARY KEY, workspace_id TEXT, audience TEXT, archived DEFAULT 0);
     CREATE TABLE board_grants(board_id TEXT, account_id TEXT);
     CREATE TABLE posts(id TEXT PRIMARY KEY, workspace_id TEXT, board_id TEXT, author_id TEXT,
       category_id TEXT, archived INTEGER, merged_into TEXT, version INTEGER, status TEXT, owner_id TEXT);
@@ -71,7 +71,7 @@ test('concurrent attachment uploads respect workspace and uploader byte limits',
 
   function workspace(slug) {
     db.prepare('INSERT INTO workspaces VALUES (?,?,?)').run(slug,slug,slug);
-    db.prepare("INSERT INTO boards VALUES (?,?,'public')").run(slug,slug);
+    db.prepare("INSERT INTO boards(id,workspace_id,audience) VALUES (?,?,'public')").run(slug,slug);
     return (archived=0)=>{
       const id=randomUUID();
       db.prepare("INSERT INTO posts VALUES (?,?,?,?,NULL,?,NULL,1,'open',NULL)").run(id,slug,slug,viewer.id,archived);

@@ -35,10 +35,11 @@ export async function checkPreviewEmail(origin,mailbox,fixture,check,sql){
   const {body:board}=await api(base+'/boards',{name:'Requests',slug:'requests',description:'',audience:'public'},admin);
   await api('/api/onboarding/customer',{email:customer,workspace,board:'requests'},null,202);
   const voter=await confirm(customer,{name:'Preview Customer'});
-  const {body:post}=await api(base+'/posts',{
+  await api(base+'/email-preference',{enabled:false},admin);
+  const {body:post}=await api('/api/portal/'+workspace+'/posts',{
     board:board.id,title:'Preview feedback email',body:'Fictional feedback through the normal preview app.',category:null,key:randomUUID(),
   },voter);
-  // Seed a full budget with one due job before any request has started a drain.
+  // Seed many jobs, one of them due, before any request has started a drain.
   sql(`
     INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,status,
       preference_revision,customer_reply,due_at)
@@ -50,25 +51,20 @@ export async function checkPreviewEmail(origin,mailbox,fixture,check,sql){
     CROSS JOIN generate_series(1,30) AS jobs(n)
     WHERE p.id='${post.id}'
   `);
-  const {body:beforeCap}=await api(base+'/email-delivery',undefined,admin);
-  assert.deepEqual(beforeCap.counts,[{state:'queued',count:30}]);
-  const {body:capped}=await api(base+'/posts/'+post.id+'/comments',{
+  const counts=async()=>Object.fromEntries((await api(base+'/email-delivery',undefined,admin)).body.counts.map(row=>[row.state,row.count]));
+  assert.deepEqual(await counts(),{queued:30});
+  const {body:update}=await api(base+'/posts/'+post.id+'/comments',{
     body:'The team is reviewing this feedback.',parent:null,internal:false,key:randomUUID(),
   },admin);
-  assert.ok(capped.id);
-  assert.deepEqual(capped,{id:capped.id,emailQueued:0});
-  for(let i=0;i<25;i++){
-    const {body:progress}=await api(base+'/email-delivery',undefined,admin);
-    if(progress.counts.some(row=>row.state==='accepted')){
-      assert.deepEqual(Object.fromEntries(progress.counts.map(row=>[row.state,row.count])),{accepted:1,queued:29});
-      break;
-    }
-    if(i===24) throw new Error('A capped preview update did not drain the due feedback email.');
+  assert.deepEqual(update,{id:update.id,emailQueued:1});
+  for(let i=0;(await counts()).accepted!==2;i++){
+    if(i===24) throw new Error('A preview update did not send the due feedback email.');
     await setTimeout(200);
   }
-  check('capped preview updates advance due feedback email without admitting more jobs');
+  assert.deepEqual(await counts(),{accepted:2,queued:29});
+  check('preview updates send due feedback email however much is waiting');
   const previousMail=new Set((await messages()).map(row=>row.ID));
-  sql(`DELETE FROM feedback_emails WHERE post_id='${post.id}' AND event_key LIKE 'preview-budget-%'`);
+  sql(`DELETE FROM feedback_emails WHERE post_id='${post.id}'`);
   const {body:outcome}=await api(base+'/posts/'+post.id+'/triage',{
     version:1,status:'complete',priority:'normal',category:null,owner:null,tags:[],notifyCustomers:true,
   },admin);

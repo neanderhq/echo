@@ -8,6 +8,23 @@ import { setTimeout } from 'node:timers/promises';
 import { checkCandidateReviewLocally } from './check-candidate-review.mjs';
 import { checkFeedback, demoPassword } from './check-feedback.mjs';
 import { checkBrowser } from './check-browser.mjs';
+import { checkCustomerSignin } from './check-customer-signin.mjs';
+import { checkEmbed } from './check-embed.mjs';
+import { checkAccount } from './check-account.mjs';
+import { checkAlerts } from './check-alerts.mjs';
+import { checkCompany } from './check-company.mjs';
+import { checkBoards } from './check-boards.mjs';
+import { checkDrawer } from './check-drawer.mjs';
+import { checkTitles } from './check-titles.mjs';
+import { checkInbox } from './check-inbox.mjs';
+import { checkRemoval } from './check-removal.mjs';
+import { checkLayers } from './check-layers.mjs';
+import { checkUserMenu } from './check-user-menu.mjs';
+import { checkPicture } from './check-picture.mjs';
+import { checkVoterList } from './check-voter-list.mjs';
+import { checkVoters } from './check-voters.mjs';
+import { checkPortal } from './check-portal.mjs';
+import { checkVisitor } from './check-visitor.mjs';
 import { checkPreviewEmail } from './check-preview-email.mjs';
 import { checkEmail } from './check-email.mjs';
 import { checkLegacyReplyBudget, checkReplyBudget, prepareLegacyReplyBudget } from './check-reply-budget.mjs';
@@ -89,7 +106,7 @@ try {
   assert.deepEqual(await health.json(),{status:'ok'});
   assert.equal((await fetch(origin+'/api/missing')).status,404);
   const homepage=await fetch(origin+'/');
-  assert.equal(new URL(homepage.url).pathname,'/w/lumen');
+  assert.equal(new URL(homepage.url).pathname,'/');
   assert((await homepage.text()).includes('/_next/static/'));
   const fixture=await checkFeedback(origin,check,statement=>
     docker('exec',db,'psql','-v','ON_ERROR_STOP=1','-U','echo','-d','echo','-Atc',statement));
@@ -237,7 +254,34 @@ SchedulerClient.prototype.send = function (command, ...options) {
     ...credentialsFor(previewDb),'--env','ECHO_APP_ORIGIN='+previewOrigin,...previewEnv,image);
   await waitReady(previewOrigin);
   await checkPreviewEmail(previewOrigin,'http://'+mailboxHost,awsFixture,check,statement=>databaseSql(previewDb,statement));
+  docker('run','--rm','--network',network,...credentialsFor(previewDb),'--env','ECHO_DEMO_PASSWORD='+demoPassword,
+    '--entrypoint','node',image,'scripts/seed.mjs','--demo');
+  const latestMail=async address=>{
+    const inbox='http://'+mailboxHost+'/api/v1/';
+    const {messages}=await (await fetch(inbox+'messages?limit=200',{signal:AbortSignal.timeout(3000)})).json();
+    const row=messages.find(message=>message.To.some(to=>to.Address===address));
+    if(!row)return undefined;
+    const message=await (await fetch(inbox+'message/'+row.ID,{signal:AbortSignal.timeout(3000)})).json();
+    return {subject:message.Subject,text:message.Text,html:message.HTML};
+  };
+  await checkVisitor(previewOrigin,latestMail,statement=>databaseSql(previewDb,statement),check);
+  await checkEmbed(previewOrigin,latestMail,statement=>databaseSql(previewDb,statement),check);
+  await checkAccount(previewOrigin,statement=>databaseSql(previewDb,statement),check);
+  await checkInbox(previewOrigin,statement=>databaseSql(previewDb,statement),check);
+  await checkBoards(previewOrigin,statement=>databaseSql(previewDb,statement),check);
+  await checkDrawer(previewOrigin,check);
+  await checkTitles(previewOrigin,check);
+  await checkRemoval(previewOrigin,statement=>databaseSql(previewDb,statement),check);
+  await checkCompany(previewOrigin,latestMail,check);
+  await checkAlerts(previewOrigin,latestMail,statement=>databaseSql(previewDb,statement),check);
+  await checkLayers(previewOrigin,check);
+  await checkUserMenu(previewOrigin,check);
+  await checkPicture(previewOrigin,check);
+  await checkVoterList(previewOrigin,statement=>databaseSql(previewDb,statement),check);
+  await checkVoters(previewOrigin,latestMail,statement=>databaseSql(previewDb,statement),check);
+  await checkCustomerSignin(previewOrigin,statement=>databaseSql(previewDb,statement),check);
 
+  await checkPortal(origin,check);
   await checkCandidateReviewLocally(origin);
   check('candidate evidence and ranking through the staff browser, with role and workspace boundaries');
 

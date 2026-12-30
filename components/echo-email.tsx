@@ -1,22 +1,40 @@
 'use client';
 
-import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { Mail } from 'lucide-react';
 import { Button } from './ui/button';
-import { Card } from './ui/card';
 import { Label } from './ui/label';
 import { Switch } from './ui/switch';
-import { Loading, NoticeBox, send, useAction, useData } from './echo-ui';
-import { SetupFrame } from './echo-onboarding';
+import { AuthMessage } from './auth';
+import { AuthPage } from './page-title';
+import { SettingRow, SettingRows } from './setting-row';
+import { authTagline, Loading, NoticeBox, send, useAction, useData } from './echo-ui';
 
 type Preference = { enabled:boolean; verified:boolean; available:boolean };
 
 export function FeedbackEmailPreference({base}:{base:string}) {
   const state=useData<Preference>(base+'/email-preference');
-  if (state?.error) return <NoticeBox error={state.error}/>;
+  if (state?.error) return <NoticeBox error={state.error} retry={state.retry}/>;
   if (!state?.data) return <Loading/>;
   return <PreferenceForm base={base} initial={state.data}/>;
+}
+
+/** Alerts for a team member, saved as soon as the switch moves. */
+export function TeamEmailAlerts({base,manages}:{base:string;manages:boolean}) {
+  const state=useData<Preference>(base+'/email-preference');
+  const [enabled,setEnabled]=useState<boolean>();
+  const action=useAction();
+  const on=enabled??state?.data?.enabled??false;
+  return <SettingRows>
+    <SettingRow id="email-alerts" control="switch" label="Email alerts" error={action.error||undefined} status={action.message} help={(manages?'New posts from customers, and feedback assigned to you.':'Feedback assigned to you.')+' The bell always shows them.'}>
+      <Switch id="email-alerts" aria-describedby="email-alerts-help" checked={on} disabled={!state?.data||action.pending} onCheckedChange={async next=>{
+        setEnabled(next);
+        if(!await action.run(()=>send(base+'/email-preference',{enabled:next}),next?'Email alerts are on.':'Email alerts are off.'))setEnabled(!next);
+      }}/></SettingRow>
+    {(state?.error||state?.data&&(!state.data.verified||!state.data.available))&&<div className="panel-note">
+      <NoticeBox error={state?.error} retry={state?.retry}/>
+      {state?.data&&!state.data.verified&&<p>Your email address is not confirmed yet, so no alerts are sent. Reset your password by email to confirm it.</p>}
+      {state?.data&&!state.data.available&&<p>Email is not set up for this workspace, so no alerts are sent.</p>}</div>}
+  </SettingRows>;
 }
 
 function PreferenceForm({base,initial}:{base:string;initial:Preference}) {
@@ -53,7 +71,7 @@ export function FeedbackEmailDelivery({base}:{base:string}) {
   const [revision,setRevision]=useState(0);
   const state=useData<Delivery>(base+'/email-delivery',revision);
   const action=useAction();
-  if(state?.error) return <NoticeBox error={state.error}/>;
+  if(state?.error) return <NoticeBox error={state.error} retry={state.retry}/>;
   if(!state?.data) return <Loading/>;
   const {counts,scheduled,preview}=state.data;
   const hasFailed=counts.some(item=>item.state==='failed'&&item.count>0);
@@ -99,22 +117,16 @@ export function UnsubscribeFeedback() {
       window.removeEventListener('hashchange',readLink);
     };
   },[]);
-  return <SetupFrame><Card className="setup-card setup-complete">
-    <div className="setting-icon"><Mail size={21}/></div>
-    <h1 className="text-2xl font-semibold tracking-tight">{result?.changed?'You’re unsubscribed':'Unsubscribe from feedback emails'}</h1>
-    {result ? <>
-      <p role="status">{result.changed?'Feedback emails are off for this workspace. Sign-in emails and in-app notices still work.':'This link has already been used or your email settings have changed.'}</p>
-      <Button asChild variant="outline"><Link href="/">Back to Neander Customer Feedback</Link></Button>
-    </> : ready && !token ? <>
-      <NoticeBox error="Open the unsubscribe link from a feedback email."/>
-      <Button asChild variant="outline"><Link href="/">Back to Neander Customer Feedback</Link></Button>
-    </> : <>
-      <p>Turn off feedback emails for the workspace that sent this message. You can turn them back on in Notifications.</p>
-      <NoticeBox error={action.error}/>
-      <Button disabled={!token||action.pending} onClick={async()=>{
+  const title=result?.changed?'You’re unsubscribed':'Unsubscribe from feedback emails';
+  const description=result?.changed?'Feedback emails are off. Sign-in emails and in-app notices still work.':
+    result?'This link has already been used or your email settings have changed.':
+    'Stop emails about replies and status updates. You can turn them back on in Notifications, or in Your account if you are on the team.';
+  return <AuthPage title={title} description={description} footer={authTagline}>
+    {result?null:ready&&!token?<AuthMessage>Open the unsubscribe link from a feedback email.</AuthMessage>:<>
+      {action.error&&<AuthMessage>{action.error}</AuthMessage>}
+      <button type="button" data-action="primary" disabled={!token||action.pending} onClick={async()=>{
         const value=await action.run(()=>send<{changed:boolean}>('/api/email/unsubscribe',{token}));
         if(value)setResult(value);
-      }}>Unsubscribe</Button>
-    </>}
-  </Card></SetupFrame>;
+      }}>Unsubscribe</button></>}
+  </AuthPage>;
 }

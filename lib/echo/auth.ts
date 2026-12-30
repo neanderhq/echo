@@ -7,7 +7,15 @@ import type { Viewer } from './model';
 import { mailEnabled } from './mail';
 
 export const cookieName = 'echo_session';
-const sessionSeconds = 7 * 24 * 60 * 60;
+// The public page has its own cookie, so it can neither use nor replace a team session.
+export const portalCookie = 'echo_visitor';
+// Inside another website the browser may block cookies. There the page itself holds the visit and sends it in this header.
+export const embedVisit = 'x-echo-embed';
+type Surface = typeof cookieName | typeof portalCookie | typeof embedVisit;
+/** The header decides alone: an embedded page never uses, changes or ends the visit in the cookie. */
+export const portalSurface = (req: Request): Surface => req.headers.has(embedVisit) ? embedVisit : portalCookie;
+// Visitors are remembered for longer than the team, whose sessions open the workspace.
+const sessionDays: Record<Surface, number> = { [cookieName]: 7, [portalCookie]: 90, [embedVisit]: 1 };
 export const emailAddress = z.email().max(254).transform(email => email.toLowerCase());
 const login = z.object({ email: emailAddress, password: z.string().min(1).max(128) }).strict();
 const signup = z.object({ email: emailAddress, name: word('Name', 80), password: z.string().min(12, 'Use at least 12 characters.').max(128) }).strict();
@@ -33,7 +41,7 @@ export function mailboxAddress(workspaceId: string, key: string) {
   return key.startsWith('legacy:') ? key.slice('legacy:'.length) : key;
 }
 
-export async function uniquePasswordAccount(db: PoolClient, workspaceId: string, email: string, password: string, includePending=false) {
+export async function uniquePasswordAccount(db: PoolClient, workspaceId: string, email: string, password: string, includePending=false, verify=verifyPassword) {
   const {rows:candidates} = await db.query<Viewer & {password_hash:string|null;active:boolean;pending_signin:boolean}>(`
     SELECT a.id,a.name,a.password_hash,m.role,m.active,m.pending_signin
     FROM accounts a JOIN memberships m ON m.account_id=a.id
@@ -41,10 +49,10 @@ export async function uniquePasswordAccount(db: PoolClient, workspaceId: string,
       AND (m.active OR a.email IN ($3,$4) OR ($5 AND m.pending_signin AND a.email=$1 AND a.email_verified_at IS NOT NULL))
     ORDER BY a.id FOR UPDATE OF a
   `,[email,workspaceId,demoAccountKey(workspaceId,email),legacyAccountKey(email),includePending]);
-  if (!candidates.length) await verifyPassword(password,undefined);
+  if (!candidates.length) await verify(password,undefined);
   const matches:typeof candidates=[];
   for (const candidate of candidates) {
-    if (await verifyPassword(password,candidate.password_hash)) matches.push(candidate);
+    if (await verify(password,candidate.password_hash)) matches.push(candidate);
   }
   // An unproven membership cannot block an existing login. To activate it,
   // the password must match no other candidate, including suspended legacy accounts.
@@ -56,10 +64,15 @@ export async function uniquePasswordAccount(db: PoolClient, workspaceId: string,
   }
 }
 
-export function sessionToken(req: Request) {
-  const token = req.headers.get('cookie')?.split(';').map(cookie => cookie.trim()).find(x => x.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
-  return token && /^[\w-]{43}$/.test(token) ? digest(token) : null;
+export function sessionToken(req: Request, name: Surface = cookieName) {
+  if (name === embedVisit) return hashedToken(req.headers.get(embedVisit) ?? undefined, name);
+  const token = req.headers.get('cookie')?.split(';').map(cookie => cookie.trim()).find(x => x.startsWith(name + '='))?.slice(name.length + 1);
+  return hashedToken(token, name);
 }
+// Each kind of token hashes differently, so one never works in place of another.
+const tokenKind: Record<Surface, string> = { [cookieName]: '', [portalCookie]: 'portal:', [embedVisit]: 'embed:' };
+const sessionHash = (token: string, name: Surface) => digest(tokenKind[name] + token);
+export const hashedToken = (token?: string, name: Surface = cookieName) => token && /^[\w-]{43}$/.test(token) ? sessionHash(token, name) : null;
 
 export async function revokeWorkspaceSignIn(db: PoolClient, workspaceId: string, accountId: string, email: string) {
   await db.query('DELETE FROM sessions WHERE workspace_id=$1 AND account_id=$2', [workspaceId,accountId]);
@@ -68,49 +81,62 @@ export async function revokeWorkspaceSignIn(db: PoolClient, workspaceId: string,
 }
 
 export async function context(db: PoolClient, workspace: string, req: Request, write: boolean): Promise<Context> {
+  return sessionContext(db, workspace, req, write, cookieName);
+}
+/** The public page. Everyone is a customer here, whatever their role in the team is. */
+export async function portalContext(db: PoolClient, workspace: string, req: Request, write: boolean): Promise<Context> {
+  const ctx = await sessionContext(db, workspace, req, write, portalSurface(req));
+  // Someone who only confirmed an email takes part in public boards. Invited boards need a full sign-in.
+  return { ...ctx, viewer: ctx.viewer && { ...ctx.viewer, role: 'customer' }, access: ctx.viewer && !ctx.emailOnly ? 'granted' : 'public' };
+}
+async function sessionContext(db: PoolClient, workspace: string, req: Request, write: boolean, surface: Surface): Promise<Context> {
   const row = await one<Context['workspace']>(db, 'SELECT id,slug,name FROM workspaces WHERE slug=$1' + (write ? ' FOR UPDATE' : ''), [workspace]);
   if (!row) throw absent();
-  const token = sessionToken(req);
-  const viewer = token ? await one<Viewer>(db, `
-    SELECT a.id,a.name,m.role FROM sessions s JOIN memberships m USING(workspace_id,account_id)
+  const token = sessionToken(req, surface);
+  const viewer = token ? await one<Viewer & { email_only: boolean }>(db, `
+    SELECT a.id,a.name,m.role,s.email_only FROM sessions s JOIN memberships m USING(workspace_id,account_id)
     JOIN accounts a ON a.id=s.account_id
     WHERE s.workspace_id=$1 AND s.token_hash=$2 AND s.expires_at>now() AND m.active
   `, [row.id, token]) : null;
-  return { db, workspace: row, viewer: viewer ?? null };
+  if (!viewer || (viewer.email_only && surface === cookieName)) return { db, workspace: row, viewer: null };
+  const { email_only: emailOnly, ...person } = viewer;
+  return { db, workspace: row, viewer: person, emailOnly };
 }
 export async function protectedWriteContext(
   db: PoolClient, workspace: string, req: Request,
-  { authorize = requireUser, changesFeedbackEligibility = false }: {
+  { authorize = requireUser, changesFeedbackEligibility = false, load = context }: {
+    load?: typeof context;
     authorize?: (ctx: Context) => unknown;
     changesFeedbackEligibility?: boolean;
   } = {},
 ): Promise<Context> {
-  const initial = await context(db, workspace, req, false);
+  const initial = await load(db, workspace, req, false);
   authorize(initial);
   if (changesFeedbackEligibility) await requireFeedbackDeliveryLock(db, initial.workspace.id);
   // Session and membership can change while this transaction waits for the workspace lock.
-  const locked = await context(db, workspace, req, true);
+  const locked = await load(db, workspace, req, true);
   authorize(locked);
   return locked;
 }
 
-function cookie(req: Request, token: string, seconds: number) {
+function cookie(req: Request, token: string, seconds: number, surface: Surface) {
   const scheme = new URL(process.env.ECHO_APP_ORIGIN || req.url).protocol;
-  return `${cookieName}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Lax${scheme === 'https:' ? '; Secure' : ''}`;
+  return `${surface}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Lax${scheme === 'https:' ? '; Secure' : ''}`;
 }
 export function sameOrigin(req: Request) {
   const canonical = new URL(process.env.ECHO_APP_ORIGIN || req.url).origin;
   if (req.headers.get('origin') !== canonical) throw new Problem(403, 'Open this workspace directly and retry.');
 }
-function reply(req: Request, token: string, viewer: Viewer | null, extra = {}) {
-  return Response.json({ viewer, ...extra }, { headers: { 'Set-Cookie': cookie(req, token, viewer ? sessionSeconds : 0), 'Cache-Control': 'no-store' } });
+function reply(req: Request, token: string, viewer: Viewer | null, extra = {}, surface: Surface = cookieName) {
+  if (surface === embedVisit) return Response.json({ viewer, ...extra, visit: token || null }, { headers: { 'Cache-Control': 'no-store' } });
+  return Response.json({ viewer, ...extra }, { headers: { 'Set-Cookie': cookie(req, token, viewer ? sessionDays[surface] * 24 * 60 * 60 : 0, surface), 'Cache-Control': 'no-store' } });
 }
-export async function authenticate(ctx: Context, req: Request, operation: string, data: unknown) {
+export async function authenticate(ctx: Context, req: Request, operation: string, data: unknown, surface: Surface = cookieName) {
   const { db, workspace } = ctx;
-  const previous = sessionToken(req);
+  const previous = sessionToken(req, surface);
   if (operation === 'logout') {
     if (previous) await db.query('DELETE FROM sessions WHERE token_hash=$1', [previous]);
-    return reply(req, '', null);
+    return reply(req, '', null, {}, surface);
   }
   let viewer: Viewer;
   if (operation === 'login') {
@@ -125,23 +151,20 @@ export async function authenticate(ctx: Context, req: Request, operation: string
     if (attempt && attempt.attempts > 8) return Response.json({ error: 'Sign-in is temporarily limited. Try again in 15 minutes.' }, { status: 429 });
     const account=await uniquePasswordAccount(db,workspace.id,input.email,input.password,true);
     if (!account) {
-      return Response.json({ error: 'The email or password did not match an active account.' }, { status: 401 });
+      return Response.json({ error: 'The email or password did not match an active account. Check both and try again.' }, { status: 401 });
     }
-    if (account.pending_signin) {
-      await db.query('UPDATE memberships SET active=true,pending_signin=false,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
-        [workspace.id,account.id]);
-    }
+    if (account.pending_signin) await activateMembership(db, workspace.id, account.id);
     if (account.sharedPasswordBudget) {
       // Refund this success without clearing earlier failures for the shared mailbox.
       await db.query('UPDATE login_attempts SET attempts=greatest(attempts-1,0) WHERE workspace_id=$1 AND key=$2',[workspace.id,key]);
     } else {
       await db.query('DELETE FROM login_attempts WHERE workspace_id=$1 AND key=$2',[workspace.id,key]);
     }
-    viewer = { id: account.id, name: account.name, role: account.role };
+    viewer = { id: account.id, name: account.name, role: surface === portalCookie ? 'customer' : account.role };
   } else if (operation === 'signup') {
     if (mailEnabled()) throw new Problem(403, 'Verify your email to create a Neander Customer Feedback account.');
     const input = validate(signup, data);
-    const eligible = await one(db, "SELECT 1 FROM boards WHERE workspace_id=$1 AND audience='public'", [workspace.id]);
+    const eligible = await one(db, "SELECT 1 FROM boards WHERE workspace_id=$1 AND audience='public' AND NOT archived", [workspace.id]);
     if (!eligible) throw new Problem(403, 'This workspace is not accepting public registrations.');
     const existing = await one(db, `
       SELECT 1 FROM accounts a JOIN memberships m ON m.account_id=a.id
@@ -158,14 +181,20 @@ export async function authenticate(ctx: Context, req: Request, operation: string
   } else {
     throw absent();
   }
-  return startSession(db, workspace.id, req, viewer);
+  return startSession(db, workspace.id, req, viewer, {}, surface);
 }
 
-export async function startSession(db: PoolClient, workspaceId: string, req: Request, viewer: Viewer, extra = {}) {
-  const previous = sessionToken(req);
+export function activateMembership(db: PoolClient, workspaceId: string, accountId: string) {
+  return db.query('UPDATE memberships SET active=true,pending_signin=false,version=version+1 WHERE workspace_id=$1 AND account_id=$2',
+    [workspaceId,accountId]);
+}
+
+export async function startSession(db: PoolClient, workspaceId: string, req: Request, viewer: Viewer, extra = {}, surface: Surface = cookieName, emailOnly = false, signinKey: string | null = null) {
+  const previous = sessionToken(req, surface);
   if (previous) await db.query('DELETE FROM sessions WHERE token_hash=$1', [previous]);
   await db.query('DELETE FROM sessions WHERE expires_at<=now()');
   const token = randomBytes(32).toString('base64url');
-  await db.query("INSERT INTO sessions VALUES ($1,$2,$3,now()+interval '7 days')", [digest(token),workspaceId,viewer.id]);
-  return reply(req, token, viewer, extra);
+  await db.query(`INSERT INTO sessions(token_hash,workspace_id,account_id,expires_at,email_only,signin_key_id)
+    VALUES ($1,$2,$3,now()+$4::int*interval '1 day',$5,$6)`, [sessionHash(token, surface),workspaceId,viewer.id,sessionDays[surface],emailOnly,signinKey]);
+  return reply(req, token, viewer, extra, surface);
 }

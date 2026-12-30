@@ -32,7 +32,7 @@ function fixture({ wrongInbox = false, foreignMessage = false, queued = 1 } = {}
       return response({ sent: true }, 202);
     }
     if (path === '/api/onboarding/customer') {
-      state.customerMessages.push(message('customer-mail', 'Verify your email to join a Neander Customer Feedback portal',
+      state.customerMessages.push(message('customer-mail', 'Confirm your email for Fictional Echo certification feedback',
         config.inbox, config.origin + '/join#token=' + 'v'.repeat(43)));
       return response({ sent: true }, 202);
     }
@@ -40,19 +40,20 @@ function fixture({ wrongInbox = false, foreignMessage = false, queued = 1 } = {}
       const role = body.token.startsWith('c') ? 'admin' : 'customer';
       if (role === 'admin') state.workspace = body.slug;
       state.secrets.push(body.password, body.token);
-      return response({ viewer: { role } }, 200, { 'Set-Cookie': `echo_session=${role}; HttpOnly; Secure` });
+      return response({ viewer: { role } }, 200, { 'Set-Cookie': `${role === 'customer' ? 'echo_visitor' : 'echo_session'}=${role}; HttpOnly; Secure` });
     }
-    const base = '/api/echo/' + state.workspace;
+    // Customers must use the public page's routes, and the team its own.
+    const base = (cookie?.startsWith('echo_visitor=') ? '/api/portal/' : '/api/echo/') + state.workspace;
+    assert(path.startsWith(base), path);
     if (path === base) return response({ viewer: { role: cookie?.endsWith('admin') ? 'admin' : 'customer' } });
     if (path === base + '/boards') return response({ id: 'board-fixture' });
     if (path === base + '/posts') {
-      assert.equal(cookie, 'echo_session=customer');
+      assert.equal(cookie, 'echo_visitor=customer');
       state.title = body.title;
       state.status = 'open';
       return response({ id: 'post-fixture' });
     }
     if (path === base + '/posts/post-fixture') {
-      if (url.searchParams.has('staff')) return response({ error: 'Staff access is required.' }, 403);
       return response({ post: { title: state.title, status: state.status } });
     }
     if (path.endsWith('/vote')) return response({ active: true });
@@ -60,7 +61,7 @@ function fixture({ wrongInbox = false, foreignMessage = false, queued = 1 } = {}
       assert.equal(options.method, 'GET');
       assert.equal(state.status, 'open', 'Preview runs before the transition');
       return cookie === 'echo_session=admin' ? response({ eligibleRecipients: 1 }) :
-        response({ error: 'Your role does not allow this action.' }, 403);
+        response({ error: 'This item is unavailable or you do not have access.' }, 404);
     }
     if (path.endsWith('/triage')) {
       assert.equal(cookie, 'echo_session=admin');

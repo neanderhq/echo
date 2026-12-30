@@ -35,14 +35,14 @@ test('logout expires the cookie and revokes the session across workspace scopes'
     CREATE TABLE workspaces (id TEXT PRIMARY KEY, slug TEXT, name TEXT);
     CREATE TABLE accounts (id TEXT PRIMARY KEY, name TEXT);
     CREATE TABLE memberships (workspace_id TEXT, account_id TEXT, role TEXT, active INTEGER);
-    CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, workspace_id TEXT, account_id TEXT, expires_at INTEGER);
+    CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, workspace_id TEXT, account_id TEXT, expires_at INTEGER, email_only INTEGER DEFAULT 0);
     INSERT INTO workspaces VALUES ('a', 'alpha', 'Alpha'), ('b', 'beta', 'Beta');
     INSERT INTO accounts VALUES ('member', 'Member');
     INSERT INTO memberships VALUES ('a', 'member', 'customer', 1), ('b', 'member', 'customer', 1);
   `);
   const token = randomBytes(32).toString('base64url');
   const otherToken = randomBytes(32).toString('base64url');
-  const insertSession = database.prepare("INSERT INTO sessions VALUES (?, 'a', 'member', 1)");
+  const insertSession = database.prepare("INSERT INTO sessions VALUES (?, 'a', 'member', 1, 0)");
   insertSession.run(digest(token));
   insertSession.run(digest(otherToken));
   const db = {

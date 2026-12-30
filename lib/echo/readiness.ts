@@ -24,6 +24,11 @@ export async function dependenciesReady() {
               SELECT 1 FROM pg_constraint
               WHERE conrelid=to_regclass('onboarding_links') AND conname='onboarding_links_kind_with_sign_in'
             )
+            AND (
+              SELECT count(*)=4 FROM pg_attribute WHERE NOT attisdropped AND (attrelid,attname) IN (
+                (to_regclass('onboarding_links'),'visitor_action'),(to_regclass('sessions'),'email_only'),
+                (to_regclass('comments'),'removed_at'),(to_regclass('workspaces'),'logo'))
+            )
       `));
     return Boolean(configured);
   } catch {

@@ -4,10 +4,10 @@ import { randomUUID } from 'node:crypto';
 export const demoPassword = 'echo-fixture-password-only';
 const password = demoPassword;
 
-export function client(origin, workspace='lumen') {
+export function client(origin, workspace='lumen', surface='echo') {
   let cookie = '';
   const request = async (path='', { method='GET', value, status=200, cookieOverride, originOverride }={}) => {
-    const response=await fetch(origin+'/api/echo/'+workspace+(path?'/'+path:''),{
+    const response=await fetch(origin+'/api/'+surface+'/'+workspace+(path?'/'+path:''),{
       method,headers:{'Content-Type':'application/json',Origin:originOverride??origin,Cookie:cookieOverride??cookie},
       body:value===undefined?undefined:JSON.stringify(value),
     });
@@ -305,13 +305,38 @@ export async function checkFeedback(origin, onCase, sql) {
   await m.post('releases/'+entry.id+'/publication',{version:published.version,published:false});
   await anon.get('releases/'+entry.id,404);
   assert.equal((await m.get('releases/'+entry.id+'?staff=1')).title,notes.title);
+  // Deleting: only what customers cannot see, only by those who edit releases, and never over a newer change.
+  const drop=(who,release,version,status)=>who.post('releases/'+release+'/delete',{version},status);
+  const withdrawn=await m.get('releases/'+entry.id+'?staff=1');
+  await drop(c,entry.id,withdrawn.version,403);
+  await drop(anon,entry.id,withdrawn.version,401);
+  await m.post('releases/'+entry.id+'/delete',{},400);
+  await drop(m,entry.id,withdrawn.version-1,409);
+  await m.post('releases/'+entry.id+'/publication',{version:withdrawn.version,published:true});
+  const live=await m.get('releases/'+entry.id+'?staff=1');
+  await drop(m,entry.id,withdrawn.version,409);
+  await drop(m,entry.id,live.version,409);
+  assert.equal((await anon.get('releases/'+entry.id)).title,notes.title);
+  await m.post('releases/'+entry.id+'/publication',{version:live.version,published:false});
+  const gone=await m.get('releases/'+entry.id+'?staff=1');
+  await drop(m,entry.id,gone.version);
+  await m.get('releases/'+entry.id+'?staff=1',404);
+  await drop(m,entry.id,gone.version,404);
+  await m.post('releases/'+entry.id,{...notes,version:gone.version},404);
+  assert.equal((await m.get('posts/'+id)).post.id,id);
+  const written=(await m.get('activity')).activity.filter(row=>row.subject_id===entry.id&&row.action.startsWith('Deleted'));
+  assert.deepEqual(written.map(row=>row.action),[`Deleted the release “${notes.title}”`]);
+  const unseen=await m.post('releases',notes);
+  await drop(m,unseen.id,(await m.get('releases/'+unseen.id+'?staff=1')).version);
+  await m.get('releases/'+unseen.id+'?staff=1',404);
   done('changelog');
 
   const follower=await c.get('notices');
   assert.equal(follower.filter(n=>n.post_id===id&&n.event==='comment').length,1);
   assert.equal(follower.filter(n=>n.post_id===id&&n.event==='status').length,5);
   assert.equal((await m.get('notices')).filter(n=>n.post_id===id&&n.event==='assignment').length,1);
-  assert(!(await a.get('notices')).some(n=>n.post_id===id));
+  // Someone who takes no part hears only that the post arrived.
+  assert.deepEqual((await a.get('notices')).filter(n=>n.post_id===id).map(n=>n.event),['post']);
   const notice=follower.find(n=>n.post_id===id);
   await c.post('notices/'+notice.id,{});
   assert((await c.get('notices')).find(n=>n.id===notice.id).read_at);
@@ -428,6 +453,9 @@ export async function checkFeedback(origin, onCase, sql) {
   const old=await m.get('');
   await change(a,maya.id,{version:query.members[0].version,active:true,role:'contributor'});
   assert.equal((await m.get('')).viewer.role,'contributor');
+  const kept=await a.post('releases',{...notes,posts:[]});
+  await drop(m,kept.id,1,403);
+  assert.equal((await a.get('releases/'+kept.id+'?staff=1')).title,notes.title);
   await putTriage(m,id,{version:await getVersion(id),status:'progress',priority:'normal',owner:null,category:category.id,tags:[]},403);
   const edited=(await a.get('members?q=Maya+Brooks')).members[0];
   await change(a,maya.id,{version:edited.version,active:false,role:'manager'});

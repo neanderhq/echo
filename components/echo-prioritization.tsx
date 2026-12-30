@@ -1,11 +1,14 @@
 'use client';
 
 import Link from 'next/link';
-import { Pencil, Settings2 } from 'lucide-react';
+import { ArrowDownWideNarrow, MessageCircle, Pencil, Settings2 } from 'lucide-react';
+import { PageHeading, PanelHeading } from './app-shell';
+import { Cell, ListCount, ListTable, MainCell, MenuCell, Row, SearchBox } from './echo-table';
 import { useState, type FormEvent } from 'react';
 import type { CandidateRanking, CandidateScore, PrioritizationSettings, RankedCandidate } from '../lib/echo/candidate-model';
-import { Empty, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
+import { CancelButton, Closing, Empty, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
 import { Button } from './ui/button';
+import { DropdownMenuItem } from './ui/dropdown-menu';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
@@ -42,10 +45,10 @@ function ScoreEditor({ base, candidate, settings, close, saved }: {
     if (result) saved();
   }
 
-  return <Modal title="Edit RICE score" description={candidate.title} close={close}>
+  return <Modal drawer title={previous ? 'Edit score' : 'Add score'} description={candidate.title} close={close}>
     <form className="form-stack" onSubmit={save}>
-      {previous && !current && <p className="muted">This candidate was scored using earlier settings. Enter the estimates using the current units to rank it again.</p>}
-      <Label className="form-stack small wrap-anywhere">Reach ({settings.period})
+      {previous && !current && <p className="muted">This idea was scored with earlier settings. Enter the numbers again to rank it.</p>}
+      <Label className="wrap-anywhere">Reach ({settings.period})
         <Input type="number" required min={0} max={Number.MAX_SAFE_INTEGER} step={1} value={reach} onChange={e => setReach(e.target.value)}/>
       </Label>
       <div className="form-stack small">
@@ -57,16 +60,16 @@ function ScoreEditor({ base, candidate, settings, close, saved }: {
           </SelectItem>)}</SelectContent>
         </Select>
       </div>
-      <Label className="form-stack small">Confidence (%)
+      <Label>Confidence (%)
         <Input type="number" required min={0} max={100} step="any" value={confidence} onChange={e => setConfidence(e.target.value)}/>
       </Label>
-      <Label className="form-stack small wrap-anywhere">Effort ({settings.effortUnit})
+      <Label className="wrap-anywhere">Effort ({settings.effortUnit})
         <Input type="number" required min={0} step="any" value={effort} onChange={e => setEffort(e.target.value)}/>
       </Label>
       <NoticeBox error={action.error}/>
       <div className="form-actions">
+        <CancelButton/>
         <Button disabled={action.pending} aria-busy={action.pending}>Save score</Button>
-        <Button type="button" variant="outline" onClick={close}>Cancel</Button>
       </div>
     </form>
   </Modal>;
@@ -89,10 +92,10 @@ function SettingsEditor({ base, settings, close, saved }: {
     if (result) saved();
   }
 
-  return <Modal title="Scoring settings" description="Scores entered under earlier settings keep their original units and stay out of the current ranking until reviewed." close={close}>
+  return <Modal drawer title="Scoring settings" description="Scores entered under earlier settings keep their original units and stay out of the current ranking until reviewed." close={close}>
     <form className="form-stack" onSubmit={save}>
-      <Label className="form-stack small">Reach period<Input required maxLength={60} value={period} onChange={e => setPeriod(e.target.value)}/></Label>
-      <Label className="form-stack small">Effort unit<Input required maxLength={60} value={effortUnit} onChange={e => setEffortUnit(e.target.value)}/></Label>
+      <Label>Reach period<Input required maxLength={60} value={period} onChange={e => setPeriod(e.target.value)}/></Label>
+      <Label>Effort unit<Input required maxLength={60} value={effortUnit} onChange={e => setEffortUnit(e.target.value)}/></Label>
       <fieldset className="form-stack small">
         <legend className="mb-2 text-sm font-medium">Impact scale</legend>
         <div className="grid grid-cols-[5rem_minmax(0,1fr)_auto] gap-2 text-sm text-muted-foreground" aria-hidden>
@@ -112,8 +115,8 @@ function SettingsEditor({ base, settings, close, saved }: {
       </fieldset>
       <NoticeBox error={action.error}/>
       <div className="form-actions">
+        <CancelButton/>
         <Button disabled={action.pending} aria-busy={action.pending}>Save settings</Button>
-        <Button type="button" variant="outline" onClick={close}>Cancel</Button>
       </div>
     </form>
   </Modal>;
@@ -137,54 +140,43 @@ export function Prioritization({ base, href, canWrite }: { base: string; href: s
     setMessage(note);
   }
 
-  return <section className="form-stack">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h1 className="text-2xl font-semibold">Prioritization</h1>
-        <p className="text-sm text-muted-foreground">Compare impact and effort, then rank candidates by RICE.</p></div>
+  return <><PageHeading title="Prioritization" description="Rank ideas by how much they help and how much work they take.">
       {canWrite && data && <Button variant="outline" onClick={() => setEditingSettings(true)}><Settings2 size={16}/> Scoring settings</Button>}
-    </div>
-    <NoticeBox error={state?.error} message={message}/>
-    {data && <div className="content-panel px-4 py-3 text-sm">
-      <p><strong>RICE</strong> = Reach × Impact × Confidence ÷ Effort</p>
-      <dl className="mt-2 grid gap-2 sm:grid-cols-3">
-        <div><dt className="text-muted-foreground">Reach period</dt><dd className="wrap-anywhere">{data.settings.period}</dd></div>
-        <div><dt className="text-muted-foreground">Impact scale</dt><dd className="wrap-anywhere">{data.settings.impactScale.map(level => level.label + ' (' + level.value + ')').join(', ')}</dd></div>
-        <div><dt className="text-muted-foreground">Effort unit</dt><dd className="wrap-anywhere">{data.settings.effortUnit}</dd></div>
-      </dl>
-    </div>}
-    <Label className="form-stack small max-w-sm">Search candidates
-      <Input type="search" maxLength={120} value={q} onChange={e => { setQuery(e.target.value); setPage(1); }}/>
-    </Label>
-    {!state ? <Loading/> : data?.candidates.length ? <>
-      <ol aria-label="Feature candidates" className="grid gap-3">
+    </PageHeading>
+    <div className="feedback-list">
+    <NoticeBox error={state?.error} message={message} retry={state?.retry}/>
+    <div className="filter-bar"><SearchBox label="Search ideas" value={q} onChange={value => { setQuery(value); setPage(1); }}/></div>
+    {!state ? <section className="content-panel"><Loading/></section> : data?.candidates.length ? <>
+      <ListTable label="Ideas by score" columns={[{ label: 'Rank', wide: true }, 'Idea', { label: 'Reach', end: true, wide: true }, { label: 'Impact', wide: true }, { label: 'Confidence', end: true, wide: true },
+        { label: 'Effort', end: true, wide: true }, { label: 'Score', end: true }, ...(canWrite ? [{ label: 'Actions', hidden: true }] : [])]}>
         {data.candidates.map(candidate => {
-          const score = candidate.score;
-          return <li key={candidate.id} className="content-panel grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto]">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-baseline gap-x-3">
-                {candidate.rank !== null && <span className="text-sm font-semibold tabular-nums">Rank {candidate.rank}</span>}
-                <Link className="break-words font-semibold underline-offset-4 hover:underline" href={href + '/staff/post/' + candidate.id}>{candidate.title}</Link>
-              </div>
-              <p className="text-sm text-muted-foreground">{candidate.board}</p>
-              {score ? <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-                <div><dt className="text-muted-foreground">Impact</dt><dd className="wrap-anywhere">{impactName(score)} ({score.impact})</dd></div>
-                <div><dt className="text-muted-foreground">Effort</dt><dd className="wrap-anywhere">{score.effort} {score.settings.effortUnit}</dd></div>
-                <div className="min-w-0"><dt className="text-muted-foreground">RICE {candidate.rank === null && '· earlier settings'}</dt>
-                  <dd className="break-all font-medium">{printedScore(score.rice)}</dd></div>
-                <div className="col-span-2 sm:col-span-3"><dt className="sr-only">Calculation</dt>
-                  <dd className="text-muted-foreground">{score.reach} × {score.impact} × {score.confidence}% ÷ {score.effort}
-                    <span className="ml-2 wrap-anywhere">· Reach {score.settings.period}</span>
-                  </dd></div>
-              </dl> : <p className="mt-2 text-sm text-muted-foreground">Unscored</p>}
-            </div>
-            {canWrite && <Button variant="outline" className="justify-self-start sm:self-start" aria-label={(score ? 'Edit score for ' : 'Add score for ') + candidate.title}
-              onClick={() => setEditing(candidate)}><Pencil size={16}/>{score ? 'Edit score' : 'Add score'}</Button>}
-          </li>;
+          const score = candidate.score, units = score && `${score.settings.period}, ${score.settings.effortUnit}`;
+          return <Row key={candidate.id}>
+            <Cell wide><span className="tabular-nums">{candidate.rank ?? '—'}</span></Cell>
+            <MainCell title={<Link className="row-title" href={href + '/staff/post/' + candidate.id}>{candidate.title}</Link>}
+              note={<>{candidate.rank !== null && <span className="phone-only">Rank {candidate.rank} · </span>}{candidate.board}</>}/>
+            <Cell wide end>{score ? score.reach.toLocaleString('en') : undefined}</Cell>
+            <Cell wide>{score ? <span className="wrap-anywhere">{impactName(score)} ({score.impact})</span> : undefined}</Cell>
+            <Cell wide end>{score ? score.confidence + '%' : undefined}</Cell>
+            <Cell wide end>{score ? score.effort : undefined}</Cell>
+            <Cell end>{!score ? <span className="muted">Not scored</span> : <span title={units ?? undefined}><strong className="font-medium">{printedScore(score.rice)}</strong>
+              {candidate.rank === null && <small className="score-note">Earlier settings</small>}</span>}</Cell>
+            {canWrite && <MenuCell name={candidate.title}><DropdownMenuItem onSelect={() => setEditing(candidate)}><Pencil/>{score ? 'Edit score' : 'Add score'}</DropdownMenuItem>
+              <DropdownMenuItem asChild><Link href={href + '/staff/post/' + candidate.id}><MessageCircle/> Open idea</Link></DropdownMenuItem></MenuCell>}
+          </Row>;
         })}
-      </ol>
-      <PageNav page={page} size={data.pageSize} total={data.total} change={setPage}/>
-    </> : data && <Empty title={q ? 'No matching candidates' : 'No feature candidates'} description={q ? 'Try a different title.' : 'Ideas from your feedback boards will appear here.'}/>}
-    {editing && data && <ScoreEditor base={base} candidate={editing} settings={data.settings} close={() => setEditing(undefined)} saved={() => saved('RICE score saved.')}/>}
-    {editingSettings && data && <SettingsEditor base={base} settings={data.settings} close={() => setEditingSettings(false)} saved={() => saved('Scoring settings saved.')}/>}
-  </section>;
+      </ListTable>
+      <div className="list-end"><ListCount total={data.total} one="idea" many="ideas" q={q}/><PageNav page={page} size={data.pageSize} total={data.total} change={setPage}/></div>
+    </> : data && <section className="content-panel"><Empty icon={<ArrowDownWideNarrow size={18}/>} title={q ? 'No matching ideas' : 'No ideas yet'} description={q ? 'Try another title.' : 'Ideas from your feedback boards appear here.'}
+      action={q ? <Button variant="outline" onClick={() => setQuery('')}>Clear search</Button> : undefined}/></section>}
+    {data && <section className="content-panel" aria-label="How the score works"><PanelHeading title="How the score works" description="Reach × impact × confidence ÷ effort. A higher score comes first."/>
+      <dl className="score-units">
+        <div><dt>Reach is counted</dt><dd>{data.settings.period}</dd></div>
+        <div><dt>Impact levels</dt><dd>{data.settings.impactScale.map(level => level.label + ' (' + level.value + ')').join(', ')}</dd></div>
+        <div><dt>Effort is counted in</dt><dd>{data.settings.effortUnit}</dd></div>
+      </dl></section>}
+    </div>
+    <Closing>{editing && data && <ScoreEditor base={base} candidate={editing} settings={data.settings} close={() => setEditing(undefined)} saved={() => saved('Score saved.')}/>}</Closing>
+    <Closing>{editingSettings && data && <SettingsEditor base={base} settings={data.settings} close={() => setEditingSettings(false)} saved={() => saved('Scoring settings saved.')}/>}</Closing>
+  </>;
 }

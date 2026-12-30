@@ -21,7 +21,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
   database.function('statement_timestamp', () => 7200);
   database.function('now', () => 7200);
   database.exec(`
-    CREATE TABLE boards (id, workspace_id, audience);
+    CREATE TABLE boards (id, workspace_id, audience, archived DEFAULT 0);
     CREATE TABLE board_grants (board_id, account_id);
     CREATE TABLE posts (id, workspace_id, board_id, author_id, category_id, archived DEFAULT 0,
       merged_into, version, status, owner_id, title);
@@ -29,8 +29,9 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
     CREATE TABLE memberships (workspace_id, account_id, role, active, feedback_email_enabled, feedback_email_revision);
     CREATE TABLE votes (post_id, account_id);
     CREATE TABLE merge_ballots (post_id, account_id, voted);
+    CREATE TABLE customer_votes (post_id, account_id, notify);
     CREATE TABLE follows (post_id, account_id);
-    CREATE TABLE comments (id DEFAULT (gen_random_uuid()), post_id, author_id, parent_id, body, internal,
+    CREATE TABLE comments (id DEFAULT (gen_random_uuid()), post_id, author_id, parent_id, body, internal, removed_at, created_at DEFAULT 7200,
       request_key, request_fingerprint);
     CREATE TABLE notifications (id DEFAULT (gen_random_uuid()), workspace_id, account_id, post_id, event, created_at, read_at);
     CREATE TABLE feedback_emails (workspace_id, recipient_id, post_id, actor_id, event, event_key, comment_id,
@@ -39,7 +40,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
   // Run the write queries against an isolated fixture, adapting PostgreSQL's cast and interval syntax.
   const db = {
     async query(sql, values) {
-      const statement = database.prepare(sql.replaceAll('::boolean', '').replace("interval '1 hour'", '3600'));
+      const statement = database.prepare(sql.replaceAll('::boolean', '').replaceAll('::int', '').replace("interval '1 hour'", '3600'));
       const params = Object.fromEntries([...new Set(sql.match(/\$\d+/g))].map(key => {
         const value = values[Number(key.slice(1)) - 1];
         return [key, typeof value === 'boolean' ? Number(value) : value];
@@ -62,7 +63,7 @@ test('customer reply email is coalesced and budgeted per workspace while discuss
   addAccount.run(recipient, 'blair@example.test');
   const addWorkspace = () => {
     const id = randomUUID(), board = randomUUID();
-    database.prepare("INSERT INTO boards VALUES (?, ?, 'public')").run(board, id);
+    database.prepare("INSERT INTO boards(id,workspace_id,audience) VALUES (?, ?, 'public')").run(board, id);
     const addMember = database.prepare("INSERT INTO memberships VALUES (?, ?, 'customer', 1, 1, 1)");
     addMember.run(id, viewer.id);
     addMember.run(id, recipient);

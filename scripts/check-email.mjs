@@ -11,6 +11,8 @@ const workspace='mail-workshop';
 const longWorkspaceName='W'.repeat(80);
 const portal='/w/'+workspace;
 const apiRoot='/api/echo/'+workspace;
+// Customers have a session of the public page, which has its own routes.
+const rootFor=(person,slug=workspace)=>(person.portal?'/api/portal/':'/api/echo/')+slug;
 const email=handle=>handle+'@workshop.example';
 const password='echo-mail-fixture-'+randomUUID();
 const size={width:375,height:812};
@@ -31,7 +33,9 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.equal(response.status,200);
     return (await response.json()).heldResponses;
   }
-  async function runSchedule(){
+  // Each run stands for the next minute, unless the sending speed itself is being checked.
+  async function runSchedule(nextMinute=true){
+    if(nextMinute) sql("UPDATE feedback_emails SET claimed_at=now()-interval '1 minute' WHERE state NOT IN ('queued','sending')");
     process.env.ECHO_DISPATCH_URL=origin+'/api/email/dispatch';
     const response=await handler(JSON.parse(schedule.Target.Input));
     assert.deepEqual(response,{status:200});
@@ -47,7 +51,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     const ctx=await browser.newContext({viewport});
     const page=await ctx.newPage();
     page.on('pageerror',error=>errors.push(error.message));
-    return {ctx,page};
+    return {ctx,page,portal:false};
   }
   async function messages(){
     const response=await fetch(mailbox+'/api/v1/messages?limit=200',{signal:AbortSignal.timeout(3000)});
@@ -61,15 +65,16 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await request(person.ctx,'/api/onboarding/'+kind,kind==='company'?{email:email(handle)}:
       {email:email(handle),workspace:targetWorkspace, ...(kind==='customer'?{board:'feature-requests'}:{})},202);
     const mail=(await messages()).find(row=>row.To.some(a=>a.Address===email(handle))&&
-      row.Subject.includes(kind==='company'?'create a Neander Customer Feedback workspace':'join a Neander Customer Feedback portal'));
+      row.Subject.includes(kind==='company'?'create a Neander Customer Feedback workspace':'Confirm your email for '));
     assert(mail,'missing verification email for '+handle);
     const text=(await readMessage(mail.ID)).Text;
     const link=new URL(text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)[0]);
     const data={token:new URLSearchParams(link.hash.slice(1)).get('token'),name:handle,password};
     const joined=await request(person.ctx,'/api/onboarding/complete',kind==='company'?{...data,workspaceName:longWorkspaceName,slug:targetWorkspace}:data);
     accountIds[handle]=joined.viewer.id;
+    person.portal=kind==='customer';
   }
-  const api=(person,path,data,status)=>request(person.ctx,apiRoot+path,data,status);
+  const api=(person,path,data,status)=>request(person.ctx,rootFor(person)+path,data,status);
   const createBoard=(owner,name,slug,audience)=>api(owner,'/boards',{name,slug,audience,description:'Fictional feedback for Mail Workshop.'});
   const addPost=(person,board,title)=>api(person,'/posts',{board,title,category:null,body:'Help the fictional customer team keep track of progress.',key:randomUUID()});
   const addComment=(person,post,body,{parent=null,internal=false,key=randomUUID()}={})=>api(person,'/posts/'+post+'/comments',{body,parent,internal,key});
@@ -141,7 +146,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     const other=(await messages()).find(m=>m.To.some(a=>a.Address===email('outsider')));
     const otherToken=(await readMessage(other.ID)).Text.match(/#token=([\w-]{43})/)[1];
     await request(outsider.ctx,'/api/onboarding/complete',{token:otherToken,workspaceName:'Outside Mail',slug:foreignWorkspace,name:'Outside Member',password});
-    const foreignApi=(person,path,data)=>request(person.ctx,'/api/echo/'+foreignWorkspace+path,data);
+    const foreignApi=(person,path,data)=>request(person.ctx,rootFor(person,foreignWorkspace)+path,data);
     const foreignBoard=(await foreignApi(outsider,'/boards',
       {name:'Feature requests',slug:'feature-requests',audience:'public',description:''})).id;
     const voterElsewhere=await actor();
@@ -151,10 +156,11 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert(otherVoterLink);
     const otherVoterToken=(await readMessage(otherVoterLink.ID)).Text.match(/#token=([\w-]{43})/)[1];
     await request(voterElsewhere.ctx,'/api/onboarding/complete',{token:otherVoterToken,password});
+    voterElsewhere.portal=true;
     sql("UPDATE accounts SET email_verified_at=NULL WHERE id='"+accountIds.legacy+"'");
     await api(outsider,'/email-preference',{enabled:false},401);
-    await api(voter,'/email-delivery',undefined,403);
-    await api(admin,'/email-preference',undefined,403);
+    await api(voter,'/email-delivery',undefined,404);
+    assert.equal((await api(admin,'/email-preference')).enabled,true);
     assert.equal((await fetch(origin+'/api/email/dispatch',{method:'POST'})).status,404);
     assert.equal((await fetch(origin+'/api/email/dispatch',{method:'POST',headers:{Authorization:'Bearer invalid'}})).status,404);
     for(let i=0;i<20;i++){
@@ -169,6 +175,8 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.equal(schedule.State,'ENABLED');
     assert.equal((await api(admin,'/email-delivery')).scheduled,true);
 
+    // This check follows email to customers. Alerts to the team have their own check.
+    sql("UPDATE memberships SET feedback_email_enabled=false WHERE role<>'customer'");
     const post=(await addPost(author,board,'Export a monthly activity summary')).id;
     await interact(author,post,'vote',false);
     await interact(voter,post,'vote');
@@ -187,16 +195,17 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.equal((await status(admin,post,'planned',false)).emailQueued,0);
 
     await admin.page.goto(origin+portal+'/staff/post/'+post);
-    await admin.page.getByRole('button',{name:'Edit triage'}).click();
+    await admin.page.getByRole('button',{name:'Edit details'}).click();
     const triage=admin.page.getByRole('dialog');
     await triage.getByRole('combobox',{name:'Status'}).click();
     await admin.page.getByRole('option',{name:'Complete',exact:true}).click();
-    await expect(triage.getByRole('checkbox',{name:'Email eligible voters'})).toBeChecked();
-    await expect(triage.getByText('1 eligible voter.',{exact:true})).toBeVisible();
+    await expect(triage.getByRole('checkbox',{name:'Email people who voted'})).toBeChecked();
+    await expect(triage.getByText('1 person gets an email.',{exact:true})).toBeVisible();
     await noOverflow(admin.page);
     await admin.page.screenshot({path:resultDir+'email-triage-phone.png'});
-    await triage.getByRole('button',{name:'Save triage'}).click();
+    await triage.getByRole('button',{name:'Save details'}).click();
     await expect(admin.page.getByText('1 feedback email queued.')).toBeVisible();
+    await expect(triage).toBeHidden();
     await expect(admin.page.getByText('Complete',{exact:true})).toBeVisible();
     await api(admin,'/posts/'+post+'/triage',{version:1,status:'complete',priority:'normal',category:null,owner:null,tags:[],notifyCustomers:true},409);
     assert.equal((await status(admin,post,'complete')).emailQueued,0);
@@ -254,7 +263,7 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await visitor.page.keyboard.press('Enter');
     await expect(visitor.page.getByRole('heading',{name:'You’re unsubscribed'})).toBeVisible();
     assert.equal((await api(voter,'/email-preference')).enabled,false);
-    assert.equal((await request(voterElsewhere.ctx,'/api/echo/'+foreignWorkspace+'/email-preference')).enabled,true);
+    assert.equal((await foreignApi(voterElsewhere,'/email-preference')).enabled,true);
     await interact(voter,post,'follow');
     assert.equal((await status(admin,post,'review')).emailQueued,0);
     assert((await api(voter,'/notices')).some(row=>row.event==='status'));
@@ -300,12 +309,12 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await api(voter,'/posts/'+staffPost,undefined,404);
     assert.deepEqual(await api(admin,'/posts/'+staffPost+'/status-email-preview'),{eligibleRecipients:0});
     await admin.page.goto(origin+portal+'/staff/post/'+staffPost);
-    await admin.page.getByRole('button',{name:'Edit triage'}).click();
+    await admin.page.getByRole('button',{name:'Edit details'}).click();
     await triage.getByRole('combobox',{name:'Status'}).click();
     await admin.page.getByRole('option',{name:'Planned',exact:true}).click();
     await expect(triage.getByText('This staff-only board is hidden from customers.')).toBeVisible();
-    await triage.getByRole('button',{name:'Save triage'}).click();
-    await expect(admin.page.getByText('Status updated. No customers were eligible for email.')).toBeVisible();
+    await triage.getByRole('button',{name:'Save details'}).click();
+    await expect(admin.page.getByText('Status updated. Nobody was emailed.')).toBeVisible();
     assert.deepEqual(states(staffPost),{});
     assert.equal((await addComment(admin,restrictedPost,'A sensitive statement visible only on the board.')).emailQueued,2);
     await grant('voter',false,3);
@@ -366,10 +375,11 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     assert.deepEqual(states(suppressed),{suppressed:3});
     assert.equal((await feedback()).length,priorLength);
     await api(voter,'/email-preference',undefined,401);
+    voter.portal=false;
     const {viewer: promotedVoter}=await api(voter,'/auth/login',{email:email('voter'),password});
     assert.equal(promotedVoter.id,accountIds.voter);
     assert.equal(promotedVoter.role,'contributor');
-    await api(voter,'/email-preference',undefined,403);
+    assert.equal(typeof (await api(voter,'/email-preference')).enabled,'boolean');
     assert.equal((await foreignApi(voterElsewhere,'/email-preference')).enabled,true);
     check('email-privacy');
     check('feedback email rechecks committed preference and access revocation before sending');
@@ -506,98 +516,38 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
     await expect(emailFrame.getByRole('link',{name:'Unsubscribe from feedback emails'})).toBeVisible();
     await desktop.page.screenshot({path:resultDir+'feedback-email-mailbox-phone.png',animations:'disabled'});
 
-    const budgetPost=(await addPost(author,board,'Feedback update budget')).id;
-    const priorAdmissions=Number(sql(`
-      SELECT count(*) FROM feedback_emails e JOIN workspaces w ON w.id=e.workspace_id
-      WHERE w.slug='${workspace}' AND e.created_at>now()-interval '1 hour'
-        AND e.customer_reply=false
-    `));
-    const remaining=30-priorAdmissions;
-    assert.ok(remaining>2);
-    for(let i=1;i<remaining;i++){
-      assert.equal((await status(admin,budgetPost,i%2?'review':'planned')).emailQueued,1);
-    }
-    await interact(follower,budgetPost,'vote');
-    assert.deepEqual(await api(admin,'/posts/'+budgetPost+'/status-email-preview'),{eligibleRecipients:2});
-    assert.deepEqual(await status(admin,budgetPost,remaining%2?'review':'planned'),
-      {id:budgetPost,emailQueued:1,emailOutcome:'partial'});
-    assert.deepEqual(states(budgetPost),{queued:remaining});
+    const busyPost=(await addPost(author,board,'A request many people want')).id;
+    const crowd=Array.from({length:60},()=>randomUUID());
+    sql(`
+      INSERT INTO accounts(id,email,name,email_verified_at) VALUES ${crowd.map(id=>`('${id}','${id}@crowd.example','Fixture voter',now())`).join(',')};
+      INSERT INTO memberships(workspace_id,account_id,role)
+        SELECT w.id,a.id,'customer' FROM workspaces w, accounts a WHERE w.slug='${workspace}' AND a.email LIKE '%@crowd.example';
+      INSERT INTO votes(post_id,account_id) SELECT '${busyPost}',id FROM accounts WHERE email LIKE '%@crowd.example';
+    `);
+    await interact(follower,busyPost,'vote');
+    const everyone=crowd.length+2;
+    assert.deepEqual(await api(admin,'/posts/'+busyPost+'/status-email-preview'),{eligibleRecipients:everyone});
+    assert.deepEqual(await status(admin,busyPost,'planned'),{id:busyPost,emailQueued:everyone,emailOutcome:'queued'});
+    assert.deepEqual(await status(admin,busyPost,'review'),{id:busyPost,emailQueued:everyone,emailOutcome:'queued'});
+    assert.deepEqual(states(busyPost),{queued:everyone,suppressed:everyone});
+    check('a status change queues email for every eligible voter and replaces an older one still waiting');
 
-    const disabledAtCapacity=await mode('disable-schedule');
-    assert.equal(disabledAtCapacity.schedule.State,'DISABLED');
+    const stopped=await mode('disable-schedule');
+    assert.equal(stopped.schedule.State,'DISABLED');
     await mode('schedule-unavailable');
     await restart();
     await mode('normal');
     assert.equal((await api(admin,'/email-delivery')).scheduled,false);
-    const before=new Set((await api(author,'/notices')).map(notice=>notice.id));
-    const body='The team will share the next update here.';
-    const saved=await addComment(admin,budgetPost,body);
-    assert.ok(saved.id);
-    assert.deepEqual(saved,{id:saved.id,emailQueued:0});
-    await expect.poll(async()=>(await api(admin,'/email-delivery')).scheduled).toBe(true);
-    assert.equal((await mode('normal')).scheduleWrites,disabledAtCapacity.scheduleWrites+1);
-    assert.deepEqual(states(budgetPost),{queued:remaining});
-    check('a capped published update restores the schedule without admitting email');
-
-    await admin.page.goto(origin+portal+'/staff/post/'+budgetPost);
-    await admin.page.getByRole('button',{name:'Edit triage'}).click();
+    await admin.page.goto(origin+portal+'/staff/post/'+busyPost);
+    await admin.page.getByRole('button',{name:'Edit details'}).click();
     await triage.getByRole('combobox',{name:'Status'}).click();
     await admin.page.getByRole('option',{name:'Complete',exact:true}).click();
-    await expect(triage.getByText('2 eligible voters.',{exact:true})).toBeVisible();
-    await triage.getByRole('button',{name:'Save triage'}).click();
-    await expect(admin.page.getByText('Status updated. Could not queue feedback emails for eligible voters.')).toBeVisible();
-    const updated=await api(author,'/posts/'+budgetPost);
-    assert.equal(updated.post.status,'complete');
-    assert.equal(updated.discussion.find(row=>row.id===saved.id)?.body,body);
-    const notices=await api(author,'/notices');
-    assert.deepEqual(notices.filter(row=>row.post_id===budgetPost&&!before.has(row.id)).map(row=>row.event).sort(),
-      ['comment','status']);
-    assert.deepEqual(states(budgetPost),{queued:remaining});
-
-    sql(`
-      WITH older_jobs AS (
-        SELECT id,row_number() OVER (ORDER BY id) AS position FROM feedback_emails
-        WHERE post_id='${budgetPost}' ORDER BY id LIMIT 2
-      )
-      UPDATE feedback_emails e SET created_at=now()-interval '2 hours',
-        state=CASE WHEN older_jobs.position=1 THEN 'queued' ELSE 'sending' END,
-        claimed_at=CASE WHEN older_jobs.position=2 THEN now() END
-      FROM older_jobs WHERE e.id=older_jobs.id
-    `);
-    assert.deepEqual(states(budgetPost),{queued:remaining-1,sending:1});
-    assert.equal((await addComment(admin,budgetPost,'The team is still working on this.')).emailQueued,0);
-    assert.deepEqual(states(budgetPost),{queued:remaining-1,sending:1});
-
-    sql(`UPDATE feedback_emails SET state='uncertain' WHERE post_id='${budgetPost}' AND state='sending'`);
-    assert.equal((await addComment(admin,budgetPost,'Here is the latest update from the team.')).emailQueued,1);
-    assert.deepEqual(states(budgetPost),{queued:remaining,uncertain:1});
-    check('older queued and sending staff email count until they reach a terminal state');
-
-    sql(`
-      WITH recent_jobs AS (
-        SELECT id,row_number() OVER (ORDER BY id) AS position FROM feedback_emails
-        WHERE post_id='${budgetPost}' AND state='queued' AND created_at>now()-interval '1 hour'
-        ORDER BY id LIMIT 2
-      )
-      UPDATE feedback_emails e SET state='failed',attempts=5,
-        created_at=CASE WHEN recent_jobs.position=1 THEN now()-interval '2 hours' ELSE e.created_at END
-      FROM recent_jobs WHERE e.id=recent_jobs.id;
-      INSERT INTO feedback_emails(workspace_id,recipient_id,post_id,actor_id,event,event_key,status,
-        preference_revision,customer_reply,state,attempts,created_at)
-      SELECT workspace_id,recipient_id,post_id,actor_id,event,'older-staff-failure',status,
-        preference_revision,false,'failed',5,now()-interval '3 hours'
-      FROM feedback_emails WHERE post_id='${budgetPost}' AND event='status' LIMIT 1;
-    `);
-    assert.deepEqual(states(budgetPost),{queued:remaining-2,uncertain:1,failed:3});
-    await api(admin,'/email-delivery',{});
-    assert.deepEqual(states(budgetPost),{queued:remaining,uncertain:1,failed:1});
-    assert.equal(sql(`
-      SELECT count(*) FROM feedback_emails
-      WHERE post_id='${budgetPost}' AND state='failed' AND created_at<now()-interval '1 hour'
-    `),'1');
-    await api(admin,'/email-delivery',{});
-    assert.deepEqual(states(budgetPost),{queued:remaining,uncertain:1,failed:1});
-    check('delivery retries use remaining staff capacity and preserve retries already counted');
+    await expect(triage.getByText(everyone+' people get an email.',{exact:true})).toBeVisible();
+    await triage.getByRole('button',{name:'Save details'}).click();
+    await expect(admin.page.getByText(everyone+' feedback emails queued.')).toBeVisible();
+    await expect.poll(async()=>(await api(admin,'/email-delivery')).scheduled).toBe(true);
+    assert.equal((await mode('normal')).scheduleWrites,stopped.scheduleWrites+1);
+    check('a status change restores the delivery schedule');
 
     const foreignPost=(await foreignApi(voterElsewhere,'/posts',{
       board:foreignBoard,title:'Feedback from another workspace',body:'An update for the other workspace.',category:null,key:randomUUID(),
@@ -606,14 +556,29 @@ export async function checkEmail(origin, mailbox, check, {sql,awsFixture,dispatc
       body:'The team has an update.',parent:null,internal:false,key:randomUUID(),
     })).emailQueued,1);
     assert.deepEqual(states(foreignPost),{queued:1});
-    for(let i=0;i<4&&states(foreignPost).queued;i++) await runSchedule();
+
+    // Twenty a minute for one workspace, and a small workspace does not wait behind a busy one.
+    await runSchedule();
+    const sent=()=>states(busyPost).accepted??0;
     assert.deepEqual(states(foreignPost),{accepted:1});
-    check('staff feedback email admissions stay bounded per workspace while product updates save');
+    assert.equal(sent(),19);
+    await runSchedule(false);
+    assert.equal(sent(),20);
+    await runSchedule(false);
+    assert.equal(sent(),20);
+    sql(`UPDATE feedback_emails SET state='failed',attempts=5 WHERE id IN (
+      SELECT id FROM feedback_emails WHERE post_id='${busyPost}' AND state='queued' LIMIT 35)`);
+    await api(admin,'/email-delivery',{});
+    assert.equal(states(busyPost).queued,everyone-20);
+    for(let i=0;i<6&&states(busyPost).queued;i++) await runSchedule();
+    assert.deepEqual(states(busyPost),{accepted:everyone,suppressed:everyone*2});
+    assert.equal(sql(`SELECT count(DISTINCT recipient_id) FROM feedback_emails WHERE post_id='${busyPost}' AND state='accepted'`),String(everyone));
+    check('every queued email is sent once, at a limited speed that is shared fairly');
     const reviewWorkspace = 'fictional-reviewer-notifications';
     const productLead = await actor(), firstSubmitter = await actor(), secondSubmitter = await actor(), optedOut = await actor();
     await signup(productLead, 'review-lead', 'company', reviewWorkspace);
     const reviewApi = async (path, person, value, expected) => {
-      const result = await request(person.ctx, '/api/echo/' + reviewWorkspace + path, value, expected);
+      const result = await request(person.ctx, rootFor(person, reviewWorkspace) + path, value, expected);
       return { json: async () => result };
     };
     const reviewBoard = await (await reviewApi('/boards', productLead, {

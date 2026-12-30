@@ -2,7 +2,7 @@ import { SendEmailCommand, SESv2Client } from '@aws-sdk/client-sesv2';
 import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { z } from 'zod';
 import { Problem } from './db';
-import { accountEmail } from './email-content';
+import { accountEmail, type EmailBrand } from './email-content';
 
 export function mailEnabled() {
   return Boolean(process.env.NEANDER_EMAIL_FROM || process.env.AWS_SES_CONFIGURATION_SET);
@@ -46,11 +46,17 @@ export async function sendEmail(to: string, subject: string, {text, html}: {text
   return receipt.MessageId;
 }
 
-export async function deliverLink(to: string, subject: string, introduction: string, label: string, token: string) {
-  const url = new URL('/join', mailConfig().origin);
+export async function deliverLink(to: string, subject: string, introduction: string, label: string, token: string,
+  {path = '/join', brand}: {path?:string;brand?:EmailBrand} = {}) {
+  const url = new URL(path, mailConfig().origin);
   url.hash = 'token=' + token;
+  await deliver(to, subject, accountEmail(subject, introduction, {label,url:url.href}, brand));
+}
+export const deliverCode = (to: string, subject: string, introduction: string, code: string, brand?: EmailBrand) =>
+  deliver(to, subject, accountEmail('Your code', introduction, {code}, brand));
+async function deliver(to: string, subject: string, content: ReturnType<typeof accountEmail>) {
   try {
-    await sendEmail(to, subject, accountEmail(subject, introduction, {label,url:url.href}));
+    await sendEmail(to, subject, content);
   } catch {
     console.error('Echo could not confirm acceptance of an account email.');
     throw new Problem(503, 'The email could not be sent. Try again.');

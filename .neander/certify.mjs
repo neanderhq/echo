@@ -47,7 +47,9 @@ export async function certify({ origin: address, inbox, mailToken, people = {}, 
   const admin = { cookie: '' };
   const customer = { cookie: '' };
   async function app(path, actor, body, expected = 200) {
-    const response = await request(new URL(path, origin), {
+    // Customers have a session of the public page only. Its routes leave out every team resource.
+    const route = actor?.cookie.startsWith('echo_visitor=') ? path.replace('/api/echo/', '/api/portal/') : path;
+    const response = await request(new URL(route, origin), {
       method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal: AbortSignal.timeout(20_000),
       headers: { Origin: origin.origin, ...(actor?.cookie ? { Cookie: actor.cookie } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
@@ -62,7 +64,7 @@ export async function certify({ origin: address, inbox, mailToken, people = {}, 
     else await app('/api/onboarding/' + kind, null,
       kind === 'company' ? { email: box.address } : { email: box.address, workspace, board: 'requests' }, 202);
     const subject = staffRole ? 'You’re invited to a Neander Customer Feedback workspace' : kind === 'company'
-      ? 'Verify your email to create a Neander Customer Feedback workspace' : 'Verify your email to join a Neander Customer Feedback portal';
+      ? 'Verify your email to create a Neander Customer Feedback workspace' : 'Confirm your email for Fictional Echo certification feedback';
     const message = await received(box, subject, before, origin.origin + '/join#token=');
     const link = new URL(message.text.match(/https?:\/\/[^\s]+#token=[\w-]{43}/)?.[0]);
     assert.equal(link.origin, origin.origin);
@@ -97,10 +99,10 @@ export async function certify({ origin: address, inbox, mailToken, people = {}, 
     })).json();
     const postPath = base + '/posts/' + post.id;
     assert.equal((await (await app(postPath, customer)).json()).post.title, title);
-    await app(postPath + '?staff=1', customer, undefined, 403);
+    assert.equal((await (await app(postPath + '?staff=1', customer)).json()).post.priority, undefined);
     await app(postPath + '/vote', customer, { active: true });
     assert.deepEqual(await (await app(postPath + '/status-email-preview', admin)).json(), { eligibleRecipients: 1 });
-    await app(postPath + '/status-email-preview', customer, undefined, 403);
+    await app(postPath + '/status-email-preview', customer, undefined, 404);
     const before = await existing(customerBox);
     const change = await (await app(postPath + '/triage', admin, {
       version: 1, status: 'planned', priority: 'normal', category: null, owner: null, tags: [], notifyCustomers: true,
@@ -228,9 +230,9 @@ export async function checkCandidateReview({ api, admin, manager, contributor, c
   await linked(restrictedPost.id, 'submission', false);
   assert.deepEqual(await Promise.all([first, secondPost].map(staffDetail)), originals, 'Original posts, votes, authors, and discussions survive linking');
   await api(evidencePath, contributor, { id: first.id, kind: 'submission', linked: false }, 403);
-  await api(evidencePath, customer, undefined, 403);
+  await api(evidencePath, customer, undefined, 404);
   await api(restrictedPost.path, customer, undefined, 404);
-  await api(evidencePath + '/capture', customer, observation, 403);
+  await api(evidencePath + '/capture', customer, observation, 404);
   await api(outsiderBase + evidencePath, outsider, undefined, 404);
 
   const ranking = async (actor = manager) => (await (await api('/prioritization?q=' + encodeURIComponent(prefix), actor)).json());
@@ -241,7 +243,7 @@ export async function checkCandidateReview({ api, admin, manager, contributor, c
     version: null, settingsVersion: settings.version, reach: 100, impact: 2, confidence: 80, effort: 4, ...values,
   }, status);
   await score(candidate, contributor, {}, 403);
-  await score(candidate, customer, {}, 403);
+  await score(candidate, customer, {}, 404);
   await score(candidate, manager, { effort: 0 }, 400);
   await score(candidate, manager, { effort: Infinity }, 400);
   await score(candidate, manager, { reach: -1 }, 400);
@@ -256,7 +258,7 @@ export async function checkCandidateReview({ api, admin, manager, contributor, c
   await score(other, manager, { version: 1, reach: 500, confidence: 100, effort: 5 });
   assert.deepEqual((await ranking()).candidates.filter(row => row.rank).map(row => row.id), [other.id, candidate.id, zero.id]);
   await score(other, manager, { version: 2, reach: 90, impact: 1, confidence: 50, effort: 5 });
-  await api('/prioritization', customer, undefined, 403);
+  await api('/prioritization', customer, undefined, 404);
   const isolated = await (await api(outsiderBase + '/prioritization', outsider)).json();
   assert(!isolated.candidates.some(row => [candidate.id, restrictedPost.id].includes(row.id)));
 
@@ -273,7 +275,7 @@ export async function checkCandidateReview({ api, admin, manager, contributor, c
       assert(!output.includes(privateValue), 'Customer surfaces omit review context');
     }
   }
-  await api('/export', customer, undefined, 403);
+  await api('/export', customer, undefined, 404);
   const exported = await (await api('/export?q=' + encodeURIComponent(prefix), manager)).text();
   assert(!exported.includes(observation.summary) && !exported.includes(observation.id) && !exported.includes('RICE'));
   // The mail check runs alongside the core rehearsal in the disposable probe.
@@ -311,7 +313,7 @@ export async function checkReviewerNotifications({
   assert.deepEqual(detail.discussion.map(comment => comment.id).sort(), comments.sort());
   const previewPath = canonical.path + '/status-email-preview';
   assert.deepEqual(await (await api(previewPath, manager)).json(), { eligibleRecipients: 2 });
-  await api(previewPath, optedOut, undefined, 403);
+  await api(previewPath, optedOut, undefined, 404);
   await beforeTransition?.(canonical);
   const before = await Promise.all([existing(customerBox), existing(secondBox), existing(optedOutBox)]);
   assert.deepEqual(await review.triage(canonical, 'planned', true),
