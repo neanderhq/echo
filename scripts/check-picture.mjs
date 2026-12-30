@@ -23,7 +23,7 @@ export async function checkPicture(origin, done = name => console.log('PASS ' + 
     const ink = canvas.getContext('2d'); ink.fillStyle = fill; ink.fillRect(0, 0, side, side);
     return canvas.toDataURL('image/png').split(',')[1];
   }, [color, size]), 'base64') });
-  const place = page => page.locator('[data-app-shell] > [data-app-sidebar] [data-ui=home-mark]');
+  const place = page => page.locator('[data-app-shell] > [data-app-sidebar] [data-side-home] [data-ui=home-mark]');
   try {
     for (const [kind, options] of [['mouse', { colorScheme: 'light' }], ['mouse', { colorScheme: 'dark' }], ['keyboard', { colorScheme: 'light' }], ['touch', { colorScheme: 'light', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }], ['touch', { colorScheme: 'dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }]]) {
       const page = await enter('admin@lumen.example', options), name = kind + ' ' + options.colorScheme;
