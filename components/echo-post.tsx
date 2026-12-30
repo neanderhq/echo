@@ -12,11 +12,11 @@ import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Archive, ArrowLeft, Bell, BellOff, Eye, FileText, GitMerge, LockKeyhole, Maximize2, MessageCircle, Paperclip, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
+import { Archive, ArrowLeft, Bell, BellOff, Eye, FileText, GitMerge, LockKeyhole, Maximize2, Paperclip, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
 import { manager, priorities,statuses,statusNames, type Attachment, type Board, type Comment, type Post, type Priority, type Status, type StatusEmailOutcome, type Viewer } from '../lib/echo/model';
 import { Hint, IconButton, PanelTop } from './button-group';
 import { InitialsAvatar } from './initials-avatar';
-import { Closing, api,When,Loading,Modal,NoticeBox,plainClick,RequestProblem,send,splitWords,type Saved,StatusBadge,StatusPill,useAction,useData,useLeave,useOpenForm,useParticipation,type Identify } from './echo-ui';
+import { CancelButton, Closing, api,When,Loading,Modal,NoticeBox,plainClick,RequestProblem,send,splitWords,type Saved,StatusBadge,StatusPill,useAction,useData,useLeave,useOpenForm,useParticipation,type Identify } from './echo-ui';
 import { Vote } from './echo-lists';
 import { PostVoters } from './echo-voters';
 
@@ -92,7 +92,7 @@ function Triage({post,boards,base,close,refresh,saved}:{post:Post;boards:Board[]
     </div>}
     <Label>Tags<Input value={tags} maxLength={400} onChange={e=>setTags(e.target.value)} placeholder="Comma-separated tags"/></Label>
     <NoticeBox error={action.error||members?.error}/>
-    <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||!members?.data||needsRecipientPreview}>Save details</Button></div>
+    <div className="form-actions"><CancelButton/><Button disabled={action.pending||!members?.data||needsRecipientPreview}>Save details</Button></div>
    </form>
   </Modal>;
 }
@@ -105,7 +105,7 @@ function EditPost({post,boards,base,close,refresh}:{post:Post;boards:Board[];bas
   const action=useAction();
   const chosen=boards.find(b=>b.id===board), moved=board!==post.board_id;
   const {leave,question}=useLeave(title!==post.title||body!==post.body||moved||category!==(post.category_id??''),close);
-  return <Modal drawer title="Edit post" description="Votes, comments and links stay. Nobody is notified." close={leave}>{question}
+  return <Modal drawer title="Edit post" description="Votes, comments and links stay. Nobody is notified." close={leave} asks>{question}
     <form className="form-stack" onSubmit={async (event:FormEvent)=>{
       event.preventDefault();
       if(await action.run(()=>send(base+'/posts/'+post.id+'/edit',{version,title,body,board,category:category||null}))){refresh();close();}
@@ -136,7 +136,7 @@ function MergeDialog({post,base,close,refresh,openTarget}:{post:Post;base:string
   return <Modal drawer title="Merge duplicate" description="Choose the post that stays visible. Original contributions can be restored by unmerging." close={close}>
     <div className="form-stack">
       <form className="inline" onSubmit={e=>{e.preventDefault();setQ(draft);setPage(1);setTarget(undefined);}}>
-        <Label className="grow">Find a post<Input value={draft} onChange={e=>setDraft(e.target.value)} maxLength={120}/></Label><Button variant="outline">Search</Button>
+        <Label className="grow">Find a post<Input type="search" value={draft} onChange={e=>setDraft(e.target.value)} maxLength={120}/></Label><Button variant="outline">Search</Button>
       </form>
       {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:<>
         <Choice label="Keep this post" value={target?.id??''} onValueChange={next=>setTarget(data.posts.find(p=>p.id===next))}><ChoiceItem value="">Select a post</ChoiceItem>
@@ -145,7 +145,7 @@ function MergeDialog({post,base,close,refresh,openTarget}:{post:Post;base:string
       </>}
       {target&&<p className="plain-note">“{post.title}” will point to “{target.title}”.</p>}
       <NoticeBox error={action.error}/>
-      <div className="form-actions"><Button variant="outline" onClick={close}>Cancel</Button><Button disabled={!target||action.pending} onClick={merge}>Confirm merge</Button></div>
+      <div className="form-actions"><CancelButton/><Button disabled={!target||action.pending} onClick={merge}>Confirm merge</Button></div>
     </div>
   </Modal>;
 }
@@ -205,7 +205,7 @@ function useDetailPage<K extends 'discussion'|'attachments'>(data:Detail, url:st
 }
 function RemoveComment({comment,base,post,refresh,close}:{comment:Comment;base:string;post:Post;refresh:()=>void;close:()=>void}){
   const action=useAction();
-  return <Modal title="Remove this comment?" description="Its text is deleted and cannot be restored. Replies stay, and the activity log records the removal." close={close}>
+  return <Modal question title="Remove this comment?" description="Its text is deleted and cannot be restored. Replies stay, and the activity log records the removal." close={close}>
     <div className="form-stack"><blockquote className="confirm-quote"><strong>{comment.author}</strong><p className="pre-wrap">{comment.body}</p></blockquote>
       <NoticeBox error={action.error}/>
       <div className="form-actions"><Button variant="outline" onClick={close}>Cancel</Button>
@@ -243,7 +243,7 @@ function Discussion({data,boards,base,url,refresh,viewer,staffView,identify}:{
       {reply===c.id&&<CommentForm viewer={viewer} identify={identify} base={base} post={data.post} refresh={refresh} parent={c.id} internal={Boolean(c.internal)} done={()=>setReply('')}/>}
     </div>
   </article>;
-  return <section className="discussion content-panel"><div className="section-head"><div><h2>Discussion</h2><p>{data.post.comments} public {data.post.comments===1?'comment':'comments'}</p></div></div>
+  return <section className="discussion content-panel"><PanelTop title="Discussion" note={<>{data.post.comments} public {data.post.comments===1?'comment':'comments'}</>}/>
     {rows.length?<div className="comments">{rows.filter(c=>!c.parent_id||!ids.has(c.parent_id)).map(c=><div key={c.id}>{row(c)}{replies.get(c.id)?.map(r=>row(r,true))}</div>)}</div>
       :<p className="panel-padded muted">Be the first to add context.</p>}
     {page.after&&<Button variant="outline" disabled={page.pending} onClick={page.more}>Load more comments</Button>}
@@ -255,6 +255,7 @@ function Discussion({data,boards,base,url,refresh,viewer,staffView,identify}:{
     </div>}
   </section>;
 }
+const fileRules='PNG, JPEG, PDF or text · up to 2 MB';
 const fileTypes='image/png,image/jpeg,application/pdf,text/plain';
 function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:string;url:string;refresh:()=>void;viewer:Viewer|null;staffView:boolean}){
   const [file,setFile]=useState<File>();
@@ -265,7 +266,7 @@ function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:
     e.preventDefault();
     if(!file)return;
     const result=await action.run(async()=>{
-      if(file.size>2097152)throw new Error('Choose a file up to 2 MiB.');
+      if(file.size>2097152)throw new Error('Choose a file up to 2 MB.');
       if(!fileTypes.split(',').includes(file.type))throw new Error('Choose a PNG, JPEG, PDF or text file.');
       const bytes=new Uint8Array(await file.arrayBuffer());
       const chunks:string[]=[];
@@ -275,18 +276,17 @@ function Attachments({data,base,url,refresh,viewer,staffView}:{data:Detail;base:
     if(result){setFile(undefined);refresh();}
   }
   const canAdd=viewer&&!data.post.archived&&(viewer.id===data.post.author_id||staffView);
-  return <section className="content-panel detail-side"><PanelTop title="Attachments">
-      {canAdd&&<FileButton icon label="Choose attachment" accept={fileTypes} choose={chosen=>{action.setError('');setFile(chosen);}}><Paperclip size={16}/></FileButton>}</PanelTop>
+  return <section className="content-panel detail-side"><PanelTop title="Attachments" note={page.rows.length?page.rows.length+(page.after?'+':'')+(page.rows.length===1?' file':' files'):'No attachments yet.'}>
+      {canAdd&&<FileButton icon label="Choose attachment" hint={'Add a file: '+fileRules} accept={fileTypes} choose={chosen=>{action.setError('');setFile(chosen);}}><Paperclip size={16}/></FileButton>}</PanelTop>
     {page.rows.length?<ul className="file-list">{page.rows.map(a=><li key={a.id}><a href={base+'/files/'+a.id}><FileText size={16}/><span>{a.name}</span></a><span>{Math.ceil(a.size/1024)} KB</span>
-      {!data.post.archived&&viewer&&(viewer.id===a.author_id||manager(viewer.role))&&<Button variant="link" className="inline-action" aria-label={'Remove '+a.name} onClick={()=>setRemoving(a)}>Remove</Button>}</li>)}</ul>:<p className="muted">No attachments yet.</p>}
+      {!data.post.archived&&viewer&&(viewer.id===a.author_id||manager(viewer.role))&&<Button variant="link" className="inline-action" aria-label={'Remove '+a.name} onClick={()=>setRemoving(a)}>Remove</Button>}</li>)}</ul>:null}
     {page.after&&<Button variant="outline" disabled={page.pending} onClick={page.more}>Load more attachments</Button>}
     <NoticeBox error={page.error}/>
-    {canAdd&&file&&<form className="chosen-file" onSubmit={uploadFile}><p><FileText size={16} aria-hidden/><span>{file.name}</span></p>
+    {canAdd&&file&&<form className="chosen-file" onSubmit={uploadFile}><p><FileText size={16} aria-hidden/><span>{file.name}</span></p><small>{fileRules}</small>
       <div className="inline"><Button disabled={action.pending} aria-busy={action.pending}><Plus size={16}/> Add attachment</Button>
         <Button type="button" variant="outline" disabled={action.pending} onClick={()=>{setFile(undefined);action.setError('');}}>Cancel</Button></div></form>}
-    {canAdd&&<small>PNG, JPEG, PDF or text · up to 2 MiB</small>}
     {!removing&&<NoticeBox error={action.error} message={action.message}/>}
-    <Closing>{removing&&<Modal title="Remove this attachment?" description={removing.name+' is deleted and cannot be restored.'} close={()=>setRemoving(undefined)}>
+    <Closing>{removing&&<Modal question title="Remove this attachment?" description={removing.name+' is deleted and cannot be restored.'} close={()=>setRemoving(undefined)}>
       <div className="form-stack"><NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={()=>setRemoving(undefined)}>Cancel</Button>
         <Button variant="destructive" disabled={action.pending} onClick={async()=>{const result=await action.run(()=>send(base+'/files/'+removing.id,undefined,'DELETE'),'Attachment removed.');if(result){setRemoving(undefined);refresh();}}}>Remove attachment</Button></div></div>
     </Modal>}</Closing>
@@ -307,7 +307,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
   const report=useCallback((form:string,on:boolean)=>setTyped(now=>now.includes(form)===on?now:on?[...now,form]:now.filter(item=>item!==form)),[]);
   const {leave,leaveTo,question}=useLeave(Boolean(drawer)&&typed.length>0,()=>drawer?.close(),drawer?()=>new URLSearchParams(location.search).get('post')===id:undefined);
   const p=data?.post;
-  const frame=(body:ReactNode,head?:{status:ReactNode;menu:ReactNode})=>drawer?<Modal drawer wide title={p?.title??(error?'Post unavailable':'Loading…')} description={p&&[p.board,p.category].filter(Boolean).join(' · ')} close={leave}
+  const frame=(body:ReactNode,head?:{status:ReactNode;menu:ReactNode})=>drawer?<Modal drawer wide title={p?.title??(error?'Post unavailable':'Loading…')} description={p&&[p.board,p.category].filter(Boolean).join(' · ')} close={leave} asks
     status={head?.status} returnTo={()=>document.querySelector<HTMLElement>(`main a[href$="/post/${id}"]`)}
     actions={p&&<>{head?.menu}<Hint label="Open the full page"><Button asChild variant="ghost" size="icon"><Link href={href+'/staff/post/'+p.id} aria-label="Open the full page"
       onClick={event=>{if(plainClick(event)){event.preventDefault();leaveTo(()=>router.push(href+'/staff/post/'+p.id));}}}><Maximize2/></Link></Button></Hint></>}>{question}<div className="post-record">{body}</div></Modal>
@@ -348,11 +348,11 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
       </section>}
       {staffView&&viewer&&<PostVoters key={'voters'+id} post={p} base={base} viewer={viewer} refresh={refresh} revision={revision}/>}
       <Attachments key={'files'+id} data={data} base={base} url={url} refresh={refresh} viewer={viewer} staffView={staffView}/>
-      {!staffView&&<section className="content-panel detail-side"><h2><MessageCircle size={17}/> Feedback board</h2><p>{p.board}</p><Button asChild variant="outline"><Link href={href}>Browse feedback</Link></Button></section>}
+      {!staffView&&<section className="content-panel detail-side"><PanelTop title="Feedback board" note={p.board}/><Button asChild variant="outline"><Link href={href}>Browse feedback</Link></Button></section>}
       </aside>
     </div>
     <Closing>{editing&&staffView&&data.canManage&&!p.archived&&<EditPost key={p.id} post={p} boards={boards} base={base} close={()=>setEditing(false)} refresh={refresh}/>}</Closing>
-    <Closing>{dialog==='delete'&&<Modal title="Delete this post?" description="It cannot be restored. To hide it and keep it for the team, archive it instead." close={close}>
+    <Closing>{dialog==='delete'&&<Modal question title="Delete this post?" description="It cannot be restored. To hide it and keep it for the team, archive it instead." close={close}>
       <div className="form-stack"><blockquote className="confirm-quote"><strong>{p.title}</strong><p>{[p.votes+(p.votes===1?' vote':' votes'),p.comments+(p.comments===1?' public comment':' public comments'),data.merged.length?data.merged.length+(data.merged.length===1?' merged post':' merged posts'):''].filter(Boolean).join(', ')}</p></blockquote>
         <p className="field-help">Everything on the post is deleted: votes, comments, staff notes, files, the priority score and emails that still wait. Releases lose their link to it. Nobody is told. The activity log keeps the title.</p>
         <NoticeBox error={action.error}/>
@@ -362,7 +362,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
     </Modal>}</Closing>
     <Closing>{dialog==='triage'&&<Triage post={p} boards={boards} base={base} close={close} refresh={refresh} saved={setTriageMessage}/>}</Closing>
     <Closing>{dialog==='merge'&&<MergeDialog post={p} base={base} close={close} refresh={refresh} openTarget={openPost}/>}</Closing>
-    <Closing>{(dialog==='archive'||undo)&&<Modal title={undo?'Unmerge feedback':p.archived?'Restore feedback':'Archive feedback'}
+    <Closing>{(dialog==='archive'||undo)&&<Modal question title={undo?'Unmerge feedback':p.archived?'Restore feedback':'Archive feedback'}
       description={undo?'Restore the original post with its comments and votes.':p.archived?'The post and its original activity will be visible again to its board audience.':'The post will disappear from the board and roadmap. Its history stays available to staff.'} close={close}>
       <div className="form-stack">
        <NoticeBox error={action.error}/>

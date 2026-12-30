@@ -50,11 +50,11 @@ function CustomerSignin({ base, page, embed, slug, revision }: { base: string; p
       <p>Save the secret on your server as <code>FEEDBACK_SECRET</code>. Never put it in a web page or an app. Create the link when the customer clicks, because it works once and ends after 5 minutes. Set <code>email_verified</code> to true only for addresses your product has confirmed. For the page on your website, use <code>feedbackLink(user, &apos;{embed}&apos;)</code> as the address of the frame.</p>
       <CodeSample name="Node.js 20 or later" code={signinExample(page, slug)} />
     </More>
-    <Closing>{secret && <Modal title="Copy your secret" description="It is shown only now. Anyone who has it can take part as any of your customers." close={() => setSecret(undefined)}>
+    <Closing>{secret && <Modal question title="Copy your secret" description="It is shown only now. Anyone who has it can take part as any of your customers." close={() => setSecret(undefined)}>
       <Label>Secret<Input value={secret} readOnly spellCheck={false} onFocus={event => event.target.select()} /></Label>
       <div className="form-actions"><Button variant="outline" onClick={() => setSecret(undefined)}>Done</Button><CopyButton primary text={secret} label="Copy secret" /></div>
     </Modal>}</Closing>
-    <Closing>{ending && <Modal title="Revoke this secret?" description="Links made with it stop working at once, and customers who used them are asked for their email again." close={() => setEnding(undefined)}>
+    <Closing>{ending && <Modal question title="Revoke this secret?" description="Links made with it stop working at once, and customers who used them are asked for their email again." close={() => setEnding(undefined)}>
       <NoticeBox error={removal.error} />
       <div className="form-actions"><Button variant="outline" onClick={() => setEnding(undefined)}>Keep it</Button>
         <Button variant="destructive" disabled={removal.pending} aria-busy={removal.pending} onClick={async () => {

@@ -302,7 +302,7 @@ export async function upload(ctx:Context,id:string,value:unknown) {
   const {user,post}=await authorizeUpload(ctx,id);
   const input=validate(attachment,value), bytes=Buffer.from(input.data,'base64');
   if(!bytes.length || bytes.length>maxBytes || bytes.toString('base64')!==input.data || !matchesFile(bytes,input.mime)) {
-    throw new Problem(400,'Choose a valid PNG, JPEG, PDF or UTF-8 text file up to 2 MiB.');
+    throw new Problem(400,'Choose a valid PNG, JPEG, PDF or UTF-8 text file up to 2 MB.');
   }
   const count=await one<{total:number}>(ctx.db,'SELECT count(*)::int total FROM attachments WHERE post_id=$1',[post.id]);
   if((count?.total??0)>=8) throw new Problem(409,'This post already has eight attachments.');

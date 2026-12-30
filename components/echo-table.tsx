@@ -54,9 +54,9 @@ export function More({ label, children }: { label: string; children: ReactNode }
   return <div className="panel-more"><button type="button" className="more-button" aria-expanded={open} onClick={() => setOpen(!open)}><ChevronRight size={16} aria-hidden="true" />{label}</button>{open && children}</div>;
 }
 /** Picks a file with the app's own button instead of the browser's. With `icon` it is only an icon, and its name is a tooltip. */
-export function FileButton({ label, name, accept, disabled, icon, choose, children }: { label: string; name?: string; accept: string; disabled?: boolean; icon?: boolean; choose: (file: File) => void; children: ReactNode }) {
+export function FileButton({ label, hint = label, name, accept, disabled, icon, choose, children }: { label: string; /** What the tooltip says about an icon. */ hint?: string; name?: string; accept: string; disabled?: boolean; icon?: boolean; choose: (file: File) => void; children: ReactNode }) {
   const button = <Button asChild variant="outline" size={icon ? 'icon' : 'default'}><label data-disabled={disabled || undefined}>{children}
     <input className="sr-only" type="file" aria-label={label} accept={accept} disabled={disabled} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) choose(file); }} /></label></Button>;
-  return <span className="file-button">{icon ? <Hint label={label}>{button}</Hint> : button}
+  return <span className="file-button">{icon ? <Hint label={hint}>{button}</Hint> : button}
     {name && <span className="file-name">{name}</span>}</span>;
 }

@@ -127,8 +127,7 @@ hr { border: 0; border-top: 1px solid var(--border); }
 .post-body { margin: 16px 0 24px; }
 .post-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .post-actions + .notice { margin-top: 12px; }
-.detail-side { padding: 24px; overflow-wrap: anywhere; }
-.detail-side h2 { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+.detail-side { padding: 20px; overflow-wrap: anywhere; }
 .detail-side p { margin-bottom: 10px; }
 .detail-side dl { display: grid; gap: 10px; margin-bottom: 13px; }
 dt { color: var(--muted-foreground); font-size: .75rem; }
@@ -431,13 +430,17 @@ dd { font-weight: 500; }
 .file-name { font-size: 14px; overflow-wrap: anywhere; }
 
 /* A panel's title with its actions at the right. */
-.panel-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+/* The title starts at the top edge with or without buttons, and the buttons add no height. */
+.panel-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .panel-top:last-child { margin-bottom: 0; }
-.panel-top h2 { margin: 0; }
+.panel-top h2 { margin: 0; line-height: 1.5rem; }
+.panel-top > :not(.grow) { flex: none; margin-block-end: -20px; }
 .panel-top p { margin: 2px 0 0; color: var(--muted-foreground); font-size: .875rem; line-height: 1.25rem; }
-.detail-side > small { display: block; margin-top: 8px; }
 .detail-side dl { margin-bottom: 0; }
-.detail-side > .muted { margin-bottom: 0; }
+.detail-side > .file-list > li:first-child { border-top: 0; padding-top: 0; }
+.detail-side > .file-list > li:last-child { padding-bottom: 0; }
+.discussion > .panel-top { padding: 24px 24px 0; }
+.discussion > .panel-padded { padding-block: 0 24px; }
 .chosen-file { display: grid; gap: 10px; margin-top: 12px; }
 .chosen-file p { display: flex; align-items: center; gap: 6px; margin: 0; font-size: .875rem; }
 .chosen-file svg { flex: none; }
@@ -467,6 +470,8 @@ dd { font-weight: 500; }
 .post-record .detail-grid { grid-template-columns: minmax(0, 2.1fr) minmax(240px, 1fr); gap: 16px; }
 @media (max-width: 767px) {
   .evidence { padding: 16px; }
+  .discussion > .panel-top { padding: 16px 16px 0; }
+  .discussion > .panel-padded { padding: 0 16px 16px; }
   .post-record .detail-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
@@ -494,3 +499,6 @@ dd { font-weight: 500; }
 .search-clear > button:hover { color: var(--foreground); }
 @media (max-width: 767px) { .search-clear > button { width: 44px; } }
 @media (max-width: 640px) { .export-button[data-slot=button] { width: 44px; padding: 0; } .export-button span { display: none; } }
+
+/* A click beside a window while it saves: it stays, and says why. */
+.still-saving { position: absolute; inset-block-end: 16px; inset-inline: 0; z-index: 2; width: fit-content; margin-inline: auto; padding: 6px 12px; border-radius: 999px; background: var(--foreground); color: var(--background); font-size: .875rem; }

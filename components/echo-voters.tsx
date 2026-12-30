@@ -38,7 +38,7 @@ function AddVote({ url, close, added }: { url: string; close: () => void; added:
     });
     if (saved) added(saved.emailed === false ? `The vote for ${saved.name} was added, but the email could not be sent.` : `Vote added for ${saved.name}.`);
   }
-  return <Modal drawer title="Add a vote for a customer" description="For someone who asked for this in a call, a message or a meeting. It counts once per person." close={leave}>{question}
+  return <Modal drawer title="Add a vote for a customer" description="For someone who asked for this in a call, a message or a meeting. It counts once per person." close={leave} asks>{question}
     <form className="form-stack" onSubmit={save}>
       <Label>Customer’s email<Input type="email" value={email} onChange={event => setEmail(event.target.value)} maxLength={254} required autoFocus /></Label>
       <Label>Name {isNew ? '' : '(only for someone new)'}<Input value={name} onChange={event => setName(event.target.value)} maxLength={80} required={isNew} /></Label>
@@ -89,7 +89,7 @@ export function PostVoters({ post, base, viewer, refresh, revision }: { post: Po
       {data && !error && <PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage} />}
     </Modal>}</Closing>
     <Closing>{adding && <AddVote url={url} close={() => setAdding(false)} added={text => { setMessage(text); setAdding(false); refresh(); }} />}</Closing>
-    <Closing>{removing && <Modal title={'Remove the vote for ' + removing.name + '?'} description="It no longer counts. They are not told, and you can add it again." close={() => setRemoving(undefined)}>
+    <Closing>{removing && <Modal question title={'Remove the vote for ' + removing.name + '?'} description="It no longer counts. They are not told, and you can add it again." close={() => setRemoving(undefined)}>
       <NoticeBox error={removal.error} />
       <div className="form-actions"><Button variant="outline" onClick={() => setRemoving(undefined)}>Cancel</Button>
         <Button variant="destructive" disabled={removal.pending} onClick={async () => { if (await removal.run(() => send(url + '/' + removing.id, undefined, 'DELETE'))) { setRemoving(undefined); refresh(); } }}>Remove vote</Button></div>

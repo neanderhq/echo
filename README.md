@@ -132,7 +132,7 @@ the tab is open, for one day at most, and sends it in the `X-Echo-Embed` header.
 
 - The portal lists readable boards and allows searching, filters, pagination,
   votes, follows, comments, and uploads. Attachments support PNG, JPEG, PDF or
-  UTF-8 text up to 2 MiB, with up to eight attachments per post.
+  UTF-8 text up to 2 MB, with up to eight attachments per post.
 - Contributors can read staff boards and post internal notes. Managers and
   administrators can triage, archive, merge and publish releases. Administrators
   manage boards, categories, individual grants and team access.

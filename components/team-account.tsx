@@ -5,7 +5,7 @@ import { TeamEmailAlerts } from './echo-email';
 import { PageHeading } from './app-shell';
 import { SettingRow, SettingRows } from './setting-row';
 import { EditValue } from './edit-value';
-import { Closing, Modal, NoticeBox, send, useAction, useOpenForm } from './echo-ui';
+import { CancelButton, Closing, Modal, NoticeBox, send, useAction, useOpenForm } from './echo-ui';
 import { SecretInput } from './secret-input';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
@@ -23,7 +23,7 @@ function ChangePassword({ base, email, close, saved }: { base: string; email: st
       <div className="grid gap-1.5"><Label htmlFor="new-password">New password</Label><SecretInput id="new-password" what="new password" autoComplete="new-password" value={next} onChange={event => setNext(event.target.value)} minLength={12} maxLength={128} aria-describedby="new-password-help" required /></div>
       <p className="field-help" id="new-password-help">Use at least 12 characters.</p>
       <NoticeBox error={action.error} />
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button>
+      <div className="form-actions"><CancelButton/>
         <Button disabled={action.pending} aria-busy={action.pending}>Change password</Button></div>
     </form>
   </Modal>;

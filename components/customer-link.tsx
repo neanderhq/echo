@@ -38,7 +38,7 @@ export function useCustomerLink(base: string, company: string, signedIn: () => v
     return () => { clearTimeout(start); removeEventListener('hashchange', arrive); };
   }, [exchange]);
   const close = () => setAsking(undefined);
-  const question = <Closing>{asking && <Modal title={'Continue as ' + asking.name + '?'} description={`You are using this page as ${asking.current}. The link you opened from ${company} is for ${asking.name}.`} close={close}>
+  const question = <Closing>{asking && <Modal question title={'Continue as ' + asking.name + '?'} description={`You are using this page as ${asking.current}. The link you opened from ${company} is for ${asking.name}.`} close={close}>
     <NoticeBox error={action.error} />
     <div className="form-actions">
       <Button variant="outline" disabled={action.pending} onClick={close}>Stay as {asking.current}</Button>

@@ -6,7 +6,7 @@ import { PageHeading, PanelHeading } from './app-shell';
 import { Cell, ListCount, ListTable, MainCell, MenuCell, Row, SearchBox } from './echo-table';
 import { useState, type FormEvent } from 'react';
 import type { CandidateRanking, CandidateScore, PrioritizationSettings, RankedCandidate } from '../lib/echo/candidate-model';
-import { Closing, Empty, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
+import { CancelButton, Closing, Empty, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
 import { Button } from './ui/button';
 import { DropdownMenuItem } from './ui/dropdown-menu';
 import { Input } from './ui/input';
@@ -68,7 +68,7 @@ function ScoreEditor({ base, candidate, settings, close, saved }: {
       </Label>
       <NoticeBox error={action.error}/>
       <div className="form-actions">
-        <Button type="button" variant="outline" onClick={close}>Cancel</Button>
+        <CancelButton/>
         <Button disabled={action.pending} aria-busy={action.pending}>Save score</Button>
       </div>
     </form>
@@ -115,7 +115,7 @@ function SettingsEditor({ base, settings, close, saved }: {
       </fieldset>
       <NoticeBox error={action.error}/>
       <div className="form-actions">
-        <Button type="button" variant="outline" onClick={close}>Cancel</Button>
+        <CancelButton/>
         <Button disabled={action.pending} aria-busy={action.pending}>Save settings</Button>
       </div>
     </form>

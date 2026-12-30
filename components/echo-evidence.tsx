@@ -5,7 +5,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import type { EvidenceKind, EvidenceSource } from '../lib/echo/candidate-model';
 import type { Post } from '../lib/echo/model';
 import { SearchBox } from './echo-table';
-import { Closing, Empty, When, Loading, Modal, NoticeBox, PageNav, send, useAction, useData, useLast, usePaused } from './echo-ui';
+import { CancelButton, Closing, Empty, When, Loading, Modal, NoticeBox, PageNav, send, useAction, useData, useLast, usePaused } from './echo-ui';
 import { ButtonGroup, Hint, PanelTop } from './button-group';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -76,7 +76,7 @@ function SupportForm({ base, id, close, saved }: { base: string; id: string; clo
       <NoticeBox error={action.error}/>
       <div className="form-actions">
         <Button disabled={action.pending} aria-busy={action.pending}>Record and link</Button>
-        <Button type="button" variant="outline" onClick={close}>Cancel</Button>
+        <CancelButton/>
       </div>
     </form>
   </Modal>;
@@ -104,10 +104,10 @@ export function CandidateEvidence({ base, post, canWrite, link }: { base: string
       {canWrite && state?.data && <ButtonGroup label="Add evidence">{additions.map(({ kind, name, short, icon: Glyph }) =>
         <Hint key={kind} label={name}><Button type="button" variant="outline" aria-label={name} onClick={() => setPicker(kind)}><Glyph /><span className="group-word">{short}</span></Button></Hint>)}</ButtonGroup>}
     </PanelTop>
-    <div className="mt-3 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       <NoticeBox error={state?.error || action.error} retry={state?.retry} message={message || action.message}/>
       {!state ? <Loading/> : sources.length > 0 ? <ul className="divide-y">
-        {sources.map(source => <li key={source.kind + source.id} className="flex items-start justify-between gap-3 py-3">
+        {sources.map(source => <li key={source.kind + source.id} className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
           <div className="min-w-0 break-words">
             <p className="text-sm font-medium">{source.kind === 'submission' ?
               link(source.id, source.title) : source.title}</p>

@@ -59,7 +59,7 @@ function ReleaseEditor({entry,base,href,close,refresh}:{entry?:Release;base:stri
     const result=await action.run(()=>send(base+'/releases'+(entry?'/'+entry.id:''),entry?{...value,version:entry.version}:value));
     if(result){refresh();close();}
   }
-  return <Modal drawer title={entry?'Edit release':'New release'} description="Review the entry as customers will see it before publishing." close={leave}>{question}
+  return <Modal drawer title={entry?'Edit release':'New release'} description="Review the entry as customers will see it before publishing." close={leave} asks>{question}
     <form className="form-stack" onSubmit={save}>
       <div className="board-tabs justify-self-start" role="group" aria-label="View" data-slide-track=""><SlideMark className="rounded-md bg-[var(--segment-active)] shadow-sm"/><Button type="button" variant="ghost" aria-pressed={!preview} onClick={()=>setPreview(false)}>Edit</Button><Button type="button" variant="ghost" aria-pressed={preview} onClick={()=>setPreview(true)}>Preview</Button></div>
       {preview?<ReleaseCard entry={{id:entry?.id??'',title:title||'Untitled release',body,kind,labels:splitWords(labels),published_at:entry?.published_at??null,version:entry?.version??0,links}} href={href} detail/>:<>
@@ -104,12 +104,12 @@ export function StaffReleases({base,href,revision,refresh}:{base:string;href:str
   </Row>)}</ListTable><div className="list-end"><ListCount total={data.length} one="release" many="releases"/></div></>}
   {!publication&&!deleting&&<NoticeBox message={action.message}/>}
   <Closing>{(creating||editor)&&<ReleaseEditor entry={creating?undefined:editor} base={base} href={href} close={()=>{setEditor(undefined);if(creating)setCreating(false);}} refresh={refresh}/>}</Closing>
-  <Closing>{publication&&<Modal title={publication.published_at?'Unpublish release':'Publish release'} description={publication.title} close={()=>setPublication(undefined)}><div className="form-stack">
+  <Closing>{publication&&<Modal question title={publication.published_at?'Unpublish release':'Publish release'} description={publication.title} close={()=>setPublication(undefined)}><div className="form-stack">
     <p>{publication.published_at?'This entry will disappear from the public changelog. It stays here as a draft, which you can edit or delete.':'The entry will appear on the public changelog with today’s publication date.'}</p>
     <NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={()=>setPublication(undefined)}>Cancel</Button>
       <Button disabled={action.pending} onClick={async()=>{const result=await action.run(()=>send(base+'/releases/'+publication.id+'/publication',{version:publication.version,published:!publication.published_at}),publication.published_at?'Release returned to draft.':'Release published.');if(result){refresh();setPublication(undefined);}}}><Rocket size={16}/> {publication.published_at?'Confirm unpublish':'Publish now'}</Button></div>
   </div></Modal>}</Closing>
-  <Closing>{deleting&&<Modal title="Delete this release?" description="It cannot be restored." close={()=>setDeleting(undefined)}><div className="form-stack">
+  <Closing>{deleting&&<Modal question title="Delete this release?" description="It cannot be restored." close={()=>setDeleting(undefined)}><div className="form-stack">
     <blockquote className="confirm-quote"><strong>{deleting.title}</strong></blockquote>
     <p className="field-help">The release and its notes are deleted. {deleting.links.length>0&&'Linked feedback posts stay as they are. '}The activity log keeps the title.</p>
     <NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={()=>setDeleting(undefined)}>Cancel</Button>

@@ -7,7 +7,7 @@ import { Choice, ChoiceItem } from './echo-choice';
 import { useState, type FormEvent } from 'react';
 import { Mail, X } from 'lucide-react';
 import { Cell, ListTable, MainCell, MenuCell, Row } from './echo-table';
-import { Loading, Modal, NoticeBox, send, useAction, useData, When } from './echo-ui';
+import { CancelButton, Loading, Modal, NoticeBox, send, useAction, useData, When } from './echo-ui';
 import { DropdownMenuItem } from './ui/dropdown-menu';
 
 type Invitation = {id:string;email:string;role:'admin'|'manager'|'contributor';expires_at:string};
@@ -28,7 +28,7 @@ export function InviteTeammate({base,close,sent}:{base:string;close:()=>void;sen
       </Choice>
       <p className="field-help">{role==='admin'?'Admins can manage people, permissions, feedback, and boards.':role==='manager'?'Managers can triage feedback and publish releases.':'Contributors can view staff feedback and add internal notes.'}</p>
       <NoticeBox error={action.error}/>
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button>
+      <div className="form-actions"><CancelButton/>
         <Button disabled={action.pending}>Send invitation</Button></div>
     </form>
   </Modal>;

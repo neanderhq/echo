@@ -228,7 +228,7 @@ export async function checkDrawer(origin, done = name => console.log('PASS ' + n
     await at(id);
 
     const picker = drawer.getByLabel('Choose attachment');
-    await expect(drawer.getByText('PNG, JPEG, PDF or text · up to 2 MiB')).toBeVisible();
+    await expect(drawer.getByText('No attachments yet.')).toBeVisible();
     await picker.setInputFiles({ name: 'mistake.txt', mimeType: 'text/plain', buffer: Buffer.from('wrong file') });
     await drawer.locator('.chosen-file').getByRole('button', { name: 'Cancel' }).click();
     await expect(drawer.locator('.chosen-file')).toHaveCount(0);

@@ -50,6 +50,9 @@ export function useData<T>(url:string|null,revision=0){
   },[url,revision,attempt]);
   return (state?.url===url?state:url?kept.get(url):undefined) as (Kept&{data?:T})|undefined;
 }
+/** Everything being saved now, with its start. A window stays open meanwhile, but a request that hangs never locks it. */
+const running=new Map<object,number>();
+const saving=()=>[...running.values()].some(start=>Date.now()-start<15000);
 export function useAction(){
   const [pending,setPending]=useState(false);
   const [error,setError]=useState('');
@@ -58,10 +61,12 @@ export function useAction(){
   const run=async<T,>(action:()=>Promise<T>,success?:string)=>{
     if(lock.current)return;
     lock.current=true;
+    const job={};
+    running.set(job,Date.now());
     setPending(true); setError('');setMessage('');
     try { const result=await action(); if(success)setMessage(success);return result; }
     catch(error){setError(error instanceof Error?error.message:'Try again.');}
-    finally{lock.current=false;setPending(false);}
+    finally{lock.current=false;running.delete(job);setPending(false);}
   };
   return {pending,error,message,run,setError};
 }
@@ -150,23 +155,68 @@ export function useOpenForm(name:string):[boolean,(open:boolean)=>void]{
   }];
 }
 const InDrawer=createContext(false);
+/** Closes the window it stands in, exactly like the cross: with text that is not saved it asks first. */
+export function CancelButton({children='Cancel'}:{children?:ReactNode}){
+  return <DialogClose asChild><Button type="button" variant="outline">{children}</Button></DialogClose>;
+}
+function Discard({stay,go}:{stay:()=>void;go:()=>void}){
+  return <Modal question title="Discard what you typed?" description="Your text is not saved yet." close={stay}>
+    <div className="form-actions"><Button type="button" variant="outline" onClick={stay}>Keep editing</Button>
+      <Button type="button" variant="destructive" onClick={go}>Discard</Button></div></Modal>;
+}
+/** A field that holds someone's own text. A search does not. */
+const textField=(item:EventTarget|null):item is HTMLInputElement|HTMLTextAreaElement=>item instanceof HTMLTextAreaElement||
+  item instanceof HTMLInputElement&&!['search','checkbox','radio','file','hidden','button','submit','range'].includes(item.type);
+/** A menu, a list or a small panel is open on top. Tooltips do not count. */
+const menuOpen=()=>Boolean(document.querySelector('[data-radix-popper-content-wrapper] > [data-state=open]'));
 /**
  * A small window for a few fields. Longer forms and lists use `drawer`, which opens at the side over the page.
  * Inside an open drawer everything is a window, so one drawer never covers another.
  * `list` is for a window whose list is long: only that scrolls. With `tall` it keeps one height, so nothing jumps during a search.
  * `escape` may use the Escape key first, and returns true when it did.
+ * A click on the dimmed area closes it like the cross. A `question` waits for its answer, so there it only moves a little.
+ * Text that is not saved is asked about here, unless the form does so itself: then it has `asks`.
  * `wide` is for a record. `status` and `actions` stand in its head, and `returnTo` finds its row, which gets the focus back.
  */
-export function Modal({title,description,children,close,drawer:side=false,wide=false,list=false,tall=false,escape,status,actions,returnTo}:{list?:boolean;tall?:boolean;escape?:()=>boolean;title:string;description?:string;children:ReactNode;close:()=>void;drawer?:boolean;wide?:boolean;status?:ReactNode;actions?:ReactNode;returnTo?:()=>HTMLElement|null}){
+export function Modal({title,description,children,close,drawer:side=false,wide=false,list=false,tall=false,escape,question=false,asks=false,status,actions,returnTo}:{question?:boolean;asks?:boolean;list?:boolean;tall?:boolean;escape?:()=>boolean;title:string;description?:string;children:ReactNode;close:()=>void;drawer?:boolean;wide?:boolean;status?:ReactNode;actions?:ReactNode;returnTo?:()=>HTMLElement|null}){
   const inside=useContext(InDrawer), drawer=side&&!inside;
   const origin=useRef<HTMLElement|null>(null);
   const closing=useContext(ClosingContext);
-  return <Dialog open={!closing} onOpenChange={open=>{if(!open)close();}}>
-    <DialogContent showCloseButton={false} data-drawer={drawer?'':undefined}
+  const content=useRef<HTMLDivElement>(null), first=useRef(new Map<HTMLInputElement|HTMLTextAreaElement,string>());
+  const [asking,setAsking]=useState(false), [waiting,setWaiting]=useState(false);
+  const remember=(item:EventTarget|null)=>{if(textField(item)&&content.current?.contains(item)&&!first.current.has(item))first.current.set(item,item.value);};
+  // Shows that the click arrived, although the window stays.
+  const nudge=()=>content.current?.animate(matchMedia('(prefers-reduced-motion: reduce)').matches
+    ?[{outline:'3px solid var(--focus-soft)'},{outline:'3px solid transparent'}]:[{scale:1},{scale:1.012},{scale:1}],{duration:220,easing:'ease-out'});
+  const leave=()=>{
+    if(saving()){setWaiting(true);nudge();return;}
+    if(!asks&&[...first.current].some(([item,value])=>item.isConnected&&item.value!==value))setAsking(true);
+    else close();
+  };
+  const outside=useRef(()=>{});
+  useEffect(()=>{outside.current=()=>{if(closing)return;if(question&&!saving())nudge();else leave();};});
+  useEffect(()=>{
+    // The press and the release must both be on this window's own dimmed area. A press that closes a menu does only that.
+    let armed=false;
+    const mine=(event:Event)=>Boolean(content.current)&&event.target===content.current?.previousElementSibling;
+    const down=(event:PointerEvent)=>{armed=mine(event)&&!menuOpen();};
+    const click=(event:Event)=>{if(armed&&mine(event)){event.stopPropagation();outside.current();}armed=false;};
+    window.addEventListener('pointerdown',down,true);
+    window.addEventListener('click',click,true);
+    return ()=>{window.removeEventListener('pointerdown',down,true);window.removeEventListener('click',click,true);};
+  },[]);
+  useEffect(()=>{
+    if(!waiting)return;
+    const timer=setInterval(()=>{if(!saving())setWaiting(false);},100);
+    return ()=>clearInterval(timer);
+  },[waiting]);
+  return <Dialog open={!closing} onOpenChange={open=>{if(!open)leave();}}>
+    <DialogContent ref={content} onFocusCapture={event=>remember(event.target)} showCloseButton={false} data-drawer={drawer?'':undefined}
       className={drawer?wide?'form-drawer record-drawer':'form-drawer':list?tall?'list-window tall sm:max-w-xl':'list-window sm:max-w-xl':'max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl'}
       {...(!description?{'aria-describedby':undefined}:{})}
       onOpenAutoFocus={event=>{
         if(document.activeElement instanceof HTMLElement)origin.current=document.activeElement;
+        content.current?.querySelectorAll('input,textarea').forEach(remember);
         if(!list||!(event.target instanceof HTMLElement))return;
         // Straight to the search. On a phone that would open the keyboard, so there the window itself takes the focus.
         event.preventDefault();
@@ -183,6 +233,8 @@ export function Modal({title,description,children,close,drawer:side=false,wide=f
         {status}<div className="dialog-tools">{actions}<DialogClose asChild><Button variant="ghost" size="icon" aria-label="Close dialog"><X/></Button></DialogClose></div>
       </DialogHeader>
       {drawer?<InDrawer value={true}><div className="drawer-body">{children}</div></InDrawer>:children}
+      {waiting&&<p className="still-saving" role="status">Still saving…</p>}
+      <Closing>{asking&&<Discard stay={()=>setAsking(false)} go={()=>{setAsking(false);close();}}/>}</Closing>
     </DialogContent>
   </Dialog>;
 }
@@ -243,9 +295,7 @@ export function useLeave(changed:boolean,close:()=>void,stays?:()=>boolean){
   },[changed,guarded,address]);
   useEffect(()=>{if(!changed)allowed.current=false;},[changed]);
   const leaveTo=(go:()=>void)=>{if(changed)setAsking({go});else go();};
-  const question=<Closing>{asking&&<Modal title="Discard what you typed?" description="Your text is not saved yet." close={()=>setAsking(undefined)}>
-    <div className="form-actions"><Button type="button" variant="outline" onClick={()=>setAsking(undefined)}>Keep editing</Button>
-      <Button type="button" variant="destructive" onClick={()=>{setAsking(undefined);asking.go();}}>Discard</Button></div></Modal>}</Closing>;
+  const question=<Closing>{asking&&<Discard stay={()=>setAsking(undefined)} go={()=>{setAsking(undefined);asking.go();}}/>}</Closing>;
   return {leave:()=>leaveTo(close),leaveTo,question};
 }
 /** The value once typing has paused, for requests. */

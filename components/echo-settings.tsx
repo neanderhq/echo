@@ -15,7 +15,7 @@ import { Cell, ListCount, ListTable, MainCell, MenuCell, Row, SearchBox } from '
 import { audiences, roles, raisesRole, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
 import { InitialsAvatar } from './initials-avatar';
 import { InviteTeammate, PendingInvitations } from './echo-invitations';
-import { Closing, When,Empty,Loading,Modal,NoticeBox,PageNav,RequestProblem,StatusBadge,send,useAction,useData,useOpenForm } from './echo-ui';
+import { CancelButton, Closing, When,Empty,Loading,Modal,NoticeBox,PageNav,RequestProblem,StatusBadge,send,useAction,useData,useOpenForm } from './echo-ui';
 
 type MemberList={members:Member[];total:number;page:number;pageSize:number};
 const audienceNames:Record<Audience,string>={public:'Public',staff:'Staff only',custom:'By invitation'};
@@ -41,7 +41,7 @@ function BoardEditor({board,base,close,refresh}:{board?:Board;base:string;close:
       <Choice label="Audience" value={audience} onValueChange={next=>setAudience(next as Audience)}>{audiences.map(a=><ChoiceItem key={a} value={a}>{audienceNames[a]}</ChoiceItem>)}</Choice>
       <p className="field-help">{audience==='public'?'Anyone can read the board. People confirm their email when they first take part.':audience==='staff'?'Workspace staff can read and contribute.':'Staff and individually granted workspace accounts can read and contribute.'}</p>
       <NoticeBox error={action.error}/>
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending}>Save board</Button></div>
+      <div className="form-actions"><CancelButton/><Button disabled={action.pending}>Save board</Button></div>
     </form>
   </Modal>;
 }
@@ -73,9 +73,9 @@ function Categories({board,base,refresh,close}:{board:Board;base:string;refresh:
         <Label className="grow">New category<Input required maxLength={50} value={name} onChange={e=>setName(e.target.value)}/></Label><Button variant="outline" disabled={action.pending}>Add</Button>
       </form>
       {!gone&&<NoticeBox error={action.error} message={action.message}/>}
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Done</Button></div>
+      <div className="form-actions"><CancelButton>Done</CancelButton></div>
     </div>
-    <Closing>{gone&&<Modal title={'Remove '+gone.name+'?'} description={count?`${count} ${count===1?'post uses':'posts use'} this category. No post is deleted.`:'No posts use this category.'} close={()=>setRemoving(undefined)}>
+    <Closing>{gone&&<Modal question title={'Remove '+gone.name+'?'} description={count?`${count} ${count===1?'post uses':'posts use'} this category. No post is deleted.`:'No posts use this category.'} close={()=>setRemoving(undefined)}>
       <div className="form-stack">
         {count>0&&<Choice label="Move these posts to" value={moveTo} onValueChange={setMoveTo}><ChoiceItem value="">Uncategorized</ChoiceItem>{board.categories.filter(c=>c.id!==gone.id).map(c=><ChoiceItem key={c.id} value={c.id}>{c.name}</ChoiceItem>)}</Choice>}
         <NoticeBox error={action.error}/>
@@ -102,7 +102,7 @@ function Grants({board,base,revision,refresh,close}:{board:Board;base:string;rev
   return <Modal list title="Manage board access" description={board.name} close={close}><div className="form-stack list-scroll" tabIndex={-1}>
     {!grantList?.data&&!grantList?.error?<Loading/>:grantList?.data?.length?<ul className="compact-list">{grantList.data.map(person=><li key={person.id}><span>{person.name}</span><Button type="button" variant="link" className="inline-action" aria-label={'Revoke '+person.name} disabled={action.pending} onClick={()=>change(person.id,false)}>Revoke</Button></li>)}</ul>:<p className="muted">No individual grants.</p>}
     <form className="inline" onSubmit={e=>{e.preventDefault();setQ(draft);setPage(1);setAccount('');}}>
-      <Label className="grow">Find a customer<Input value={draft} onChange={e=>setDraft(e.target.value)} maxLength={100}/></Label><Button variant="outline">Search</Button>
+      <Label className="grow">Find a customer<Input type="search" value={draft} onChange={e=>setDraft(e.target.value)} maxLength={100}/></Label><Button variant="outline">Search</Button>
     </form>
     {team?.data&&<><Choice label="Customer" value={account} onValueChange={next=>setAccount(next)}><ChoiceItem value="">Select a customer</ChoiceItem>
       {team.data.members.filter(m=>m.active&&!grantList?.data?.some(p=>p.id===m.id)).map(m=><ChoiceItem key={m.id} value={m.id}>{m.name} · {m.email}</ChoiceItem>)}</Choice>
@@ -167,7 +167,7 @@ export function BoardsSettings({base,href,boards,revision,refresh}:{base:string;
     {mode?.kind!=='archive'&&(action.error||action.message)&&<div className="after-list"><NoticeBox error={action.error} message={action.message}/></div>}
     <Closing>{(creating||mode?.kind==='edit'&&board)&&<BoardEditor board={creating?undefined:board} base={base} close={close} refresh={refresh}/>}</Closing>
     <Closing>{mode?.kind==='categories'&&board&&<Categories board={board} base={base} close={close} refresh={refresh}/>}</Closing>
-    <Closing>{mode?.kind==='archive'&&board&&!board.archived&&<Modal title={'Archive '+board.name+'?'} description={`Customers can no longer open this board${board.total?` or its ${board.total} ${board.total===1?'post':'posts'}`:''}, and links to them stop working.`} close={close}>
+    <Closing>{mode?.kind==='archive'&&board&&!board.archived&&<Modal question title={'Archive '+board.name+'?'} description={`Customers can no longer open this board${board.total?` or its ${board.total} ${board.total===1?'post':'posts'}`:''}, and links to them stop working.`} close={close}>
       <div className="form-stack"><p className="field-help">Nothing is deleted and nobody is told. The team still finds the posts under Filters, Visibility, Archived. Restoring the board brings them back with their votes and comments.</p>
         <NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending} onClick={()=>void putAway(board,true)}>Archive board</Button></div></div>
     </Modal>}</Closing>
@@ -214,14 +214,14 @@ function MemberEditor({m,base,refresh,close}:{m:Member;base:string;refresh:()=>v
       {!active&&m.active&&<p className="field-help">Existing sessions lose access when this change is saved.</p>}
       {confirmSignIn&&<Label>Your current password<Input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} autoFocus required maxLength={128}/></Label>}
       <NoticeBox error={action.error}/>
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button disabled={action.pending||inactiveStaff||(confirmSignIn&&!password)||Boolean(requiresVerified&&(!m.replacement||!confirmVerified))}>Save member</Button></div>
+      <div className="form-actions"><CancelButton/><Button disabled={action.pending||inactiveStaff||(confirmSignIn&&!password)||Boolean(requiresVerified&&(!m.replacement||!confirmVerified))}>Save member</Button></div>
     </form>
   </Modal>;
 }
 const amount=(n:number,name:string)=>n+' '+name+(n===1?'':'s');
 function BlockCustomer({m,base,refresh,close}:{m:Member;base:string;refresh:()=>void;close:()=>void}){
   const action=useAction();
-  return <Modal title={'Block '+m.name+'?'} description="They can no longer post, comment, vote or follow, and get no more emails from this workspace." close={close}>
+  return <Modal question title={'Block '+m.name+'?'} description="They can no longer post, comment, vote or follow, and get no more emails from this workspace." close={close}>
     <div className="form-stack"><p className="field-help">They are signed out now and can still read the public page. What they wrote and their votes stay. They are not told, and you can unblock them at any time.</p>
       <NoticeBox error={action.error}/><div className="form-actions"><Button variant="outline" onClick={close}>Cancel</Button>
         <Button variant="destructive" disabled={action.pending} onClick={async()=>{if(await action.run(()=>send(base+'/members/'+m.id,{role:m.role,active:false,version:m.version}))){refresh();close();}}}>Block customer</Button></div></div>
@@ -233,7 +233,7 @@ function EraseCustomer({m,base,refresh,close}:{m:Member;base:string;refresh:()=>
   const [email,setEmail]=useState('');
   const action=useAction();
   const {data,error,retry}=useData<{posts:number;comments:number;files:number;votes:number}>(base+'/members/'+m.id+'/content')??{};
-  return <Modal title="Delete customer data" description={m.name+' · '+address} close={close}>
+  return <Modal question title="Delete customer data" description={m.name+' · '+address} close={close}>
     <form className="form-stack" onSubmit={async (e:FormEvent)=>{e.preventDefault();if(await action.run(()=>send(base+'/members/'+m.id+'/erase',{email,content}))){refresh();close();}}}>
       {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:<>
         <p>{amount(data.posts,'post')}, {amount(data.comments,'comment')}, {amount(data.votes,'vote')} and {amount(data.files,'file')}.</p>
@@ -243,7 +243,7 @@ function EraseCustomer({m,base,refresh,close}:{m:Member;base:string;refresh:()=>
         <p><strong>This cannot be undone.</strong></p>
         <Label>Type {address} to confirm<Input value={email} onChange={e=>setEmail(e.target.value)} autoComplete="off" maxLength={254} required/></Label>
         <NoticeBox error={action.error}/></>}
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Cancel</Button>
+      <div className="form-actions"><CancelButton/>
         <Button variant="destructive" disabled={!data||action.pending||email.trim().toLowerCase()!==address}>Delete customer data</Button></div>
     </form>
   </Modal>;

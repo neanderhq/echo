@@ -43,7 +43,7 @@ export function CreatePost({base,href,boards,board,viewer,identify,close,refresh
     event.preventDefault();
     void action.submit({kind:'post',board:selected,title,body,category:category||null,key},saved=>{refresh();if(!inPlace||!saved.id)close();if(saved.id)onOpen(saved.id);});
   }
-  return <Modal drawer title="Share feedback" description="Tell us what you want to do and what’s getting in the way." close={leave}>{question}
+  return <Modal drawer title="Share feedback" description="Tell us what you want to do and what’s getting in the way." close={leave} asks>{question}
     <form className="form-stack" onSubmit={submit}>
       <Choice label="Board" required value={selected} onValueChange={next=>{setSelected(next);setCategory('');}}>
         {boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}{b.audience==='public'?'':' · restricted'}</ChoiceItem>)}</Choice>
