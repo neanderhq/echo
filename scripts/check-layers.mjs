@@ -91,7 +91,7 @@ export async function checkLayers(origin, done = name => console.log('PASS ' + n
       const row = page.getByRole('link', { name: 'Layers ' + mark, exact: true }), drawer = page.locator(open + '.record-drawer');
       await row.click();
       await expect(drawer.locator('.detail-grid')).toBeVisible(); await settled(page);
-      const neighbour = await page.getByRole('link', { name: 'Neighbour ' + mark, exact: true }).boundingBox();
+      const neighbour = await page.locator('.post-row a', { hasText: 'Neighbour ' + mark }).first().boundingBox();
       const free = (await drawer.boundingBox()).x;
       await beside(page, Math.min(neighbour.x + 6, free - 4), neighbour.y + neighbour.height / 2);
       await expect(drawer).toHaveCount(0);
