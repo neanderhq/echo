@@ -153,7 +153,7 @@ const InDrawer=createContext(false);
 /**
  * A small window for a few fields. Longer forms and lists use `drawer`, which opens at the side over the page.
  * Inside an open drawer everything is a window, so one drawer never covers another.
- * `wide` is for a record. `status` and `actions` stand in its head.
+ * `wide` is for a record. `status` and `actions` stand in its head, and `returnTo` finds its row, which gets the focus back.
  */
 export function Modal({title,description,children,close,drawer:side=false,wide=false,status,actions,returnTo}:{title:string;description?:string;children:ReactNode;close:()=>void;drawer?:boolean;wide?:boolean;status?:ReactNode;actions?:ReactNode;returnTo?:()=>HTMLElement|null}){
   const inside=useContext(InDrawer), drawer=side&&!inside;
@@ -164,7 +164,7 @@ export function Modal({title,description,children,close,drawer:side=false,wide=f
       className={drawer?wide?'form-drawer record-drawer':'form-drawer':'max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl'}
       {...(!description?{'aria-describedby':undefined}:{})}
       onOpenAutoFocus={()=>{if(document.activeElement instanceof HTMLElement)origin.current=document.activeElement;}}
-      onCloseAutoFocus={e=>{e.preventDefault();const opener=origin.current;(opener?.isConnected&&opener!==document.body?opener:returnTo?.())?.focus();}}
+      onCloseAutoFocus={e=>{e.preventDefault();const opener=origin.current;(returnTo?.()??(opener?.isConnected?opener:null))?.focus();}}
       onPointerDownOutside={e=>e.preventDefault()} data-motion={drawer?'drawer':'dialog'}
       onClickCapture={e=>{if(closing){e.preventDefault();e.stopPropagation();}}}
       onSubmitCapture={e=>{if(closing){e.preventDefault();e.stopPropagation();}}}>

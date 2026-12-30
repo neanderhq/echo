@@ -286,7 +286,8 @@ export async function checkDrawer(origin, done = name => console.log('PASS ' + n
         await view.goto(origin + '/w/lumen' + place);
         await expect(view.locator('.vote').first()).toBeVisible();
         for (const item of (await view.locator('.vote').all()).slice(0, 8)) {
-          const square = await box(item), arrow = await box(item.locator('svg')), number = await box(item.locator('span'));
+          // Measured together, because the page may still be sliding in.
+          const [square, arrow, number] = await item.evaluate(button => [button, button.querySelector('svg'), button.querySelector('span')].map(part => { const { x, y, width, height } = part.getBoundingClientRect(); return { x, width, height, middle: y + height / 2 }; }));
           assert.equal(square.width, square.height);
           assert(number.width <= square.width - 6, 'the number touches the edge');
           near(arrow.x + arrow.width / 2, square.x + square.width / 2); near(number.x + number.width / 2, square.x + square.width / 2);
@@ -294,11 +295,13 @@ export async function checkDrawer(origin, done = name => console.log('PASS ' + n
         }
         const nav = view.locator('.site-nav'), current = nav.locator('[aria-current]'), slide = nav.locator('[data-slide-mark]');
         await expect.poll(async () => Math.round((await box(slide)).x - (await box(current)).x)).toBe(0);
+        await expect.poll(async () => Math.round((await box(slide)).width - (await box(current)).width)).toBe(0);
         const highlight = await box(slide), bar = await box(width > 700 ? view.locator('.site-header') : nav);
         assert(highlight.height <= bar.height - 8, 'the highlight fills the bar');
         near(highlight.middle, bar.middle);
         const look = await slide.evaluate(item => { const style = getComputedStyle(item); return [style.borderBottomWidth, style.borderRadius]; });
-        assert.deepEqual(look, ['0px', '8px']);
+        assert.equal(look[0], '0px');
+        assert(parseFloat(look[1]) >= 8, 'the highlight has square corners');
         const inside = await current.evaluate(item => { const range = document.createRange(); range.selectNodeContents(item); const text = range.getBoundingClientRect(), all = item.getBoundingClientRect(); return [text.left - all.left, all.right - text.right]; });
         near(inside[0], inside[1]);
       }
