@@ -144,7 +144,7 @@ export async function checkLayers(origin, done = name => console.log('PASS ' + n
       // Customers and the menu on a phone.
       const visitor = await (await browser.newContext({ viewport: options.viewport ?? { width: 1440, height: 900 }, hasTouch: kind === 'touch' })).newPage();
       await visitor.goto(origin + '/w/lumen');
-      const share = visitor.getByRole('button', { name: 'Share feedback' }).first();
+      const share = visitor.getByRole('button', { name: 'New post' }).first();
       await share.click(); await expect(visitor.locator(open)).toHaveCount(1); await settled(visitor);
       await beside(visitor); await expect(visitor.locator(open)).toHaveCount(0); await settled(visitor);
       await share.click(); await settled(visitor);
