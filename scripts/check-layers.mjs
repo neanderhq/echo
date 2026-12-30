@@ -36,8 +36,8 @@ export async function checkLayers(origin, done = name => console.log('PASS ' + n
       ['Who voted', record, press('See who voted')], ['Add a vote', record, press('Add a vote for a customer'), 'Customer’s email'],
       ['Link a submission', record, press('Link submission')], ['Link an observation', record, press('Link support observation')], ['Record an observation', record, press('Record support observation'), 'Summary'],
       ['Delete post', record, menu(own, 'Delete post'), null, true], ['Archive post', record, menu(own, 'Archive post'), null, true],
-      ['Scoring settings', '/prioritization', press('Scoring settings')], ['New release', '/releases', press('New release'), 'Title'],
-      ['New board', '/settings/boards', press('New board'), 'Name'], ['Invite teammate', '/people', press('Invite teammate'), 'Email address'], ['Change password', '/settings/password', press('Change password'), 'Current password'],
+      ['Scoring settings', '/prioritization', press('Scoring settings')], ['New release', '/releases', press('New release'), 'Release title'],
+      ['New board', '/settings/boards', press('New board'), 'Name'], ['Invite teammate', '/people', press('Invite teammate'), 'Email'], ['Change password', '/settings/password', press('Change password'), 'Current password'],
     ];
     for (const [kind, options, beside] of [['mouse', {}, (page, x = 4, y = 450) => page.mouse.click(x, y)], ['touch', { viewport: { width: 820, height: 1100 }, hasTouch: true }, (page, x = 4, y = 450) => page.touchscreen.tap(x, y)]]) {
       const page = await enter(options);
