@@ -472,6 +472,7 @@ dd { font-weight: 500; }
   [data-slot=dialog-content][data-drawer].record-drawer { width: 100vw; }
   /* The status takes the line under the title, so the title keeps its room. */
   .record-drawer > .dialog-head { flex-wrap: wrap; align-items: start; }
+  .dialog-tools [data-slot=button][aria-label^="More actions for"] { width: 44px; height: 44px; margin: 0; }
   .record-drawer > .dialog-head > :first-child { flex: 1 1 0; }
   .record-drawer > .dialog-head > .status-pill { order: 1; }
   .record-drawer > .dialog-head:has(> .status-pill)::after { content: ""; flex-basis: 100%; height: 0; }
