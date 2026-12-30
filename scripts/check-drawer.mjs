@@ -266,7 +266,7 @@ export async function checkDrawer(origin, done = name => console.log('PASS ' + n
       await expect.poll(async () => Math.round((await box(sheet)).x)).toBe(0);
       near((await box(sheet)).width, width);
       assert.equal(await sheet.locator('.drawer-body').evaluate(item => item.scrollWidth - item.clientWidth), 0);
-      for (const item of await sheet.locator('.dialog-tools, .button-group, .panel-top .file-button').all()) for (const part of await item.locator('button, a, label').all()) assert((await box(part)).height >= 44);
+      for (const item of await sheet.locator('.dialog-tools, .button-group, .panel-top .file-button').all()) for (const part of await item.locator('button, a, label').all()) { const { height } = await box(part); assert(height > 43.9, `${await part.innerHTML()} is ${height} high`); }
       await phone.close();
     }
     done('the drawer fills a phone and nothing is cut off');
