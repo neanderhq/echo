@@ -98,7 +98,7 @@ export async function checkDrawer(origin, done = name => console.log('PASS ' + n
     await vote.click();
     await expect(vote).toHaveAttribute('aria-pressed', String(!pressed));
     await expect(vote).toHaveText(String(votes + (pressed ? -1 : 1)));
-    await expect(page.locator('.post-row').filter({ has: row }).locator('.vote')).toHaveText(String(votes + (pressed ? -1 : 1)));
+    await expect(page.locator('.post-row').filter({ hasText: title }).locator('.vote')).toHaveText(String(votes + (pressed ? -1 : 1)));
     await same();
     await vote.click();
     await expect(vote).toHaveText(String(votes));
@@ -155,8 +155,8 @@ export async function checkDrawer(origin, done = name => console.log('PASS ' + n
     done('text that is not sent is never lost without a question');
 
     await open();
-    const inner = async (name, use) => {
-      await use();
+    const inner = async (name, act) => {
+      await act();
       const window = page.getByRole('dialog', { name, exact: true });
       await expect(window).toBeVisible();
       assert.equal(await window.getAttribute('data-drawer'), null);
@@ -177,14 +177,14 @@ export async function checkDrawer(origin, done = name => console.log('PASS ' + n
     await window.getByRole('button', { name: 'Save details' }).click();
     await expect(window).toHaveCount(0);
     await expect(drawer.locator('.status-pill')).toHaveText('Planned');
-    await expect(page.locator('.post-row').filter({ has: row }).locator('.status-pill')).toHaveText('Planned');
+    await expect(page.locator('.post-row').filter({ hasText: title }).locator('.status-pill')).toHaveText('Planned');
     await expect(drawer.locator('dl')).toContainText('drawer');
     const menuItem = name => async () => { await button('More actions for ' + title).click(); await page.getByRole('menuitem', { name, exact: true }).click(); };
     window = await inner('Edit post', menuItem('Edit post'));
     await window.getByLabel('Details').fill('A clearer request, written in the window.');
     await window.getByRole('button', { name: 'Save post' }).click();
     await expect(drawer.locator('.post-body')).toHaveText('A clearer request, written in the window.');
-    for (const [name, use] of [['Merge duplicate', menuItem('Merge duplicate')], ['Archive feedback', menuItem('Archive post')], ['Delete this post?', menuItem('Delete post')], ['Who voted', () => button('See who voted').click()]]) await shut(await inner(name, use));
+    for (const [name, act] of [['Merge duplicate', menuItem('Merge duplicate')], ['Archive feedback', menuItem('Archive post')], ['Delete this post?', menuItem('Delete post')], ['Who voted', () => button('See who voted').click()]]) await shut(await inner(name, act));
     window = await inner('Add a vote for a customer', () => button('Add a vote for a customer').click());
     await window.getByLabel('Customer’s email').fill(mark + '@visitor.example');
     await window.getByLabel(/^Name/).fill('Vera ' + mark);

@@ -4,10 +4,10 @@ import { Tooltip as Primitive } from 'radix-ui';
 import { Button } from './ui/button';
 import { Tooltip, TooltipContent, TooltipProvider } from './ui/tooltip';
 
-/** Shows the full name of a short control. It opens on hover and keyboard focus, not when a closed window gives the focus back. */
+/** Shows the full name of a short control. It opens on hover and on Tab, not when a closed window gives the focus back: it would take the next Escape. */
 export function Hint({ label, children }: { label: string; children: ReactNode }) {
   return <TooltipProvider delayDuration={300}><Tooltip>
-    <Primitive.Trigger asChild onFocus={event => { if (!event.target.matches(':focus-visible')) event.preventDefault(); }}>{children}</Primitive.Trigger>
+    <Primitive.Trigger asChild onFocus={event => { if (!event.relatedTarget || !event.target.matches(':focus-visible')) event.preventDefault(); }}>{children}</Primitive.Trigger>
     <TooltipContent sideOffset={6}>{label}</TooltipContent>
   </Tooltip></TooltipProvider>;
 }
