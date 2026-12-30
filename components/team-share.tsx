@@ -75,7 +75,7 @@ function EmbedSites({ base, page, company, revision }: { base: string; page: str
     return saved;
   };
   return <section className="content-panel">
-    <PanelHeading title="Show it on your website" description="Only the websites listed here can show your feedback page inside theirs." />
+    <PanelHeading title="Let visitors take part on your website" description="Your public page can be shown inside any website. With the code below, visitors can also vote, post and comment there. Add the website that uses this code." />
     <form className="copy-line" onSubmit={async (event: FormEvent) => { event.preventDefault(); if (await save(site, true)) setSite(''); }}>
       <Input aria-label="Website address" value={site} onChange={event => setSite(event.target.value)} placeholder="https://www.example.com" autoCapitalize="none" spellCheck={false} maxLength={253} required />
       <Button disabled={action.pending} aria-busy={action.pending}><Plus size={16} /> Add website</Button></form>
@@ -83,8 +83,8 @@ function EmbedSites({ base, page, company, revision }: { base: string; page: str
     {!data ? !error && <Loading /> : data.sites.length ? <div className="settings-list">{data.sites.map(address => <article className="setting-row" key={address}>
       <div className="setting-icon"><Globe size={20} /></div><div className="grow"><h3>{address}</h3></div>
       <Button variant="outline" disabled={action.pending} aria-label={'Remove ' + address} onClick={() => void save(address, false)}>Remove</Button>
-    </article>)}</div> : <p className="panel-note">No websites yet. The code below stays blank until you add the one you put it on.</p>}
-    <div className="panel-more"><CodeSample name="Code for your website" code={embedExample(page, company)} /></div>
+    </article>)}</div> : <p className="panel-note">No websites added for this code yet.</p>}
+    <div className="panel-more"><CodeSample name="Code for taking part" code={embedExample(page, company)} /></div>
   </section>;
 }
 

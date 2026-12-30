@@ -13,7 +13,10 @@ export async function checkEmbed(origin, latest, sql, done = name => console.log
   const allow = (site, options = {}, allowed = true) => call(origin, team + '/embed-sites', { value: { site, allowed }, cookie: admin, ...options });
   const policy = async path => { const answer = await fetch(origin + path, { redirect: 'manual' }); return [answer.headers.get('content-security-policy'), answer.headers.get('x-frame-options')]; };
 
-  for (const path of ['/', '/w/lumen', '/w/lumen/roadmap', '/w/lumen/staff', '/w/lumen/staff/people', '/join', '/w/lumen/confirm']) {
+  const anyPost = (await call(origin, portal + '/posts?sort=newest')).result.posts[0].id, { releases } = (await call(origin, portal + '/releases')).result;
+  const open = ['/w/lumen', '/w/lumen/', '/w/lumen/roadmap', '/w/lumen/changelog', '/w/lumen/changelog/' + releases[0].id, '/w/lumen/post/' + anyPost, '/w/lumen/board/feature-requests', '/w/northstar', '/w/lumen?sort=newest'];
+  for (const path of open) assert.deepEqual(await policy(path), [null, null], path);
+  for (const path of ['/', '/join', '/start', '/email/unsubscribe', '/w/lumen/confirm', '/w/lumen/staff', '/w/lumen/staff/', '/w/lumen/staff/people', '/w/lumen/staff/settings/share', '/w/lumen/staff/post/' + anyPost, '/w/lumen/%73taff', '/w/lumen/%73taff/people', '/w/roadmap/staff', '/w/lumen/post/x/../../staff', '/w/lumen/unknown']) {
     assert.deepEqual(await policy(path), ["frame-ancestors 'none'", 'DENY'], path);
   }
   for (const path of ['/embed/lumen', '/embed/lumen/roadmap', '/embed/unknown', '/embed/%22;x', '/embed/northstar']) assert.deepEqual(await policy(path), ["frame-ancestors 'none'", null], path);
@@ -25,10 +28,10 @@ export async function checkEmbed(origin, latest, sql, done = name => console.log
   await allow('HTTPS://WWW.Client.example:443');
   assert.deepEqual(await policy('/embed/lumen/roadmap'), ['frame-ancestors https://www.client.example', null]);
   assert.deepEqual((await policy('/embed/northstar'))[0], "frame-ancestors 'none'");
-  assert.deepEqual((await policy('/w/lumen'))[0], "frame-ancestors 'none'");
+  assert.deepEqual(await policy('/w/lumen'), [null, null], 'The list does not decide about the public page');
   await allow('https://www.client.example', {}, false);
   assert.deepEqual((await policy('/embed/lumen'))[0], "frame-ancestors 'none'");
-  done('only listed websites may show the page, and nothing else may ever be shown');
+  done('any website may show the public page, listed ones the page to take part, and none the team pages');
 
   // The visit held by the page, as the server sees it.
   const inside = (path, value, visit = 'none', options = {}) => fetch(origin + path, { method: value === undefined ? 'GET' : 'POST',
@@ -85,7 +88,7 @@ export async function checkEmbed(origin, latest, sql, done = name => console.log
   const page = path => `<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0;font-family:sans-serif"><h1 style="margin:16px">Client website</h1>${embedExample(path, 'Lumen Labs')}`;
   const personal = () => { process.env.FEEDBACK_SECRET = secret; try { return feedbackLink({ id: 'embed-1', email: 'embed@client.example', emailVerified: true, name: 'Embedded Customer' }, origin + '/embed/lumen'); } finally { delete process.env.FEEDBACK_SECRET; } };
   let fixed;
-  const site = createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(page({ '/public': origin + '/w/lumen', '/team': origin + '/w/lumen/staff', '/known': fixed ??= personal() }[req.url] ?? origin + '/embed/lumen')); });
+  const site = createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(page({ '/public': origin + '/w/lumen', '/team': origin + '/w/lumen/staff', '/signin': origin + '/', '/known': fixed ??= personal() }[req.url] ?? origin + '/embed/lumen')); });
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
   const home = 'http://localhost:' + site.address().port;
   const browser = await chromium.launch();
@@ -97,8 +100,19 @@ export async function checkEmbed(origin, latest, sql, done = name => console.log
       await allow(home, {}, false);
       await tab.goto(home);
       await expect(frame.getByRole('main')).toHaveCount(0);
+      // The public page itself, in a plain frame, with no website listed.
+      await tab.goto(home + '/public');
+      await expect(frame.getByRole('link', { name: 'Lumen Labs feedback' })).toBeVisible();
+      await expect(frame.getByRole('link', { name: 'Printable weekly overview' })).toBeVisible();
+      await picture('public');
+      await frame.getByRole('link', { name: 'Printable weekly overview' }).click();
+      await expect(frame.getByRole('heading', { name: 'Printable weekly overview' })).toBeVisible();
+      await frame.getByRole('link', { name: 'Roadmap' }).click();
+      await expect(frame.getByRole('heading', { name: 'From idea to shipped.' })).toBeVisible();
+      await frame.getByRole('link', { name: 'Changelog' }).click();
+      await expect(frame.getByRole('heading', { name: 'Good things shipped.' })).toBeVisible();
       await allow(home);
-      for (const path of ['/public', '/team']) { await tab.goto(home + path); await expect(frame.getByRole('main')).toHaveCount(0); }
+      for (const path of ['/team', '/signin']) { await tab.goto(home + path); await expect(frame.getByRole('main')).toHaveCount(0); await expect(frame.getByRole('heading')).toHaveCount(0); }
       await tab.goto(home);
       await expect(frame.getByRole('link', { name: 'Printable weekly overview' })).toBeVisible();
       await expect(frame.getByRole('link', { name: 'Lumen Labs feedback' })).toHaveCount(0);

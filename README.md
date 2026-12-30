@@ -120,9 +120,11 @@ sends them to the public page, which recognises them without an email. Share sho
 
 ## Showing the page on your website
 
-Share lists the websites that may show the page inside theirs and gives the code to paste. The embedded page lives
-under `/embed/<workspace>`; `proxy.ts` tells browsers which websites may frame it, and `next.config.ts` refuses framing
-for everything else, so the team app can never be shown inside another website.
+Any website can show the public pages under `/w/<workspace>` inside its own. `next.config.ts` names those pages and
+refuses framing for everything else, such as the team app and sign-in.
+
+Share also gives code for a page where visitors can vote, post and comment inside your website. It lives under
+`/embed/<workspace>`, and `proxy.ts` tells browsers to show it only on the websites an admin added there.
 
 Browsers may block cookies there, so the embedded page neither reads nor sets one. It keeps its own visit for as long as
 the tab is open, for one day at most, and sends it in the `X-Echo-Embed` header. Visitors confirm their email with an
