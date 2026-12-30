@@ -164,18 +164,18 @@ export async function checkVoterList(origin, sql, done = name => console.log('PA
     assert(!(await html.text()).includes(note));
     await expect(visitor.getByText('0 public comments')).toBeVisible();
     await expect(visitor.getByText(note)).toHaveCount(0);
-    // The public answer reaches the author and the voter, and nobody who only follows.
+    // The public answer reaches the author and the voter, and nobody who only follows. The team's own alert about the new post is left out.
     await staffOnly.click(); await text2.fill(open);
     await drawer.getByRole('button', { name: 'Post comment' }).click();
     await expect(drawer.getByText('2 feedback emails queued.')).toBeVisible();
-    assert.equal(sql(`SELECT string_agg(a.email,',' ORDER BY a.email) FROM feedback_emails e JOIN accounts a ON a.id=e.recipient_id WHERE e.post_id='${idea}'`), 'alex@customer.example,customer-1@lumen-demo.example');
+    assert.equal(sql(`SELECT string_agg(a.email,',' ORDER BY a.email) FROM feedback_emails e JOIN accounts a ON a.id=e.recipient_id WHERE e.post_id='${idea}' AND e.event<>'post'`), 'alex@customer.example,customer-1@lumen-demo.example');
     // The line about those emails does not stay beside the next note.
     await staffOnly.click();
     await expect(drawer.getByText('2 feedback emails queued.')).toHaveCount(0);
     await text2.fill(note + ' again');
     await drawer.getByRole('button', { name: 'Add internal note' }).click();
     await expect(drawer.getByText('Internal note saved. No one was emailed.')).toBeVisible();
-    assert.equal(sql(`SELECT count(*) FROM feedback_emails WHERE post_id='${idea}'`), '2');
+    assert.equal(sql(`SELECT count(*) FROM feedback_emails WHERE post_id='${idea}' AND event<>'post'`), '2');
     for (const cookie of [alex, '']) { const data = JSON.stringify(await seen(cookie)); assert(data.includes(open) && !data.includes('Staff secret')); }
     await visitor.reload();
     await expect(visitor.getByText('1 public comment', { exact: true })).toBeVisible();
