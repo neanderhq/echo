@@ -13,7 +13,7 @@ export async function checkEmbed(origin, latest, sql, done = name => console.log
   const allow = (site, options = {}, allowed = true) => call(origin, team + '/embed-sites', { value: { site, allowed }, cookie: admin, ...options });
   const policy = async path => { const answer = await fetch(origin + path, { redirect: 'manual' }); return [answer.headers.get('content-security-policy'), answer.headers.get('x-frame-options')]; };
 
-  const anyPost = (await call(origin, portal + '/posts?sort=newest')).result.posts[0].id, { releases } = (await call(origin, portal + '/releases')).result;
+  const anyPost = (await call(origin, portal + '/posts?sort=newest')).result.posts[0].id, releases = (await call(origin, portal + '/releases')).result;
   const open = ['/w/lumen', '/w/lumen/', '/w/lumen/roadmap', '/w/lumen/changelog', '/w/lumen/changelog/' + releases[0].id, '/w/lumen/post/' + anyPost, '/w/lumen/board/feature-requests', '/w/northstar', '/w/lumen?sort=newest'];
   for (const path of open) assert.deepEqual(await policy(path), [null, null], path);
   for (const path of ['/', '/join', '/start', '/email/unsubscribe', '/w/lumen/confirm', '/w/lumen/staff', '/w/lumen/staff/', '/w/lumen/staff/people', '/w/lumen/staff/settings/share', '/w/lumen/staff/post/' + anyPost, '/w/lumen/%73taff', '/w/lumen/%73taff/people', '/w/roadmap/staff', '/w/lumen/post/x/../../staff', '/w/lumen/unknown']) {
