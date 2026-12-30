@@ -7,10 +7,35 @@ import { Button } from "@/components/ui/button"
 // Use the app's compact product mark, without the wordmark.
 export function AppLoader({ mark, label }: { mark: ReactNode; label: string }) {
   return (
-    <div data-app-loader="" role="status" className="grid min-h-dvh place-items-center bg-background">
-      <span aria-hidden="true" data-brand-mark="" data-loader="spin" className="grid size-8 place-items-center">{mark}</span>
-      <span className="sr-only">{label}</span>
+    <div data-app-loader="" className="grid min-h-dvh place-items-center overflow-hidden bg-background">
+      <LogoLoader mark={mark} label={label} />
     </div>
+  )
+}
+
+// When one loader follows another at once, the heartbeat goes on where it was.
+let beat = { since: 0, until: -Infinity }
+const heartTime = 3200
+
+/** The logo with a quiet heartbeat. For an app that opens, or a whole page that loads. */
+export function LogoLoader({ mark, label, size = "default" }: { mark: ReactNode; label: string; size?: "default" | "small" }) {
+  const heart = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const node = heart.current!, now = Number(document.timeline.currentTime ?? 0), goesOn = now - beat.until < 400
+    // A new loader waits 140 ms unseen, and then starts with its first beat.
+    if (!goesOn) beat = { since: now + 140, until: -Infinity }
+    for (const move of node.getAnimations({ subtree: true })) if (move.effect?.getComputedTiming().duration === heartTime) move.startTime = beat.since
+    if (goesOn) node.closest("[data-app-loader], [data-page-loader]")?.getAnimations().forEach(move => move.finish())
+    return () => { beat.until = Number(document.timeline.currentTime ?? 0) }
+  }, [])
+  return (
+    <span role="status">
+      <span ref={heart} data-heart="" data-size={size} aria-hidden="true">
+        <span data-heart-ring="" /><span data-heart-ring="" />
+        <span data-heart-logo="" data-brand-mark="">{mark}</span>
+      </span>
+      <span className="sr-only">{label}</span>
+    </span>
   )
 }
 

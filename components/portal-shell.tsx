@@ -10,7 +10,7 @@ import { Inbox } from './echo-inbox';
 import { firstFeedback, PostList, Roadmap } from './echo-lists';
 import { PostDetail, type Detail } from './echo-post';
 import { PublicReleases } from './echo-releases';
-import { Closing, preload, Empty, Loading, NoticeBox, send, useAction, useData, type Identify, type Saved } from './echo-ui';
+import { Closing, preload, Empty, NoticeBox, send, useAction, useData, type Identify, type Saved, PageLoading } from './echo-ui';
 import { startEmbed } from '../lib/echo/request';
 import { avatarInitials, InitialsAvatar } from './initials-avatar';
 import { PageEnter, SlideMark } from './motion';
@@ -78,7 +78,7 @@ export function PortalShell({ company, embedded = false, children }: { company: 
     </div></header>
     <main id="main-content" tabIndex={-1} className="public-main">
       <NoticeBox error={leaving.error || arrival.error} message={notice?.path === path ? notice.message : undefined} />
-      {!state || arrival.working ? <Loading /> : state.error ? <Empty title="This page is unavailable" description={state.error} action={<Button variant="outline" onClick={refresh}>Try again</Button>} />
+      {!state || arrival.working ? <PageLoading /> : state.error ? <Empty title="This page is unavailable" description={state.error} action={<Button variant="outline" onClick={refresh}>Try again</Button>} />
         : <PortalContext.Provider value={portal}><PageEnter page={path}>{children}</PageEnter></PortalContext.Provider>}
     </main>
     {arrival.question}

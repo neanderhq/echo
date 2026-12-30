@@ -4,6 +4,7 @@ import '@fontsource/inter/600.css';
 import './globals.css';
 import './motion.css';
 import './actions-and-data.css';
+import './loader.css';
 import './style.css';
 import '../components/auth.css';
 import './standard.css';

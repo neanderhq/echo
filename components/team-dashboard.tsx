@@ -3,9 +3,8 @@ import Link from 'next/link';
 import { ChevronUp } from 'lucide-react';
 import type { Post } from '../lib/echo/model';
 import { PageHeading, PanelHeading } from './app-shell';
-import { Empty, NoticeBox, StatusPill, day, useData } from './echo-ui';
+import { Empty, NoticeBox, StatusPill, day, useData, PageLoading } from './echo-ui';
 import { InitialsAvatar } from './initials-avatar';
-import { PageSkeleton, Shimmer } from './motion';
 import { Button } from './ui/button';
 
 type Summary = { posts: Post[]; total: number };
@@ -33,13 +32,11 @@ function Panel({ title, description, summary, all, href, votes = false }: {
 }
 
 export function Dashboard({ base, href, revision }: { base: string; href: string; revision: number }) {
-  const { data, error } = useData<Overview>(base + '/dashboard', revision) ?? {};
+  const { data, error, retry } = useData<Overview>(base + '/dashboard', revision) ?? {};
   const list = href + '/staff/feedback';
   return <>
     <PageHeading title="Dashboard" description="What customers are asking for, and who is waiting to hear from you." />
-    {error ? <NoticeBox error={error} /> : !data ? <PageSkeleton label="Loading dashboard">
-      <Shimmer className="h-72 rounded-xl" />
-    </PageSkeleton> : !data.top.total && !data.recent.total ? <section data-panel="">
+    {error ? <NoticeBox error={error} retry={retry} /> : !data ? <PageLoading label="Loading dashboard" /> : !data.top.total && !data.recent.total ? <section data-panel="">
       <Empty title="No feedback yet" description="Share your public page, and new ideas will show up here."
         action={<Button asChild><a href={href} target="_blank" rel="noreferrer">Open public page</a></Button>} /></section> : <>
       <Panel title="Needs a reply" description="Open ideas where a customer had the last word." summary={data.reply} href={href}

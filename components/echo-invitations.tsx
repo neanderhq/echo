@@ -37,7 +37,8 @@ export function InviteTeammate({base,close,sent}:{base:string;close:()=>void;sen
 export function PendingInvitations({base,revision,refresh}:{base:string;revision:number;refresh:()=>void}) {
   const {data,error}=useData<Invitation[]>(base+'/invitations',revision)??{};
   const action=useAction();
-  if(!error&&data&&!data.length&&!action.message)return null;
+  // The page shows one loader for everything on it.
+  if(!error&&!action.message&&!data?.length)return null;
   return <section className="invitation-list" aria-label="Pending invitations">
     <h2>Pending invitations</h2>
     <NoticeBox error={error||action.error}/><NoticeBox message={action.message}/>

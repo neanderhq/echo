@@ -13,7 +13,7 @@ import { InitialsAvatar } from './initials-avatar';
 import { ListCount, SearchBox } from './echo-table';
 import { MultiSelect } from './multi-select';
 import { feedbackViews,manager,priorities,roadmapStatuses,statuses,statusNames, type Board, type Post, type PostPage, type RoadmapPage, type Viewer } from '../lib/echo/model';
-import { Closing, useLeave, useOpenForm, Empty,Loading,Modal,NoticeBox,PageNav,plainClick,preload,StatusPill,useData,useParticipation,type Identify } from './echo-ui';
+import { Closing, useLeave, useOpenForm, Empty,Loading,Modal,NoticeBox,PageNav,plainClick,preload,StatusPill,useData,useParticipation,type Identify, PageLoading, useOpening } from './echo-ui';
 
 type Filters={q:string;board:string;category:string;status:string;sort:string;archived:string;show:string;owner:string;tag:string;priority:string};
 const defaults:Filters={q:'',board:'',category:'',status:'',sort:'trending',archived:'0',show:'',owner:'',tag:'',priority:''};
@@ -136,6 +136,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
   const [last,setLast]=useState<{scope:string;data:PostPage}>();
   if(data&&last?.data!==data)setLast({scope,data});
   const list=data??(last?.scope===scope?last.data:undefined);
+  const opening=useOpening(data||error);
   function choose(id:string){window.clearTimeout(typing.current);if(navigateBoard){navigateBoard(id);return;}set({board:id,category:''});}
   function apply(event:FormEvent){event.preventDefault();show({...filter,q:text},1,true);}
   function clear(){setText('');show({...initial,board:filter.board});}
@@ -168,7 +169,7 @@ export function PostList({base,href,boards,viewer,staffView,revision,refresh,ide
             <li><Button type="button" variant="ghost" size="sm" onClick={clear}>Clear filters</Button></li></ul>}
         </form>
       <section className="content-panel" aria-busy={!data&&!error}>
-        {error?<div className="panel-padded"><NoticeBox error={error}/><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Try again</Button></div>:!list?<Loading/>:!list.posts.length?(narrowed
+        {error?<div className="panel-padded"><NoticeBox error={error}/><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Try again</Button></div>:opening?<PageLoading/>:!list?<Loading/>:!list.posts.length?(narrowed
           ? <Empty title="No matching feedback" description="Try another search or clear your filters."
               action={<Button variant="outline" onClick={clear}>Clear filters</Button>}/>
           : <Empty icon={<MessageCircle size={18}/>} title="No feedback yet" description={emptyDescription} action={!staffView?undefined:boards.length>0?create:viewer?.role==='admin'?<Button asChild><Link href={href+'/staff/settings/boards'}>Go to boards</Link></Button>:undefined}/>)
@@ -203,11 +204,12 @@ export function Roadmap({base,href,boards,viewer,revision,refresh,identify}:{bas
   const params=new URLSearchParams({page:String(page)});
   if(board)params.set('board',board);
   const {data,error}=useData<RoadmapPage>(base+'/roadmap?'+params,revision)??{};
+  const opening=useOpening(data||error);
   const largestColumn=Math.max(...roadmapStatuses.map(status=>data?.statusTotals[status]??0));
   return <><section className="hero"><div className="hero-content"><h1>From idea to shipped.</h1><p>Follow the ideas moving through the product team.</p></div></section>
   <div className="section-head roadmap-head"><div><h2>What we’re working on</h2><p>Updates appear as each idea moves forward.</p></div><Choice label="Board" value={board} onValueChange={next=>show(next)}><ChoiceItem value="">All boards</ChoiceItem>{boards.map(b=><ChoiceItem key={b.id} value={b.id}>{b.name}</ChoiceItem>)}</Choice></div>
   <NoticeBox error={error}/>
-  {!data&&!error?<Loading/>:<div className="roadmap-grid">{roadmapStatuses.map(s=>{
+  {opening?<PageLoading/>:!data&&!error?<Loading/>:<div className="roadmap-grid">{roadmapStatuses.map(s=>{
     const posts=data?.posts.filter(p=>p.status===s)??[];
     const total=data?.statusTotals[s]??0;
     return <section key={s} className="roadmap-column"><header><StatusPill status={s}/><span>{total}</span></header>

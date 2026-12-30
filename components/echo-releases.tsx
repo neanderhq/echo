@@ -16,7 +16,7 @@ import { useState, type FormEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { ArrowLeft, ArrowUpRight, BookOpen, EyeOff, FileText, Pencil, Plus, Rocket, Trash2 } from 'lucide-react';
 import {releaseKinds,type Post,type Release,type ReleaseKind} from '../lib/echo/model';
-import { Closing,useLeave,useOpenForm,When,Empty,Loading,Modal,NoticeBox,send,splitWords,StatusBadge,useAction,useData} from './echo-ui';
+import { Closing,useLeave,useOpenForm,When,Empty,Modal,NoticeBox,send,splitWords,StatusBadge,useAction,useData, PageLoading } from './echo-ui';
 
 function ReleaseCard({entry,href,detail=false}:{entry:Release;href:string;detail?:boolean}){
   return <article className="release-card content-panel"><header className="inline">
@@ -34,10 +34,10 @@ export function PublicReleases({base,href,id,revision}:{base:string;href:string;
   const [q,setQ]=useState('');
   const list=Array.isArray(data)?data.filter(entry=>[entry.title,entry.body,...entry.labels].join(' ').toLowerCase().includes(q.trim().toLowerCase())):[];
   return id?<div className="release-layout"><Link className="back-link" href={href+'/changelog'}><ArrowLeft size={17}/> Back to changelog</Link>
-    {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:!Array.isArray(data)&&<ReleaseCard entry={data} href={href} detail/>}</div>:
+    {error?<NoticeBox error={error} retry={retry}/>:!data?<PageLoading/>:!Array.isArray(data)&&<ReleaseCard entry={data} href={href} detail/>}</div>:
   <><section className="hero release-hero"><div className="hero-content"><h1>Good things shipped.</h1><p>The latest improvements, fixes and new features.</p></div></section>
   <div className="release-layout"><div className="filter-bar"><SearchBox label="Search updates" value={q} onChange={setQ}/></div>
-    {error?<NoticeBox error={error} retry={retry}/>:!data?<Loading/>:list.length?list.map(entry=><ReleaseCard key={entry.id} entry={entry} href={href}/>):<Empty title={q?'No matching updates':'No updates yet'} description={q?'Try another search.':'Published updates will appear here.'}/>}</div></>;
+    {error?<NoticeBox error={error} retry={retry}/>:!data?<PageLoading/>:list.length?list.map(entry=><ReleaseCard key={entry.id} entry={entry} href={href}/>):<Empty title={q?'No matching updates':'No updates yet'} description={q?'Try another search.':'Published updates will appear here.'}/>}</div></>;
 }
 function ReleaseEditor({entry,base,href,close,refresh}:{entry?:Release;base:string;href:string;close:()=>void;refresh:()=>void}){
   const [title,setTitle]=useState(entry?.title??'');
@@ -92,7 +92,7 @@ export function StaffReleases({base,href,revision,refresh}:{base:string;href:str
   const action=useAction();
   const create=<Button onClick={()=>setCreating(true)}><Plus size={16}/> New release</Button>;
   return <><PageHeading title="Releases" description="Write and publish updates for your customers.">{Boolean(data?.length)&&create}</PageHeading>
-  {error?<NoticeBox error={error} retry={retry}/>:!data?<section className="content-panel"><Loading/></section>:!data.length?<section className="content-panel"><Empty icon={<BookOpen size={18}/>} title="No releases yet" description="Tell customers what you shipped. A draft stays private until you publish it." action={create}/></section>:<><ListTable label="Releases" columns={['Release',{label:'Type',wide:true},'Status',{label:'Published',wide:true},{label:'Actions',hidden:true}]}>{data.map(entry=><Row key={entry.id}>
+  {error?<NoticeBox error={error} retry={retry}/>:!data?<PageLoading/>:!data.length?<section className="content-panel"><Empty icon={<BookOpen size={18}/>} title="No releases yet" description="Tell customers what you shipped. A draft stays private until you publish it." action={create}/></section>:<><ListTable label="Releases" columns={['Release',{label:'Type',wide:true},'Status',{label:'Published',wide:true},{label:'Actions',hidden:true}]}>{data.map(entry=><Row key={entry.id}>
     <MainCell media={<span data-row-icon=""><FileText/></span>} title={entry.title} open={()=>setEditor(entry)} note={entry.labels.length>0?entry.labels.join(', '):<span className="phone-only capitalize">{entry.kind}</span>}/>
     <Cell wide><span className="capitalize">{entry.kind}</span></Cell>
     <Cell>{entry.published_at?<StatusBadge tone="success">Published</StatusBadge>:<StatusBadge>Draft</StatusBadge>}</Cell>

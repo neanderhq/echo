@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { VisitorAction } from '../lib/echo/model';
-import { Empty, Loading, NoticeBox, RequestProblem, send, useAction, useNewLink } from './echo-ui';
+import { Empty, NoticeBox, RequestProblem, send, useAction, useNewLink, PageLoading } from './echo-ui';
 import { useRecordTitle } from './page-title';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -40,7 +40,7 @@ export function VisitorConfirm({ base, href, confirmed }: { base: string; href: 
   }, [base, attempt]);
   const back = <Button asChild variant="outline"><Link href={href}>See all feedback</Link></Button>;
   useRecordTitle(usePathname(), !state ? '' : !state.details ? 'This link does not work' : problem ? 'Your email is confirmed' : words[state.details.kind].title);
-  if (!state) return <Loading />;
+  if (!state) return <PageLoading label="Opening your link" />;
   const { details } = state;
   if (!details) return <Empty title="This link does not work" description={state.error}
     action={<div className="inline justify-center">{state.retry && <Button onClick={() => { setState(undefined); setAttempt(attempt + 1); }}>Try again</Button>}{back}</div>} />;

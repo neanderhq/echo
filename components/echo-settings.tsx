@@ -15,7 +15,7 @@ import { Cell, ListCount, ListTable, MainCell, MenuCell, Row, SearchBox } from '
 import { audiences, roles, raisesRole, type Activity, type Audience, type Board, type Member, type Role } from '../lib/echo/model';
 import { InitialsAvatar } from './initials-avatar';
 import { InviteTeammate, PendingInvitations } from './echo-invitations';
-import { CancelButton, Closing, When,Empty,Loading,Modal,NoticeBox,PageNav,RequestProblem,StatusBadge,send,useAction,useData,useOpenForm } from './echo-ui';
+import { CancelButton, Closing, When,Empty,Loading,Modal,NoticeBox,PageNav,RequestProblem,StatusBadge,send,useAction,useData,useOpenForm, PageLoading, useOpening } from './echo-ui';
 
 type MemberList={members:Member[];total:number;page:number;pageSize:number};
 const audienceNames:Record<Audience,string>={public:'Public',staff:'Staff only',custom:'By invitation'};
@@ -263,13 +263,14 @@ export function PeopleSettings({base,revision,refresh,invitationsEnabled}:{base:
   const [inviting,setInviting]=useState(false);
   const [inviteSent,setInviteSent]=useState(false);
   const {data,error,retry}=useData<MemberList>(base+'/members?'+new URLSearchParams({q,page:String(page),kind}),revision)??{};
+  const opening=useOpening(data||error);
   return <><PageHeading title="People" description="Your team, and the customers who take part.">{invitationsEnabled&&<Button onClick={()=>{setInviteSent(false);setInviting(true);}}><Plus size={16}/> Invite teammate</Button>}</PageHeading>
     <div className="feedback-list">
     <form className="filter-bar" aria-label="People filters" onSubmit={e=>{e.preventDefault();find(draft);}}>
       <SearchBox label="Search people" placeholder="Search name or email" value={draft} maxLength={100} onChange={value=>{setDraft(value);window.clearTimeout(typing.current);typing.current=window.setTimeout(()=>find(value),250);}}/>
       <Choice quiet label="Group" value={kind} onValueChange={next=>{setKind(next);setPage(1);}}><ChoiceItem value="staff">Staff</ChoiceItem><ChoiceItem value="customer">Customers</ChoiceItem><ChoiceItem value="all">Everyone</ChoiceItem></Choice>
     </form>
-    {error?<NoticeBox error={error} retry={retry}/>:!data?<section className="content-panel"><Loading/></section>:<>
+    {error?<NoticeBox error={error} retry={retry}/>:opening?<PageLoading/>:!data?<section className="content-panel"><Loading/></section>:<>
      {data.members.length?<ListTable label="People" columns={['Name',{label:'Role',wide:true},'Status',{label:'Actions',hidden:true}]}>{data.members.map(m=><Row key={m.id}>
        <MainCell media={<InitialsAvatar id={m.id} name={m.name} size="small"/>} title={m.name} open={()=>setSelected(m)}
          note={<>{m.email}{m.legacyCustomer?' · Legacy workspace account':''}<span className="phone-only capitalize"> · {m.role}</span></>}/>
@@ -295,8 +296,9 @@ const earlierNames:Record<string,string>={'invitation.create':'Invited a teammat
 export function ActivityPage({base,revision}:{base:string;revision:number}){
   const [page,setPage]=useState(1);
   const {data,error,retry}=useData<{activity:Activity[];total:number;page:number;pageSize:number}>(base+'/activity?page='+page,revision)??{};
+  const opening=useOpening(data||error);
   return <><PageHeading title="Activity" description="Changes your team made in this workspace."/>
-  {error?<NoticeBox error={error} retry={retry}/>:!data?<section className="content-panel"><Loading/></section>:data.activity.length?<><ListTable label="Activity" columns={['Change',{label:'Who',wide:true},{label:'Date',wide:true}]}>{data.activity.map(entry=><Row key={entry.id}>
+  {error?<NoticeBox error={error} retry={retry}/>:opening?<PageLoading/>:!data?<section className="content-panel"><Loading/></section>:data.activity.length?<><ListTable label="Activity" columns={['Change',{label:'Who',wide:true},{label:'Date',wide:true}]}>{data.activity.map(entry=><Row key={entry.id}>
    <MainCell title={earlierNames[entry.action]??entry.action} note={<span className="phone-only">{entry.actor} · <When at={entry.at}/></span>}/>
    <Cell wide><span className="person"><InitialsAvatar id={entry.actor_id} name={entry.actor} size="tiny"/>{entry.actor}</span></Cell><Cell wide><When at={entry.at}/></Cell></Row>)}</ListTable>
    <div className="list-end"><ListCount total={data.total} one="change" many="changes"/><PageNav page={page} size={data.pageSize} total={data.total} change={setPage}/></div></>:<section className="content-panel"><Empty icon={<ActivityIcon size={18}/>} title="No changes yet" description="What your team changes is listed here."/></section>}
