@@ -134,7 +134,10 @@ export async function checkUserMenu(origin, done = name => console.log('PASS ' +
     const wide = await enter('admin@lumen.example');
     const sections = await wide.goto(staff + '/settings/password').then(() => wide.locator('.settings-nav a').evaluateAll(links => links.map(link => link.getAttribute('href'))));
     assert(sections.length > 5);
-    for (const width of [901, 960, 1000, 1100, 1101]) {
+    for (const folded of [false, true]) for (const width of [768, 901, 1000, 1100, 1101]) {
+      await wide.setViewportSize({ width: 1440, height: 900 });
+      const fold = wide.locator('#app-sidebar').getByRole('button', { name: folded ? 'Collapse sidebar' : 'Expand sidebar' });
+      if (await fold.count()) await fold.click();
       await wide.setViewportSize({ width, height: 900 });
       for (const path of [...sections, '/w/lumen/staff/feedback', '/w/lumen/staff/prioritization', '/w/lumen/staff/releases', '/w/lumen/staff/people']) {
         await wide.goto(origin + path);
@@ -145,7 +148,10 @@ export async function checkUserMenu(origin, done = name => console.log('PASS ' +
           for (let up = node.parentElement; up && up !== document.body; up = up.parentElement) if (getComputedStyle(up).overflowX !== 'visible' && box.right > up.getBoundingClientRect().right + 1) return true;
           return box.right > innerWidth + 1;
         }).map(node => node.getAttribute('aria-label') || node.textContent.trim().slice(0, 40)));
-        assert.deepEqual(cut, [], `${path} at ${width}`);
+        assert.deepEqual(cut, [], `${path} at ${width}${folded ? ' folded' : ''}`);
+        if (!path.includes('/settings/')) continue;
+        const menu = await wide.locator('.settings-nav').evaluate(node => { const box = node.getBoundingClientRect(), at = node.querySelector('[aria-current]').getBoundingClientRect(), page = document.querySelector('.settings-page').getBoundingClientRect(); return { above: box.bottom <= page.top + 1, seen: at.left >= box.left - 1 && at.right <= box.right + 1 }; });
+        assert.deepEqual(menu, { above: width <= 1100, seen: true }, `sections of ${path} at ${width}`);
       }
     }
     done('settings and lists are whole in windows of medium width');
