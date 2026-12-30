@@ -19,8 +19,8 @@ export function Inbox({base,href,close,revision,refresh,viewer}:{base:string;hre
     }
     refresh();
   });
-  return <Modal title="Notifications" description={viewer.role==='customer'?'Updates from the feedback you follow.':'New customer posts, your assignments and the feedback you follow.'} close={close}>
-  <div className="form-stack">
+  return <Modal list title="Notifications" description={viewer.role==='customer'?'Updates from the feedback you follow.':'New customer posts, your assignments and the feedback you follow.'} close={close}>
+  <div className="form-stack list-scroll" tabIndex={-1}>
     <NoticeBox error={state?.error||action.error} retry={state?.retry}/>
     {viewer.role!=='customer'&&state?.data?.some(n=>!n.read_at)&&<Button type="button" variant="outline" className="justify-self-start" disabled={action.pending} onClick={()=>action.run(async()=>{await send(base+'/notices/read');refresh();})}>Mark all as read</Button>}
     {!state?<Loading/>:state.data?.length?<ul className="notifications">{state.data.map(n=><li key={n.id} className={n.read_at?'':'unread'}>

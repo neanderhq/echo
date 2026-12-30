@@ -52,7 +52,7 @@ export async function candidateReviewJourney(page, check, { workspace, prefix, r
   await page.getByRole('button', { name: 'Link support observation', exact: true }).click();
   await form.getByLabel('Search support observations').fill(review.observation.summary);
   await form.getByRole('button', { name: 'Link ' + review.observation.summary, exact: true }).click();
-  await form.getByRole('button', { name: 'Done' }).click();
+  await form.getByRole('button', { name: 'Close dialog' }).click();
   await page.getByText('3 distinct sources', { exact: false }).waitFor();
   await page.reload();
   await page.getByText('3 distinct sources', { exact: false }).waitFor();

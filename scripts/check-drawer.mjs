@@ -207,7 +207,7 @@ export async function checkDrawer(origin, done = name => console.log('PASS ' + n
     await window.getByLabel('Search submissions').fill(other);
     await window.getByRole('button', { name: 'Link ' + other }).click();
     await expect(window.getByText('Evidence linked.')).toBeVisible();
-    await window.getByRole('button', { name: 'Done' }).click();
+    await window.getByRole('button', { name: 'Close dialog' }).click();
     window = await inner('Record a support observation', () => button('Record support observation').click());
     await window.getByLabel('Source channel').fill('Phone');
     await window.getByLabel('Summary').fill('Asked on a call ' + mark);
@@ -219,7 +219,7 @@ export async function checkDrawer(origin, done = name => console.log('PASS ' + n
     await window.getByLabel('Search support observations').fill(mark);
     await window.getByRole('button', { name: 'Link Asked on a call ' + mark }).click();
     await expect(window.getByText('Evidence linked.')).toBeVisible();
-    await window.getByRole('button', { name: 'Done' }).click();
+    await window.getByRole('button', { name: 'Close dialog' }).click();
     await drawer.getByRole('link', { name: other }).click();
     await expect(top).toHaveAccessibleName(other);
     await at(second);

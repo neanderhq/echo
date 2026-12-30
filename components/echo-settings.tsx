@@ -99,7 +99,7 @@ function Grants({board,base,revision,refresh,close}:{board:Board;base:string;rev
     const result=await action.run(()=>send(base+'/boards/'+board.id+'/grants',{account:target,active,version:board.version}),active?'Access granted.':'Access revoked.');
     if(result){setAccount('');refresh();}
   }
-  return <Modal title="Manage board access" description={board.name} close={close}><div className="form-stack">
+  return <Modal list title="Manage board access" description={board.name} close={close}><div className="form-stack list-scroll" tabIndex={-1}>
     {!grantList?.data&&!grantList?.error?<Loading/>:grantList?.data?.length?<ul className="compact-list">{grantList.data.map(person=><li key={person.id}><span>{person.name}</span><Button type="button" variant="link" className="inline-action" aria-label={'Revoke '+person.name} disabled={action.pending} onClick={()=>change(person.id,false)}>Revoke</Button></li>)}</ul>:<p className="muted">No individual grants.</p>}
     <form className="inline" onSubmit={e=>{e.preventDefault();setQ(draft);setPage(1);setAccount('');}}>
       <Label className="grow">Find a customer<Input value={draft} onChange={e=>setDraft(e.target.value)} maxLength={100}/></Label><Button variant="outline">Search</Button>
@@ -109,8 +109,9 @@ function Grants({board,base,revision,refresh,close}:{board:Board;base:string;rev
       <PageNav page={page} size={team.data.pageSize} total={team.data.total} change={p=>{setPage(p);setAccount('');}}/></>}
     <p className="field-help">They open this board with a password. Customers who only confirmed their email can set one with “Forgot password?” on the board’s page.</p>
     <NoticeBox error={action.error||grantList?.error||team?.error} message={action.message}/>
+  </div>
     <div className="form-actions"><Button variant="outline" onClick={close}>Done</Button><Button disabled={!account||action.pending} onClick={()=>change(account,true)}>Grant access</Button></div>
-  </div></Modal>;
+  </Modal>;
 }
 function ShareBoard({href,close}:{href:string;close:()=>void}){
   const url = new URL(href,location.origin).href;

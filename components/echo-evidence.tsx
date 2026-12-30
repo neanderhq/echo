@@ -50,7 +50,6 @@ function EvidencePicker({ base, post, kind, linked, close, changed }: {
         })}
       </ul> : !state?.error && (q ? <Empty title="Nothing matches" action={<Button type="button" variant="outline" onClick={clear}>Clear search</Button>}/> : <Empty title={kind === 'submission' ? 'No other submissions yet' : 'No support observations yet'}/>)}</div>
       {found && <PageNav page={page} change={setPage} total={found.total} size={found.pageSize}/>}
-      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Done</Button></div>
   </Modal>;
 }
 
