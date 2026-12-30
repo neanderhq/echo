@@ -35,8 +35,9 @@ export async function checkPortal(origin, done = name => console.log('PASS ' + n
   const seen = (await call(origin, portal, { cookie: admin.cookie })).result;
   assert.equal(seen.viewer, null);
   assert.deepEqual(seen.boards.map(board => board.id), publicBoards.map(board => board.id));
-  const all = (await call(origin, team + '/posts?staff=1&sort=newest', { cookie: admin.cookie })).result.posts;
-  const staffPost = all.find(post => post.board_slug === 'team');
+  // Asked by its board, because other posts may fill the first page.
+  const staffBoard = (await call(origin, team, { cookie: admin.cookie })).result.boards.find(board => board.slug === 'team');
+  const [staffPost] = (await call(origin, `${team}/posts?staff=1&sort=newest&board=${staffBoard.id}`, { cookie: admin.cookie })).result.posts;
   assert(staffPost);
   await call(origin, portal + '/posts/' + staffPost.id, { cookie: admin.cookie, status: 404 });
   done('a team session has no effect on the public page');
