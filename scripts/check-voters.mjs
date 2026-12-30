@@ -60,6 +60,17 @@ export async function checkVoters(origin, latest, sql, done = name => console.lo
   assert(text.includes(`"'=1+1 asked in a call"`) && text.includes('"priya@client.example"') && text.split('\r\n').length === (await list()).total + 2);
   done('the voter file lists everyone and is safe to open');
 
+  // The search covers everyone, reads addresses as people know them, and skips capitals and accents.
+  await add({ email: 'zoe.long@client.example', name: 'Zoë Ångström' });
+  const search = q => list(voters + '?' + new URLSearchParams({ q }));
+  for (const q of ['zoe angstrom', 'ZOË', 'Long@Client']) assert.deepEqual((await search(q)).voters.map(item => item.name), ['Zoë Ångström'], q);
+  const nobody = await search('nobody at all');
+  assert.deepEqual([nobody.total, nobody.voters.length, nobody.all], [0, 0, (await list()).total]);
+  assert.equal((await search('%')).total, 0);
+  await call(origin, voters + '?q=zoe', { cookie: alex, status: 401 });
+  assert((await (await fetch(origin + voters + '?format=csv&q=zoe', { headers: { Cookie: manager } })).text()).includes('priya@client.example'), 'The file always holds everyone');
+  done('the team finds a voter by name or email');
+
   // Silent now means silent later. A vote of their own changes that.
   const status = async next => {
     const { post: current } = (await call(origin, `${team}/posts/${post}?staff=1`, { cookie: admin })).result;

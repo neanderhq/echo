@@ -2,8 +2,9 @@
 import { useState, type FormEvent } from 'react';
 import { Download, Plus, Users } from 'lucide-react';
 import { manager, type Post, type Viewer } from '../lib/echo/model';
-import { Closing, When, Empty, Loading, Modal, NoticeBox, PageNav, RequestProblem, send, useAction, useData, useLeave, useOpenForm } from './echo-ui';
-import { ButtonGroup, IconButton, PanelTop } from './button-group';
+import { Closing, When, Empty, Loading, Modal, NoticeBox, PageNav, RequestProblem, send, useAction, useData, useLast, useLeave, useOpenForm, usePaused } from './echo-ui';
+import { SearchBox } from './echo-table';
+import { ButtonGroup, Hint, IconButton, PanelTop } from './button-group';
 import { InitialsAvatar } from './initials-avatar';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
@@ -12,7 +13,11 @@ import { Label } from './ui/label';
 import { Textarea } from './ui/textarea';
 
 type Voter = { id: string; name: string; email: string; voted_at: string | null; added_by: string | null; added_by_id: string | null; note: string | null };
-type Voters = { voters: Voter[]; total: number; page: number; pageSize: number };
+/** `total` counts the matches of a search, `all` everyone. */
+type Voters = { voters: Voter[]; total: number; all: number; page: number; pageSize: number };
+
+/** A list this short needs no search. */
+const fewVoters = 8;
 
 function AddVote({ url, close, added }: { url: string; close: () => void; added: (message: string) => void }) {
   const [email, setEmail] = useState('');
@@ -55,22 +60,33 @@ export function PostVoters({ post, base, viewer, refresh, revision }: { post: Po
   const [page, setPage] = useState(1);
   const [removing, setRemoving] = useState<Voter>();
   const [message, setMessage] = useState('');
-  const { data, error, retry } = useData<Voters>(open ? url + '?page=' + page : null, revision) ?? {};
+  const [q, setQ] = useState('');
+  const asked = usePaused(q.trim());
+  const { data: fresh, error, retry } = useData<Voters>(open ? url + '?' + new URLSearchParams({ page: String(page), ...(asked && { q: asked }) }) : null, revision) ?? {};
+  const data = useLast(fresh), all = data?.all ?? post.votes, searching = Boolean(q) || all > fewVoters;
+  const everyone = all === 1 ? 'Export the only voter' : `Export all ${all.toLocaleString('en')} voters`;
+  function search(value: string) { setQ(value); setPage(1); }
+  function clear() { search(''); document.querySelector<HTMLElement>('.list-window input[type=search]')?.focus(); }
+  function show() { search(''); setOpen(true); }
   const removal = useAction();
   return <section className="content-panel detail-side"><PanelTop title="Voters" note={<>{post.votes} {post.votes === 1 ? 'person' : 'people'} voted.</>}>
-      <ButtonGroup label="Voters"><IconButton label="See who voted" onClick={() => setOpen(true)}><Users /></IconButton>
+      <ButtonGroup label="Voters"><IconButton label="See who voted" onClick={show}><Users /></IconButton>
         {!post.archived && <IconButton label="Add a vote for a customer" onClick={() => { setMessage(''); setAdding(true); }}><Plus /></IconButton>}</ButtonGroup></PanelTop>
     {!open && <NoticeBox message={message} />}
-    <Closing>{open && <Modal drawer title="Who voted" description={post.title} close={() => setOpen(false)}>
-      <div className="form-stack">
-        {manager(viewer.role) && <Button asChild variant="outline" className="justify-self-start"><a href={url + '?format=csv'} download><Download size={16} /> Export CSV</a></Button>}
-        {error ? <NoticeBox error={error} retry={retry} /> : !data ? <Loading /> : data.voters.length ? <><div className="voter-list">{data.voters.map(voter =>
+    <Closing>{open && <Modal list tall={searching} title="Who voted" description={post.title} close={() => setOpen(false)}
+      escape={() => { if (q) clear(); return Boolean(q); }}
+      actions={manager(viewer.role) && all > 0 && <Hint label={everyone}><Button asChild variant="outline" className="export-button"><a href={url + '?format=csv'} download aria-label={'Export CSV. ' + everyone + '.'}><Download size={16} /><span>Export CSV</span></a></Button></Hint>}>
+      {searching && <SearchBox clear label="Search by name or email" value={q} onChange={search} />}
+      <span className="sr-only" role="status">{asked && fresh ? `${fresh.total} ${fresh.total === 1 ? 'voter matches' : 'voters match'}` : ''}</span>
+      <div className="list-scroll" key={page + asked} tabIndex={-1}>
+        {error ? <NoticeBox error={error} retry={retry} /> : !data ? <Loading /> : data.voters.length ? <div className="voter-list">{data.voters.map(voter =>
           <article key={voter.id}><InitialsAvatar id={voter.id} name={voter.name} size="small" />
             <div className="grow"><h3>{voter.name}</h3><p>{voter.email}</p>{voter.added_by && <p>Added by {voter.added_by}{voter.note && <> · {voter.note}</>}</p>}</div>
             <div className="voter-end">{voter.voted_at && <When at={voter.voted_at}/>}
               {voter.added_by && (manager(viewer.role) || voter.added_by_id === viewer.id) && <Button variant="link" className="inline-action text-destructive" aria-label={'Remove the vote for ' + voter.name} onClick={() => setRemoving(voter)}>Remove</Button>}</div>
-          </article>)}</div><PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage} /></> : <Empty title="No votes yet" />}
+          </article>)}</div> : asked ? <Empty title="No voters match" description="Check the spelling, or search for a part of the name or email." action={<Button variant="outline" onClick={clear}>Clear search</Button>} /> : <Empty title="No votes yet" />}
       </div>
+      {data && !error && <PageNav page={data.page} size={data.pageSize} total={data.total} change={setPage} />}
     </Modal>}</Closing>
     <Closing>{adding && <AddVote url={url} close={() => setAdding(false)} added={text => { setMessage(text); setAdding(false); refresh(); }} />}</Closing>
     <Closing>{removing && <Modal title={'Remove the vote for ' + removing.name + '?'} description="It no longer counts. They are not told, and you can add it again." close={() => setRemoving(undefined)}>

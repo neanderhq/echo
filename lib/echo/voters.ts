@@ -16,6 +16,8 @@ const voteInput = z.object({
 }).strict();
 const related = '(SELECT id FROM posts WHERE id=$1 OR merged_into=$1)';
 type Row = { id: string; name: string; email: string; voted_at: string | null; added_by: string | null; added_by_id: string | null; note: string | null; notify: boolean | null };
+/** Text to compare: lower case, without accents. */
+const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 function requireTeam(ctx: Context) {
   insist(staff(requireUser(ctx).role), 'Staff access is required.');
 }
@@ -26,8 +28,9 @@ export async function voters(ctx: Context, id: string, params: URLSearchParams) 
   const csv = params.get('format') === 'csv';
   if (csv) insist(manager(requireUser(ctx).role));
   const page = validate(z.coerce.number().int().min(1).max(100000).default(1), params.get('page') ?? undefined);
+  const q = plain(validate(z.string().trim().max(120).default(''), csv ? undefined : params.get('q') ?? undefined));
   const post = await canonical(ctx, id, true);
-  const total = (await one<{ total: number }>(ctx.db, `SELECT count(*)::int AS total FROM posts p JOIN LATERAL (${effectiveVotes}) voter ON true WHERE p.id=$1`, [post.id]))?.total ?? 0;
+  const all = (await one<{ total: number }>(ctx.db, `SELECT count(*)::int AS total FROM posts p JOIN LATERAL (${effectiveVotes}) voter ON true WHERE p.id=$1`, [post.id]))?.total ?? 0;
   const { rows } = await ctx.db.query<Row>(`
     SELECT a.id,a.name,a.email,coalesce(own.at,added.created_at) AS voted_at,adder.name AS added_by,added.added_by AS added_by_id,added.note,added.notify
     FROM posts p JOIN LATERAL (${effectiveVotes}) voter ON true JOIN accounts a ON a.id=voter.account_id
@@ -35,10 +38,12 @@ export async function voters(ctx: Context, id: string, params: URLSearchParams) 
     LEFT JOIN LATERAL (SELECT * FROM customer_votes c WHERE c.account_id=a.id AND c.post_id IN ${related} ORDER BY c.created_at LIMIT 1) added ON true
     LEFT JOIN accounts adder ON adder.id=added.added_by
     WHERE p.id=$1 ORDER BY voted_at DESC NULLS LAST,a.name,a.id LIMIT $2 OFFSET $3
-  `, [post.id, csv ? 50000 : pageSize, csv ? 0 : (page - 1) * pageSize]);
+  `, [post.id, csv || q ? 50000 : pageSize, csv || q ? 0 : (page - 1) * pageSize]);
   // The address, without the key that keeps one workspace's customers apart from another's.
-  const list = rows.map(row => ({ ...row, email: mailboxAddress(ctx.workspace.id, row.email).replace(/^retired:[^:]+:|^deleted:.*/, '') }));
-  if (!csv) return { voters: list, total, page, pageSize };
+  const everyone = rows.map(row => ({ ...row, email: mailboxAddress(ctx.workspace.id, row.email).replace(/^retired:[^:]+:|^deleted:.*/, '') }));
+  // Searched here, where the addresses read as people know them, and without capitals or accents.
+  const list = q ? everyone.filter(row => plain(row.name + '\n' + row.email).includes(q)) : everyone;
+  if (!csv) return { voters: q ? list.slice((page - 1) * pageSize, page * pageSize) : list, total: q ? list.length : all, all, page, pageSize };
   const lines = [['Name', 'Email', 'Voted', 'Added by', 'Note'],
     ...list.map(row => [row.name, row.email, row.voted_at ? new Date(row.voted_at).toISOString() : '', row.added_by, row.note])];
   return new Response(lines.map(line => line.map(csvCell).join(',')).join('\r\n') + '\r\n', { headers: {

@@ -1,6 +1,6 @@
 'use client';
 import { useState, type ReactNode } from 'react';
-import { ChevronRight, MoreHorizontal, Search } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, Search, X } from 'lucide-react';
 import { Hint } from './button-group';
 import { Button } from './ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from './ui/dropdown-menu';
@@ -43,9 +43,10 @@ export function ListCount({ total, one, many, q }: { total: number; one: string;
   return <p className="list-count" aria-live="polite">{total.toLocaleString('en')} {total === 1 ? one : many}{q && <> for “{q}”</>}</p>;
 }
 
-export function SearchBox({ label, placeholder = label, value, onChange, maxLength = 120 }: { label: string; placeholder?: string; value: string; onChange: (value: string) => void; maxLength?: number }) {
-  return <Label className="searchbox"><Search size={16} aria-hidden="true" /><span className="sr-only">{label}</span>
+export function SearchBox({ label, placeholder = label, value, onChange, clear, maxLength = 120 }: { /** Shows a button that empties the field. */ clear?: boolean; label: string; placeholder?: string; value: string; onChange: (value: string) => void; maxLength?: number }) {
+  const field = <Label className="searchbox"><Search size={16} aria-hidden="true" /><span className="sr-only">{label}</span>
     <Input type="search" value={value} maxLength={maxLength} placeholder={placeholder} onChange={event => onChange(event.target.value)} /></Label>;
+  return !clear ? field : <div className="search-clear">{field}{value && <button type="button" aria-label="Clear search" onClick={event => { event.currentTarget.parentElement?.querySelector('input')?.focus(); onChange(''); }}><X size={16} aria-hidden="true" /></button>}</div>;
 }
 /** Something most people skip, opened with one click. */
 export function More({ label, children }: { label: string; children: ReactNode }) {

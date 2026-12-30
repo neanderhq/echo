@@ -454,6 +454,7 @@ dd { font-weight: 500; }
 .button-group > [data-slot=button]:is(:hover, :focus-visible) { position: relative; z-index: 1; }
 /* Too narrow for the words: the icons stay, and their names are in the tooltips. */
 @container (max-width: 520px) { .group-word { display: none; } }
+@media (max-width: 767px) { .button-group > [data-slot=button] { min-width: 45px; } }
 
 /* A record at the side: wider than a form, and it scrolls as one. */
 [data-slot=dialog-content][data-drawer].record-drawer { width: min(calc(100vw - 24px), 960px); }
@@ -477,3 +478,19 @@ dd { font-weight: 500; }
   .record-drawer > .dialog-head > .status-pill { order: 1; }
   .record-drawer > .dialog-head:has(> .status-pill)::after { content: ""; flex-basis: 100%; height: 0; }
 }
+
+/* A window with a long list: its title, search and buttons stay, and only the list scrolls. */
+.list-window[data-slot=dialog-content] { display: flex; flex-direction: column; gap: 12px; max-height: min(560px, 70dvh); outline: 0; }
+.list-window.tall[data-slot=dialog-content] { height: min(560px, 70dvh); }
+.list-window > * { flex: none; }
+.list-window > .list-scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-inline: -24px; padding-inline: 24px; outline: 0; }
+.list-window.tall > .list-scroll { flex: 1 1 0; }
+.list-window > .dialog-head > :first-child { min-width: 0; }
+.list-window > .pagination { margin: 0 -24px; padding: 12px 24px 0; }
+.search-clear { position: relative; display: grid; }
+.search-clear input { padding-inline-end: 40px; }
+.search-clear input::-webkit-search-cancel-button { display: none; }
+.search-clear > button { position: absolute; inset-block: 0; right: 0; display: grid; place-items: center; width: 40px; border-radius: 8px; color: var(--muted-foreground); }
+.search-clear > button:hover { color: var(--foreground); }
+@media (max-width: 767px) { .search-clear > button { width: 44px; } }
+@media (max-width: 640px) { .export-button[data-slot=button] { width: 44px; padding: 0; } .export-button span { display: none; } }

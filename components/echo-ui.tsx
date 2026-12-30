@@ -153,17 +153,27 @@ const InDrawer=createContext(false);
 /**
  * A small window for a few fields. Longer forms and lists use `drawer`, which opens at the side over the page.
  * Inside an open drawer everything is a window, so one drawer never covers another.
+ * `list` is for a window whose list is long: only that scrolls. With `tall` it keeps one height, so nothing jumps during a search.
+ * `escape` may use the Escape key first, and returns true when it did.
  * `wide` is for a record. `status` and `actions` stand in its head, and `returnTo` finds its row, which gets the focus back.
  */
-export function Modal({title,description,children,close,drawer:side=false,wide=false,status,actions,returnTo}:{title:string;description?:string;children:ReactNode;close:()=>void;drawer?:boolean;wide?:boolean;status?:ReactNode;actions?:ReactNode;returnTo?:()=>HTMLElement|null}){
+export function Modal({title,description,children,close,drawer:side=false,wide=false,list=false,tall=false,escape,status,actions,returnTo}:{list?:boolean;tall?:boolean;escape?:()=>boolean;title:string;description?:string;children:ReactNode;close:()=>void;drawer?:boolean;wide?:boolean;status?:ReactNode;actions?:ReactNode;returnTo?:()=>HTMLElement|null}){
   const inside=useContext(InDrawer), drawer=side&&!inside;
   const origin=useRef<HTMLElement|null>(null);
   const closing=useContext(ClosingContext);
   return <Dialog open={!closing} onOpenChange={open=>{if(!open)close();}}>
     <DialogContent showCloseButton={false} data-drawer={drawer?'':undefined}
-      className={drawer?wide?'form-drawer record-drawer':'form-drawer':'max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl'}
+      className={drawer?wide?'form-drawer record-drawer':'form-drawer':list?tall?'list-window tall sm:max-w-xl':'list-window sm:max-w-xl':'max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl'}
       {...(!description?{'aria-describedby':undefined}:{})}
-      onOpenAutoFocus={()=>{if(document.activeElement instanceof HTMLElement)origin.current=document.activeElement;}}
+      onOpenAutoFocus={event=>{
+        if(document.activeElement instanceof HTMLElement)origin.current=document.activeElement;
+        if(!list||!(event.target instanceof HTMLElement))return;
+        // Straight to the search. On a phone that would open the keyboard, so there the window itself takes the focus.
+        event.preventDefault();
+        const search=matchMedia('(pointer: coarse), (max-width: 767px)').matches?null:event.target.querySelector<HTMLElement>('input[type=search]');
+        (search??event.target).focus();
+      }}
+      onEscapeKeyDown={event=>{if(escape?.())event.preventDefault();}}
       onCloseAutoFocus={e=>{e.preventDefault();const opener=origin.current;(returnTo?.()??(opener?.isConnected?opener:null))?.focus();}}
       onPointerDownOutside={e=>e.preventDefault()} data-motion={drawer?'drawer':'dialog'}
       onClickCapture={e=>{if(closing){e.preventDefault();e.stopPropagation();}}}
@@ -237,6 +247,18 @@ export function useLeave(changed:boolean,close:()=>void,stays?:()=>boolean){
     <div className="form-actions"><Button type="button" variant="outline" onClick={()=>setAsking(undefined)}>Keep editing</Button>
       <Button type="button" variant="destructive" onClick={()=>{setAsking(undefined);asking.go();}}>Discard</Button></div></Modal>}</Closing>;
   return {leave:()=>leaveTo(close),leaveTo,question};
+}
+/** The value once typing has paused, for requests. */
+export function usePaused<T>(value:T,wait=200){
+  const [paused,setPaused]=useState(value);
+  useEffect(()=>{const timer=setTimeout(()=>setPaused(value),wait);return ()=>clearTimeout(timer);},[value,wait]);
+  return paused;
+}
+/** Keeps the last answer on screen until the next one arrives. */
+export function useLast<T>(data:T|undefined){
+  const [last,setLast]=useState(data);
+  if(data&&data!==last)setLast(data);
+  return data??last;
 }
 /** A click that should act in place. A new tab or window still gets the link itself. */
 export const plainClick=(event:MouseEvent)=>!event.defaultPrevented&&event.button===0&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey;

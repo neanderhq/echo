@@ -159,12 +159,13 @@ function CommentForm({base,post,viewer,identify,refresh,comment,parent,internal=
   const id=useId(), typed=useContext(Typed), changed=body.trim()!==(comment?.body??'').trim();
   useEffect(()=>{typed(id,changed);return ()=>typed(id,false);},[typed,id,changed]);
   const action=useParticipation(base,viewer,identify);
-  const [message,setMessage]=useState('');
+  // Belongs to the kind of comment it was about, so emails about a public one never seem to come from a staff-only note.
+  const [message,setMessage]=useState({text:'',internal:false});
   const label=comment?'Edit comment':parent?'Reply':internal?'Internal note':'Your comment';
   return <form className="form-stack comment-form" onSubmit={async e=>{
     e.preventDefault();
     const saved=({emailQueued}:Saved)=>{
-      setMessage(emailQueued?queuedMessage(emailQueued):comment?'Comment updated.':'Comment saved.');
+      setMessage({text:emailQueued?queuedMessage(emailQueued):comment?'Comment updated.':internal?'Internal note saved. No one was emailed.':'Comment saved.',internal});
       request.current=null;
       setBody('');refresh();done?.();
     };
@@ -177,7 +178,7 @@ function CommentForm({base,post,viewer,identify,refresh,comment,parent,internal=
   }}>
     <div className="comment-field"><div><Label htmlFor={id}>{label}</Label>{readers&&<small id={id+'-readers'} aria-live="polite">{internal?<LockKeyhole size={13} aria-hidden/>:<Eye size={13} aria-hidden/>}{readers}</small>}</div>
       <Textarea id={id} aria-describedby={readers?id+'-readers':undefined} value={body} onChange={e=>setBody(e.target.value)} rows={parent||comment?2:3} required maxLength={3000} placeholder={internal?'Visible to workspace staff only':'Add to the discussion'}/></div>
-    <NoticeBox error={action.error} message={message}/>
+    <NoticeBox error={action.error} message={message.internal===internal?message.text:undefined}/>
     <div className="form-actions">{toggle}{done&&<Button type="button" variant="outline" onClick={done}>Cancel</Button>}
       <Button disabled={action.pending}>{internal&&!parent&&<LockKeyhole size={16}/>}{comment?'Save comment':parent?'Post reply':internal?'Add internal note':'Post comment'}</Button></div>
   </form>;

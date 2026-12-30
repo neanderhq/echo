@@ -4,7 +4,8 @@ import { Headset, Link2, Plus, Unlink } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import type { EvidenceKind, EvidenceSource } from '../lib/echo/candidate-model';
 import type { Post } from '../lib/echo/model';
-import { Closing, When, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
+import { SearchBox } from './echo-table';
+import { Closing, Empty, When, Loading, Modal, NoticeBox, PageNav, send, useAction, useData, useLast, usePaused } from './echo-ui';
 import { ButtonGroup, Hint, PanelTop } from './button-group';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -20,24 +21,24 @@ function EvidencePicker({ base, post, kind, linked, close, changed }: {
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const action = useAction();
-  const params = new URLSearchParams({ q, page: String(page) });
+  const params = new URLSearchParams({ q: usePaused(q), page: String(page) });
   const posts = useData<SearchPage & { posts: Post[] }>(kind === 'submission' ? base + '/posts?staff=1&sort=newest&' + params : null);
   const observations = useData<SearchPage & EvidenceList>(kind === 'support' ? base + '/support-observations?' + params : null);
   const state = kind === 'submission' ? posts : observations;
-  const sources = kind === 'submission' ? posts?.data?.posts.filter(source => source.id !== post.id).map(source => ({
+  const foundPosts = useLast(posts?.data), foundObservations = useLast(observations?.data), found = foundPosts ?? foundObservations;
+  function search(value: string) { setQ(value); setPage(1); }
+  function clear() { search(''); document.querySelector<HTMLElement>('.list-window input[type=search]')?.focus(); }
+  const sources = kind === 'submission' ? foundPosts?.posts.filter(source => source.id !== post.id).map(source => ({
     id: source.id, title: source.title, channel: source.board,
-  })) : observations?.data?.sources;
+  })) : foundObservations?.sources;
 
-  return <Modal title={kind === 'submission' ? 'Link a submission' : 'Link a support observation'} close={close}>
-    <div className="form-stack">
-      <Label className="form-stack small">{kind === 'submission' ? 'Search submissions' : 'Search support observations'}
-        <Input type="search" value={q} maxLength={120} onChange={e => { setQ(e.target.value); setPage(1); }}/>
-      </Label>
+  return <Modal title={kind === 'submission' ? 'Link a submission' : 'Link a support observation'} close={close} list tall escape={() => { if (q) clear(); return Boolean(q); }}>
+      <SearchBox clear label={kind === 'submission' ? 'Search submissions' : 'Search support observations'} value={q} onChange={search}/>
       <NoticeBox error={state?.error || action.error} retry={state?.retry} message={action.message}/>
-      {!state ? <Loading/> : sources?.length ? <ul className="max-h-64 divide-y overflow-auto rounded-md border">
+      <div className="list-scroll" key={page} tabIndex={-1}>{!found && !state?.error ? <Loading/> : sources?.length ? <ul className="divide-y">
         {sources.map(source => {
           const already = linked.some(item => item.kind === kind && item.id === source.id);
-          return <li key={source.id} className="flex items-center justify-between gap-3 p-3">
+          return <li key={source.id} className="flex items-center justify-between gap-3 py-3">
             <div className="min-w-0 break-words text-sm">
               {source.title}<p className="text-muted-foreground">{source.channel}</p>
             </div>
@@ -47,10 +48,9 @@ function EvidencePicker({ base, post, kind, linked, close, changed }: {
               }}>{already ? 'Linked' : 'Link'}</Button>
           </li>;
         })}
-      </ul> : !state.error && <p className="muted">No matching sources on this page.</p>}
-      {state?.data && <PageNav page={page} change={setPage} total={state.data.total} size={state.data.pageSize}/>}
-      <Button type="button" variant="outline" className="justify-self-start" onClick={close}>Done</Button>
-    </div>
+      </ul> : !state?.error && (q ? <Empty title="Nothing matches" action={<Button type="button" variant="outline" onClick={clear}>Clear search</Button>}/> : <Empty title={kind === 'submission' ? 'No other submissions yet' : 'No support observations yet'}/>)}</div>
+      {found && <PageNav page={page} change={setPage} total={found.total} size={found.pageSize}/>}
+      <div className="form-actions"><Button type="button" variant="outline" onClick={close}>Done</Button></div>
   </Modal>;
 }
 
