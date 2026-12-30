@@ -20,6 +20,7 @@ import { checkInbox } from './check-inbox.mjs';
 import { checkRemoval } from './check-removal.mjs';
 import { checkLayers } from './check-layers.mjs';
 import { checkUserMenu } from './check-user-menu.mjs';
+import { checkPicture } from './check-picture.mjs';
 import { checkVoterList } from './check-voter-list.mjs';
 import { checkVoters } from './check-voters.mjs';
 import { checkPortal } from './check-portal.mjs';
@@ -275,6 +276,7 @@ SchedulerClient.prototype.send = function (command, ...options) {
   await checkAlerts(previewOrigin,latestMail,statement=>databaseSql(previewDb,statement),check);
   await checkLayers(previewOrigin,check);
   await checkUserMenu(previewOrigin,check);
+  await checkPicture(previewOrigin,check);
   await checkVoterList(previewOrigin,statement=>databaseSql(previewDb,statement),check);
   await checkVoters(previewOrigin,latestMail,statement=>databaseSql(previewDb,statement),check);
   await checkCustomerSignin(previewOrigin,statement=>databaseSql(previewDb,statement),check);

@@ -78,7 +78,14 @@ async function pick(page,name,item,byKey=false){
   const more=page.getByRole('button',{name:'More actions for '+name,exact:true}), choice=page.getByRole('menuitem',{name:item,exact:true});
   if(!byKey){await more.click();return choice.click();}
   await activate(page,more);
-  for(let i=0;i<9&&!await choice.evaluate(node=>node===document.activeElement);i++)await page.keyboard.press('ArrowDown');
+  // The menu moves a moment after the key, so each step is awaited. Otherwise a second key goes past the choice.
+  const at=()=>page.evaluate(()=>document.activeElement?.getAttribute('role')==='menuitem'?document.activeElement.textContent:'');
+  await expect.poll(at).not.toBe('');
+  for(let i=0;i<9&&!await choice.evaluate(node=>node===document.activeElement);i++){
+    const before=await at();
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(at).not.toBe(before);
+  }
   await expect(choice).toBeFocused();
   await page.keyboard.press('Enter');
 }
@@ -476,7 +483,7 @@ export async function checkBrowser(origin) {
     await rename('Lumen Labs');
     await second.getByRole('button',{name:'Save company name'}).click();
     await expect(second.locator('[data-app-sidebar]').getByText('Lumen Labs').first()).toBeVisible();
-    const logo=second.locator('input[type=file]'), current=second.getByAltText('Current logo');
+    const logo=second.locator('input[type=file]'), current=second.locator('.picture-button > img');
     await logo.setInputFiles({name:'logo.png',mimeType:'image/png',buffer:Buffer.from('not a picture')});
     await expect(second.getByText('This file could not be opened as a picture.')).toBeVisible();
     await expect(current).toHaveCount(0);
@@ -484,7 +491,8 @@ export async function checkBrowser(origin) {
     await logo.setInputFiles({name:'holiday.txt',mimeType:'text/plain',buffer:Buffer.concat([Buffer.from(picture,'base64'),Buffer.from('extra')])});
     await expect(current).toBeVisible();
     assert.deepEqual(await current.evaluate(async e=>{await e.decode();return [e.naturalWidth,e.naturalHeight];}),[512,256]);
-    await second.getByRole('button',{name:'Remove logo'}).click();
+    await second.getByRole('button',{name:'Change logo'}).click();
+    await second.getByRole('menuitem',{name:'Remove logo'}).click();
     await expect(current).toHaveCount(0);
     assert.deepEqual(errors,[]);
     console.log('PASS rendered empty, validation, denial, success and stale-conflict states');
