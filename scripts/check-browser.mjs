@@ -440,7 +440,9 @@ export async function checkBrowser(origin) {
     await expect(dialog(operator).getByRole('alert')).toContainText('Your input is still here');
     await expect(dialog(operator).getByLabel('Tags')).toHaveValue('Unsaved conflict text');
     await capture(operator,'staff-conflict');
+    // The text is not saved, so Escape asks first.
     await operator.keyboard.press('Escape');
+    await operator.getByRole('button',{name:'Discard',exact:true}).click();
     await expect(operator.getByRole('button',{name:'Edit details'})).toBeFocused();
     await expect(operator.getByText('Winner',{exact:true})).toBeVisible();
     await activate(operator,operator.getByRole('button',{name:'Edit details'}));
