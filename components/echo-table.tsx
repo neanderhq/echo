@@ -11,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 type Column = string | { label: string; wide?: boolean; end?: boolean; hidden?: boolean };
 /** Every list of records. A `wide` column leaves on a phone, where the first cell repeats what matters. */
 export function ListTable({ label, columns, children }: { label: string; columns: Column[]; children: ReactNode }) {
-  return <div data-table-frame="" className="list-table" role="region" aria-label={label} tabIndex={0}><Table>
+  return <div data-table-frame="" data-many={columns.length > 6 || undefined} className="list-table" role="region" aria-label={label} tabIndex={0}><Table>
     <TableHeader><TableRow>{columns.map(column => {
       const { label: name, wide, end, hidden } = typeof column === 'string' ? { label: column } as Exclude<Column, string> : column;
       return <TableHead key={name} className={cellClass(wide, end)}>{hidden ? <span className="sr-only">{name}</span> : name}</TableHead>;

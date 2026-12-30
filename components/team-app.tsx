@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
-import { Activity, ArrowDownWideNarrow, ArrowUpRight, Bell, BookOpen, Building2, CircleUserRound, KeyRound, LayoutDashboard, LayoutGrid, MessageCircle, Settings, Share2, Users } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpRight, Bell, BookOpen, Building2, CircleUserRound, History, KeyRound, LayoutDashboard, LayoutGrid, MessageCircle, Settings, Share2, Users } from 'lucide-react';
 import { manager, staff, type Board, type Viewer } from '../lib/echo/model';
 import { AppShell, type Destination } from './app-shell';
 import { CompanySettings } from './team-company';
@@ -43,7 +43,7 @@ function pagesFor(home: string, viewer: Viewer) {
   ] }];
   const shared: Destination[] = [];
   if (viewer.role === 'admin') shared.push({ label: 'Company', href: at + 'company', icon: Building2 }, { label: 'Boards', href: at + 'boards', icon: LayoutGrid }, { label: 'Share', href: at + 'share', icon: Share2 });
-  if (manager(viewer.role)) shared.push({ label: 'Activity', href: at + 'activity', icon: Activity });
+  if (manager(viewer.role)) shared.push({ label: 'Activity', href: at + 'activity', icon: History });
   if (shared.length) settings.push({ caption: 'Workspace', items: shared });
   return { workspace, manage, settings };
 }

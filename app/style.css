@@ -419,6 +419,12 @@ dd { font-weight: 500; }
 .score-units > div { padding: 16px 24px; overflow-wrap: anywhere; }
 .score-units > div + div { border-inline-start: 1px solid var(--edge); }
 .score-units dd { margin-top: 2px; font-size: 14px; line-height: 20px; }
+/* A list with many columns lets the wide ones go before its last button would leave the frame. */
+.list-table[data-many] { container-type: inline-size; }
+@container (max-width: 760px) {
+  .wide-only { display: none; }
+  .phone-only { display: inline; }
+}
 @media (max-width: 767px) {
   .wide-only { display: none; }
   .phone-only { display: inline; }
