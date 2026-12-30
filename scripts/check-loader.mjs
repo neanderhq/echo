@@ -27,7 +27,7 @@ export async function checkLoader(origin, done = name => console.log('PASS ' + n
     const seen = [...document.querySelectorAll('[data-heart]')].filter(node => node.checkVisibility()), node = seen[0];
     if (!node) return { loaders: 0 };
     const box = node.getBoundingClientRect(), logo = node.querySelector('[data-heart-logo]'), status = node.closest('[role=status]');
-    const content = document.querySelector('[role=dialog] .post-record, main')?.getBoundingClientRect(), wrapper = node.closest('[data-app-loader], [data-page-loader]');
+    const content = (document.querySelector('[role=dialog] .post-record') ?? document.querySelector('.settings-page') ?? document.querySelector('main'))?.getBoundingClientRect(), wrapper = node.closest('[data-app-loader], [data-page-loader]');
     return { loaders: seen.length, statuses: document.querySelectorAll('[role=status]:has([data-heart])').length, text: status.innerText.trim(), size: box.width, round: getComputedStyle(logo).borderRadius,
       middle: box.left + box.width / 2, center: content ? content.left + content.width / 2 : innerWidth / 2, moving: node.getAnimations({ subtree: true }).length,
       rings: [...node.querySelectorAll('[data-heart-ring]')].map(ring => getComputedStyle(ring).opacity), sideways: document.documentElement.scrollWidth > innerWidth,
