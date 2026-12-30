@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { expect } from '@playwright/test';
 import { demoPassword as password } from './check-feedback.mjs';
 import { galleryBrowser } from './gallery-browser.mjs';
+import { still } from './still.mjs';
 
 /** The company logo is its own button: mouse, keyboard and touch, in light and dark. */
 export async function checkPicture(origin, done = name => console.log('PASS ' + name)) {
@@ -33,6 +34,7 @@ export async function checkPicture(origin, done = name => console.log('PASS ' + 
       const pick = async (open, file) => { const [chooser] = await Promise.all([page.waitForEvent('filechooser'), open()]); await chooser.setFiles(file); };
       await expect(add).toBeVisible();
       await expect(page.getByRole('button', { name: /^(Upload|Replace|Remove)/ })).toHaveCount(0);
+      await still(page);
       const { width, height } = await button.boundingBox();
       assert(width >= 40 && height >= 40, name);
       // The press area is larger than the picture: 44 px in each direction.

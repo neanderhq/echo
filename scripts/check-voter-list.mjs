@@ -4,6 +4,7 @@ import { expect } from '@playwright/test';
 import { demoPassword as password } from './check-feedback.mjs';
 import { call } from './check-portal.mjs';
 import { galleryBrowser } from './gallery-browser.mjs';
+import { still } from './still.mjs';
 
 const team = '/api/echo/lumen', portal = '/api/portal/lumen';
 /** The window that lists who voted, from no voter to hundreds, and what a staff-only note leaves behind. */
@@ -65,12 +66,13 @@ export async function checkVoterList(origin, sql, done = name => console.log('PA
     done('the window is as high as its list needs, and never too high');
 
     let view = await show(page, 34);
+    await still(view.file.page());
     const [file, close] = await Promise.all([view.file.boundingBox(), view.close.boundingBox()]);
     assert(Math.abs(file.y - close.y) < 1 && Math.abs(file.height - close.height) < 1 && file.x + file.width <= close.x);
-    const still = async () => [(await view.search.boundingBox()).y, (await view.close.boundingBox()).y], before = await still();
+    const places = async () => [(await view.search.boundingBox()).y, (await view.close.boundingBox()).y], before = await places();
     await view.scroll.evaluate(item => item.scrollTo(0, 400));
     assert(await view.scroll.evaluate(item => item.scrollTop) > 300);
-    assert.deepEqual(await still(), before);
+    assert.deepEqual(await places(), before);
     await view.file.hover();
     await expect(page.getByRole('tooltip')).toHaveText('Export all 34 voters');
     await page.mouse.move(5, 5);

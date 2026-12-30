@@ -4,9 +4,10 @@ import { expect } from '@playwright/test';
 import { demoPassword as password } from './check-feedback.mjs';
 import { call } from './check-portal.mjs';
 import { galleryBrowser } from './gallery-browser.mjs';
+import { still } from './still.mjs';
 
 const portal = '/api/portal/lumen', team = '/api/echo/lumen';
-const box = async item => { const { x, y, width, height } = await item.boundingBox(); return { x, y, width, height, middle: y + height / 2, end: x + width }; };
+const box = async item => { await expect(item).toBeVisible(); await still(item.page()); const { x, y, width, height } = await item.boundingBox(); return { x, y, width, height, middle: y + height / 2, end: x + width }; };
 const near = (one, two, by = 1) => assert(Math.abs(one - two) <= by, `${one} is not near ${two}`);
 
 /** A post in the drawer over the feedback list, and the vote box and navigation of the public page. */

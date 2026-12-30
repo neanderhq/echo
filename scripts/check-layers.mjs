@@ -4,6 +4,7 @@ import { expect } from '@playwright/test';
 import { demoPassword as password } from './check-feedback.mjs';
 import { call } from './check-portal.mjs';
 import { galleryBrowser } from './gallery-browser.mjs';
+import { still } from './still.mjs';
 
 const team = '/api/echo/lumen';
 /** A click beside a drawer or window, and the spacing of the cards on a post. */
@@ -91,6 +92,7 @@ export async function checkLayers(origin, done = name => console.log('PASS ' + n
       const row = page.getByRole('link', { name: 'Layers ' + mark, exact: true }), drawer = page.locator(open + '.record-drawer');
       await row.click();
       await expect(drawer.locator('.detail-grid')).toBeVisible(); await settled(page);
+      await still(page);
       const neighbour = await page.locator('.post-row a', { hasText: 'Neighbour ' + mark }).first().boundingBox();
       const free = (await drawer.boundingBox()).x;
       await beside(page, Math.min(neighbour.x + 6, free - 4), neighbour.y + neighbour.height / 2);
@@ -106,6 +108,7 @@ export async function checkLayers(origin, done = name => console.log('PASS ' + n
           await row.click(); await expect(drawer.locator('.detail-grid')).toBeVisible(); await settled(page);
         }
         // A press that starts inside, or ends inside, is not a click beside it.
+        await still(page);
         const body = await drawer.locator('.post-body').boundingBox();
         for (const [from, to] of [[[body.x + 40, body.y + 8], [100, 500]], [[100, 500], [body.x + 40, body.y + 8]]]) {
           await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(...to, { steps: 5 }); await page.mouse.up();
