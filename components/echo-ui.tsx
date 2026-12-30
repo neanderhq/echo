@@ -4,7 +4,8 @@ import { Badge } from './ui/badge';
 import { backGuard } from '../lib/back-guard';
 import { Button } from './ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
-import { PageSkeleton, Shimmer } from './motion';
+import { LogoLoader, PageSkeleton, Shimmer } from './motion';
+import { ProductLogo } from './shell';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, Inbox, X } from 'lucide-react';
@@ -112,6 +113,16 @@ export function NoticeBox({error,message,retry}:{error?:string;message?:string;r
     {error?<CircleAlert/>:<CircleCheck/>}
     <AlertDescription>{error||message}{error&&retry&&<Button type="button" variant="outline" size="sm" className="mt-2" onClick={retry}>Try again</Button>}</AlertDescription>
   </Alert>;
+}
+/** A whole page or record on its way: the logo. The lines below are for a part of a page. */
+export function PageLoading({small,label='Loading'}:{small?:boolean;label?:string}){
+  return <div data-page-loader="" className="page-loading"><LogoLoader mark={<ProductLogo/>} label={label} size={small?'small':'default'}/></div>;
+}
+/** True until a page has shown something. A search or a next page later on is not a new page. */
+export function useOpening(ready:unknown){
+  const [opening,setOpening]=useState(true);
+  if(opening&&ready)setOpening(false);
+  return opening&&!ready;
 }
 export function Loading(){
   return <PageSkeleton label="Loading">{['w-1/3','w-1/2','w-2/5','w-1/4'].map(width=><div className="loading" key={width}>

@@ -16,7 +16,7 @@ import { ActivityPage, BoardsSettings, PeopleSettings } from './echo-settings';
 import { Closing, Empty, NoticeBox, preload, send, useAction, useData } from './echo-ui';
 import { AppLoader, PageEnter } from './motion';
 import { PageTitle, RecordTitleContext, useRecordTitle, type RecordTitle } from './page-title';
-import { ProductIcon, productName } from './shell';
+import { ProductIcon, ProductLogo, productName } from './shell';
 import { NotificationsPage, PasswordPage, ProfilePage } from './team-account';
 import { SharePage } from './team-share';
 import { TeamSignIn } from './team-sign-in';
@@ -103,7 +103,7 @@ export function TeamApp({ slug, children }: { slug: string; children: ReactNode 
 
   const openPost = path === home + '/feedback' ? postIn(search) : path.startsWith(home + '/post/') ? path.slice(home.length + 6) : '';
   const named = openPost && record.key === openPost ? record.title : '';
-  if (!state) return <><PageTitle page={named || pageNames(home)[path]} /><AppLoader mark={<ProductIcon className="size-5 text-[var(--product-mark)]" />} label="Loading workspace" /></>;
+  if (!state) return <><PageTitle page={named || pageNames(home)[path]} /><AppLoader mark={<ProductLogo />} label="Loading workspace" /></>;
   if (state.error) return <main className="grid min-h-dvh place-items-center"><PageTitle page="Workspace unavailable" />
     <Empty title="Workspace unavailable" description={state.error} action={<div className="inline justify-center"><Button variant="outline" onClick={refresh}>Try again</Button><Button asChild variant="outline"><Link href="/">Go to sign in</Link></Button></div>} /></main>;
   if (!team || !staff(viewer?.role)) {

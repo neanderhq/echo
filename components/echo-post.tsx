@@ -16,7 +16,7 @@ import { Archive, ArrowLeft, Bell, BellOff, Eye, FileText, GitMerge, LockKeyhole
 import { manager, priorities,statuses,statusNames, type Attachment, type Board, type Comment, type Post, type Priority, type Status, type StatusEmailOutcome, type Viewer } from '../lib/echo/model';
 import { Hint, IconButton, PanelTop } from './button-group';
 import { InitialsAvatar } from './initials-avatar';
-import { CancelButton, Closing, api,When,Loading,Modal,NoticeBox,plainClick,RequestProblem,send,splitWords,type Saved,StatusBadge,StatusPill,useAction,useData,useLeave,useOpenForm,useParticipation,type Identify } from './echo-ui';
+import { CancelButton, Closing, api,When,Loading,Modal,NoticeBox,plainClick,RequestProblem,send,splitWords,type Saved,StatusBadge,StatusPill,useAction,useData,useLeave,useOpenForm,useParticipation,type Identify, PageLoading } from './echo-ui';
 import { Vote } from './echo-lists';
 import { PostVoters } from './echo-voters';
 
@@ -313,7 +313,7 @@ export function PostDetail({id,staffView,base,href,boards,viewer,detail,revision
       onClick={event=>{if(plainClick(event)){event.preventDefault();leaveTo(()=>router.push(href+'/staff/post/'+p.id));}}}><Maximize2/></Link></Button></Hint></>}>{question}<div className="post-record">{body}</div></Modal>
     :<><Link className="back-link" href={href+(staffView?'/staff/feedback':'')}><ArrowLeft size={17}/> Back to feedback</Link>{body}</>;
   if(error)return frame(<NoticeBox error={error} retry={retry}/>);
-  if(!data||!p)return drawer?frame(<Loading/>):<Loading/>;
+  if(!data||!p)return drawer?frame(<PageLoading small/>):<PageLoading/>;
   const close=()=>{setDialog(null);setUndo(undefined);};
   // Another post opens in the same drawer.
   const link=(to:string,name:string)=><Link href={href+(staffView?'/staff/post/':'/post/')+to} onClick={event=>{if(drawer&&plainClick(event)){event.preventDefault();leaveTo(()=>openPost(to));}}}>{name}</Link>;

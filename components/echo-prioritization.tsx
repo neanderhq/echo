@@ -6,7 +6,7 @@ import { PageHeading, PanelHeading } from './app-shell';
 import { Cell, ListCount, ListTable, MainCell, MenuCell, Row, SearchBox } from './echo-table';
 import { useState, type FormEvent } from 'react';
 import type { CandidateRanking, CandidateScore, PrioritizationSettings, RankedCandidate } from '../lib/echo/candidate-model';
-import { CancelButton, Closing, Empty, Loading, Modal, NoticeBox, PageNav, send, useAction, useData } from './echo-ui';
+import { CancelButton, Closing, Empty, Loading, Modal, NoticeBox, PageNav, send, useAction, useData, PageLoading, useOpening } from './echo-ui';
 import { Button } from './ui/button';
 import { DropdownMenuItem } from './ui/dropdown-menu';
 import { Input } from './ui/input';
@@ -132,6 +132,7 @@ export function Prioritization({ base, href, canWrite }: { base: string; href: s
   const query = new URLSearchParams({ q, page: String(page) });
   const state = useData<CandidateRanking>(base + '/prioritization?' + query, revision);
   const data = state?.data;
+  const opening = useOpening(state);
 
   function saved(note: string) {
     setEditing(undefined);
@@ -146,7 +147,7 @@ export function Prioritization({ base, href, canWrite }: { base: string; href: s
     <div className="feedback-list">
     <NoticeBox error={state?.error} message={message} retry={state?.retry}/>
     <div className="filter-bar"><SearchBox label="Search ideas" value={q} onChange={value => { setQuery(value); setPage(1); }}/></div>
-    {!state ? <section className="content-panel"><Loading/></section> : data?.candidates.length ? <>
+    {opening ? <PageLoading/> : !state ? <section className="content-panel"><Loading/></section> : data?.candidates.length ? <>
       <ListTable label="Ideas by score" columns={[{ label: 'Rank', wide: true }, 'Idea', { label: 'Reach', end: true, wide: true }, { label: 'Impact', wide: true }, { label: 'Confidence', end: true, wide: true },
         { label: 'Effort', end: true, wide: true }, { label: 'Score', end: true }, ...(canWrite ? [{ label: 'Actions', hidden: true }] : [])]}>
         {data.candidates.map(candidate => {

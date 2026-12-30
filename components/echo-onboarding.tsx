@@ -3,8 +3,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AuthMessage, PasswordField } from './auth';
 import { AuthPage } from './page-title';
-import { authTagline, RequestProblem, send, useAction, useNewLink } from './echo-ui';
-import { Shimmer } from './motion';
+import { authTagline, RequestProblem, send, useAction, useNewLink, PageLoading } from './echo-ui';
 
 type LinkDetails = {
   kind:'company'|'customer'|'staff'|'reset'|'sign-in';
@@ -99,7 +98,7 @@ export function CompleteSetup() {
   }
   if(resetPath)return <AuthPage title="Password updated" description="You can now use your new password." footer={authTagline}>
     <Link href={resetPath} data-action="primary">Continue</Link></AuthPage>;
-  if(!state)return <AuthPage title="Opening your link" description="This takes a moment." footer={authTagline}><Shimmer className="h-24 rounded-xl"/></AuthPage>;
+  if(!state)return <AuthPage title="Opening your link" description="This takes a moment." footer={authTagline}><PageLoading label="Opening your link"/></AuthPage>;
   if(!details)return <AuthPage title="This link does not work" description="Open the newest link from your email. If it has expired, ask for a new one." footer={authTagline}
     options={<Link href="/" data-action="secondary">Go to team sign-in</Link>}>
     <AuthMessage>{state.error??''}</AuthMessage>
