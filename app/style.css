@@ -122,7 +122,7 @@ hr { border: 0; border-top: 1px solid var(--border); }
 .post-title { display: flex; gap: 8px; align-items: start; margin: 8px 0 16px; }
 .post-title h1 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .post-title-end { display: flex; flex: none; align-items: center; gap: 4px; min-height: 32px; }
-.post-title-end [data-slot=button] { margin-block: -2px; }
+.post-title-end button { margin-block: -2px; }
 .author-line strong { color: var(--foreground); margin-right: 5px; }
 .post-body { margin: 16px 0 24px; }
 .post-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -373,8 +373,8 @@ dd { font-weight: 500; }
 @media (max-width: 767px) {
   /* A thumb needs 44 px, also where the button looks smaller. */
   .more-button { min-height: 44px; }
-  [data-slot=button][aria-label^="More actions for"] { position: relative; }
-  [data-slot=button][aria-label^="More actions for"]::before { content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2)); }
+  button[aria-label^="More actions for"] { position: relative; }
+  button[aria-label^="More actions for"]::before { content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2)); }
   [data-slot=select-trigger] { font-size: 16px; }
   .settings-nav a { min-height: 44px; }
   .setting-buttons { justify-content: flex-start; }
@@ -472,7 +472,7 @@ dd { font-weight: 500; }
   [data-slot=dialog-content][data-drawer].record-drawer { width: 100vw; }
   /* The status takes the line under the title, so the title keeps its room. */
   .record-drawer > .dialog-head { flex-wrap: wrap; align-items: start; }
-  .dialog-tools [data-slot=button][aria-label^="More actions for"] { width: 44px; height: 44px; margin: 0; }
+  .dialog-tools button[aria-label^="More actions for"] { width: 44px; height: 44px; margin: 0; }
   .record-drawer > .dialog-head > :first-child { flex: 1 1 0; }
   .record-drawer > .dialog-head > .status-pill { order: 1; }
   .record-drawer > .dialog-head:has(> .status-pill)::after { content: ""; flex-basis: 100%; height: 0; }
