@@ -22,7 +22,12 @@ export async function checkUserMenu(origin, done = name => console.log('PASS ' +
     await expect(page.locator('[data-ui=user-menu]').first()).toBeAttached();
     return page;
   };
-  const box = async locator => { await locator.page().waitForTimeout(300); return locator.boundingBox(); };
+  // Panels and menus slide, so wait until two looks agree.
+  const box = async locator => {
+    let last, now = await locator.boundingBox();
+    do { last = now; await locator.page().waitForTimeout(150); now = await locator.boundingBox(); } while (JSON.stringify(last) !== JSON.stringify(now));
+    return now;
+  };
   // The row starts and ends where the entries above it do, and the menu is as wide as the row.
   const lined = async (page, panel, name) => {
     const row = panel.locator('[data-ui=user-menu]'), a = await box(row), b = await box(panel.locator('[data-ui=destination]').first());
