@@ -288,7 +288,8 @@ export async function checkDrawer(origin, done = name => console.log('PASS ' + n
         for (const item of (await view.locator('.vote').all()).slice(0, 8)) {
           // Measured together, because the page may still be sliding in.
           const [square, arrow, number] = await item.evaluate(button => [button, button.querySelector('svg'), button.querySelector('span')].map(part => { const { x, y, width, height } = part.getBoundingClientRect(); return { x, width, height, middle: y + height / 2 }; }));
-          assert.equal(square.width, square.height);
+          near(square.width, square.height, 0.1);
+          near(square.width, 48, 0.1);
           assert(number.width <= square.width - 6, 'the number touches the edge');
           near(arrow.x + arrow.width / 2, square.x + square.width / 2); near(number.x + number.width / 2, square.x + square.width / 2);
           near((arrow.middle - 3 + number.middle + 5) / 2, square.middle, 2);

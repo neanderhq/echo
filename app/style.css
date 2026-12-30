@@ -75,7 +75,7 @@ hr { border: 0; border-top: 1px solid var(--border); }
 .vote-wrap { display: grid; justify-items: start; gap: 4px; }
 .vote { font-weight: 600; font-variant-numeric: tabular-nums; }
 /* A square. The arrow's own box is mostly empty, so it is drawn in to keep the arrow and the number together in the middle. */
-.vote-square[data-slot=button] { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 48px; height: 48px; min-height: 48px; padding: 0; line-height: 1; }
+.vote-square[data-slot=button] { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 48px; height: 48px; min-height: 48px; padding: 6px 4px; line-height: 1; }
 .vote-square svg { margin-block: -4px; }
 .vote-square:hover { border-color: var(--primary); background: var(--secondary); color: var(--secondary-foreground); }
 .vote-error { font-size: .75rem; color: var(--destructive); overflow-wrap: anywhere; }
