@@ -61,7 +61,7 @@ export async function checkLayers(origin, done = name => console.log('PASS ' + n
         await show(page);
         await expect(shown).toHaveCount(below + 1);
         await settled(page);
-        const input = field.includes('password') ? shown.last().getByLabel(field, { exact: true }) : shown.last().getByRole('textbox', { name: field, exact: true });
+        const input = field === 'Summary' ? shown.last().getByRole('textbox', { name: field, exact: true }) : shown.last().getByLabel(field, { exact: true });
         const before = await input.inputValue();
         await input.fill('Not saved yet');
         await beside(page);
