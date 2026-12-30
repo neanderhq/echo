@@ -35,6 +35,12 @@ export async function checkUserMenu(origin, done = name => console.log('PASS ' +
     assert.equal(await panel.locator('[data-side-account] > *').count(), 1, name + ': nothing stands beside the row');
     return { row, a };
   };
+  // The row is highlighted exactly while its menu is open, also when the pointer is elsewhere.
+  const lit = async (row, open, name) => {
+    await expect(row, name).toHaveAttribute('aria-expanded', String(open));
+    await expect.poll(() => row.evaluate(node => { const probe = document.createElement('i'); probe.style.background = 'var(--secondary)'; node.append(probe);
+      const same = getComputedStyle(node).backgroundColor === getComputedStyle(probe).backgroundColor; probe.remove(); return same; }), name + (open ? ': highlighted' : ': plain')).toBe(open);
+  };
   const signedOut = async page => {
     await page.waitForURL(origin + '/');
     assert.equal((await page.request.get(origin + '/api/echo/lumen/members?q=&page=1&kind=staff')).status(), 401);
@@ -48,9 +54,12 @@ export async function checkUserMenu(origin, done = name => console.log('PASS ' +
       assert(Math.abs(a.width - b.width) <= 1, `${name}: menu ${b.width}, row ${a.width}`);
       assert.equal((await shown.getByRole('menuitem').allTextContents()).at(-1), 'Sign out');
       await expect(shown).toContainText(email);
+      await page.mouse.move(700, 300);
+      await lit(row, true, name);
       await page.keyboard.press('Escape');
       await expect(shown).toHaveCount(0);
       await expect(row).toBeFocused();
+      await lit(row, false, name);
       // Collapsed, the picture stays and opens the same menu to the right.
       await panel.getByRole('button', { name: 'Collapse sidebar' }).click();
       await page.mouse.move(700, 500);
@@ -64,6 +73,8 @@ export async function checkUserMenu(origin, done = name => console.log('PASS ' +
       await expect(shown).toBeVisible();
       const right = await box(shown);
       assert(right.x >= small.x + small.width && right.y >= 0 && right.y + right.height <= 900, 'The menu opens to the right');
+      await page.mouse.move(700, 300);
+      await lit(row, true, name + ' collapsed');
       await page.keyboard.press('ArrowUp'); await page.keyboard.press('End');
       await expect(shown.getByRole('menuitem', { name: 'Sign out' })).toBeFocused();
       await page.keyboard.press('Enter');
@@ -89,5 +100,34 @@ export async function checkUserMenu(origin, done = name => console.log('PASS ' +
       await page.context().close();
     }
     done('long names fit and signing out works in the phone drawer');
+
+    // In the phone drawer, the first press beside the open menu closes only the menu, the second one the drawer.
+    for (const [kind, press, move] of [['mouse', (page, x, y) => page.mouse.click(x, y), true], ['touch', (page, x, y) => page.touchscreen.tap(x, y), false]]) {
+      const page = await enter('admin@lumen.example', { viewport: { width: 390, height: 780 }, hasTouch: !move });
+      const open = page.getByRole('button', { name: 'Open menu' }), drawer = page.locator('[data-side-drawer]'), row = drawer.locator('[data-ui=user-menu]'), shown = page.locator(menu);
+      const tap = async locator => { const { x, y, width, height } = await box(locator); await press(page, x + width / 2, y + height / 2); };
+      const show = async () => { await tap(row); await expect(shown).toBeVisible(); await box(shown); };
+      const stays = async what => { await expect(shown, what).toHaveCount(0); await page.waitForTimeout(600); await expect(drawer, what).toHaveAttribute('data-state', 'open'); };
+      const url = page.url();
+      await tap(open);
+      for (let round = 0; round < 2; round++) {
+        await show();
+        if (move) await page.mouse.move(370, 300);
+        await lit(row, true, kind);
+        await press(page, 370, 300);
+        await stays(kind + ' beside the panel closes the menu alone');
+        await press(page, 370, 300);
+        await expect(drawer, kind + ' again closes the panel').toHaveCount(0);
+        await tap(open);
+      }
+      await show();
+      await page.keyboard.press('Escape');
+      await stays('Escape closes the menu alone');
+      await page.keyboard.press('Escape');
+      await expect(drawer).toHaveCount(0);
+      assert.equal(page.url(), url, 'Nothing behind the panel was pressed');
+      await page.context().close();
+    }
+    done('the row stays highlighted with its menu, and each press beside closes one layer, with mouse and touch');
   } finally { await browser.close(); }
 }
