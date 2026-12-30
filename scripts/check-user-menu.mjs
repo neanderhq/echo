@@ -158,5 +158,24 @@ export async function checkUserMenu(origin, done = name => console.log('PASS ' +
       }
     }
     done('settings and lists are whole in windows of medium width');
+
+    // Two panels side by side end at the same line, also when one has less to show. Below each other they are as tall as their content.
+    await wide.route(url => url.pathname.endsWith('/lumen/dashboard'), async route => {
+      const response = await route.fetch(), data = await response.json();
+      data.recent = { posts: data.recent.posts.slice(0, 1), total: 1 };
+      await route.fulfill({ response, json: data });
+    });
+    for (const width of [1440, 1001, 1000, 390]) {
+      await wide.setViewportSize({ width, height: 900 });
+      await wide.goto(staff);
+      const pair = wide.locator('.dashboard-pair > section');
+      await expect(pair).toHaveCount(2);
+      const read = () => pair.evaluateAll(list => list.map(node => { const box = node.getBoundingClientRect(), row = node.querySelector('li').getBoundingClientRect(); return { top: box.top, bottom: box.bottom, height: box.height, row: row.height, start: row.top - box.top }; }));
+      const [short, long] = await read(), where = `${width}: ${JSON.stringify([short, long])}`;
+      if (width > 1000) assert(Math.abs(short.top - long.top) <= 1 && Math.abs(short.bottom - long.bottom) <= 1, where);
+      else assert(long.top >= short.bottom && short.height < long.height, where);
+      assert(Math.abs(short.start - long.start) <= 24 && Math.abs(short.row - long.row) <= 24, 'The content stays at the top with its own spacing, ' + where);
+    }
+    done('dashboard panels side by side end at the same line');
   } finally { await browser.close(); }
 }
