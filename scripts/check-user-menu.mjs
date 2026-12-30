@@ -129,5 +129,25 @@ export async function checkUserMenu(origin, done = name => console.log('PASS ' +
       await page.context().close();
     }
     done('the row stays highlighted with its menu, and each press beside closes one layer, with mouse and touch');
+
+    // In a window of medium width, settings and lists keep their last column and button.
+    const wide = await enter('admin@lumen.example');
+    const sections = await wide.goto(staff + '/settings/password').then(() => wide.locator('.settings-nav a').evaluateAll(links => links.map(link => link.getAttribute('href'))));
+    assert(sections.length > 5);
+    for (const width of [901, 960, 1000, 1100, 1101]) {
+      await wide.setViewportSize({ width, height: 900 });
+      for (const path of [...sections, '/w/lumen/staff/feedback', '/w/lumen/staff/prioritization', '/w/lumen/staff/releases', '/w/lumen/staff/people']) {
+        await wide.goto(origin + path);
+        await expect(wide.locator('main h1')).toBeVisible(); await wide.waitForLoadState('networkidle');
+        const cut = await wide.evaluate(() => [...document.querySelectorAll('main :is(button, a, input, th, td)')].filter(node => {
+          if (node.closest('.settings-nav, .sr-only') || !node.getClientRects().length) return false;
+          const box = node.getBoundingClientRect(); if (box.width < 2) return false;
+          for (let up = node.parentElement; up && up !== document.body; up = up.parentElement) if (getComputedStyle(up).overflowX !== 'visible' && box.right > up.getBoundingClientRect().right + 1) return true;
+          return box.right > innerWidth + 1;
+        }).map(node => node.getAttribute('aria-label') || node.textContent.trim().slice(0, 40)));
+        assert.deepEqual(cut, [], `${path} at ${width}`);
+      }
+    }
+    done('settings and lists are whole in windows of medium width');
   } finally { await browser.close(); }
 }

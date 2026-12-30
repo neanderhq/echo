@@ -102,8 +102,8 @@ self-service at the homepage.
 - One person can add 20 posts a day and 30 comments an hour.
 - Managers and administrators can remove a comment. Its text is deleted, replies
   stay, and the activity record says who removed it.
-- Administrators set the company logo under **Boards** (PNG or JPEG, up to
-  200 KB). Without one the public page shows the company's initials.
+- Administrators set the company name and logo under **Settings, Company**, by pressing
+  the logo itself. Without one the public page shows the company's initials.
 
 ## Customers already signed in to your product
 

@@ -376,7 +376,7 @@ dd { font-weight: 500; }
 .settings-page { min-width: 0; }
 .setting-link { color: var(--foreground); }
 .setting-buttons { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
-@media (max-width: 960px) {
+@media (max-width: 1100px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .settings-nav[data-stick] { position: relative; top: 0; display: flex; gap: 4px; max-height: none; margin: 0; padding: 3px; overflow-x: auto; }
   .settings-nav > div { display: flex; flex: none; gap: 4px; }
