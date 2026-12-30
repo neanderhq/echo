@@ -94,6 +94,7 @@ export async function certify({ origin: address, inbox, mailToken, people = {}, 
     assert.equal((await (await app(base, customer)).json()).viewer.role, 'customer');
 
     const title = 'Weekly feedback summary ' + run;
+    const beforePost = await existing(ownerBox);
     const post = await (await app(base + '/posts', customer, {
       board: board.id, title, body: 'Fictional feedback for this certification only.', category: null, key: randomUUID(),
     })).json();
@@ -115,10 +116,13 @@ export async function certify({ origin: address, inbox, mailToken, people = {}, 
     const message = await received(customerBox, 'Feedback status changed', before,
       origin.origin + '/w/' + workspace + '/post/' + post.id);
     assert.ok(message.text.includes(title));
+    // A customer's new post also alerts the team, so this workspace sends two emails.
+    await received(ownerBox, 'New feedback from a customer', beforePost,
+      origin.origin + '/w/' + workspace + '/staff/post/' + post.id);
     const delivery = await (await app(base + '/email-delivery', admin)).json();
     assert.equal(delivery.preview, false, 'Require the published scheduling path');
     assert.equal(delivery.scheduled, true);
-    assert.deepEqual(delivery.counts, [{ state: 'accepted', count: 1 }]);
+    assert.deepEqual(delivery.counts, [{ state: 'accepted', count: 2 }]);
     assert.equal((await (await app(postPath, customer)).json()).post.status, 'planned');
     let databaseReference = `post:${post.id}`;
     if (reviewBrowser) {

@@ -51,6 +51,8 @@ function fixture({ wrongInbox = false, foreignMessage = false, queued = 1 } = {}
       assert.equal(cookie, 'echo_visitor=customer');
       state.title = body.title;
       state.status = 'open';
+      state.ownerMessages.push(message('alert-mail', 'New feedback from a customer', config.people.owner.address,
+        config.origin + '/w/' + state.workspace + '/staff/post/post-fixture'));
       return response({ id: 'post-fixture' });
     }
     if (path === base + '/posts/post-fixture') {
@@ -73,7 +75,7 @@ function fixture({ wrongInbox = false, foreignMessage = false, queued = 1 } = {}
     }
     if (path.endsWith('/email-delivery')) {
       assert.equal(options.method, 'GET');
-      return response({ preview: false, scheduled: true, counts: [{ state: 'accepted', count: 1 }] });
+      return response({ preview: false, scheduled: true, counts: [{ state: 'accepted', count: 2 }] });
     }
     if (path.endsWith('/auth/logout')) return response({ viewer: null });
     throw new Error('Unexpected certification operation');
